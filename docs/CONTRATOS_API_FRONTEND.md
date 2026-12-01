@@ -1,0 +1,311 @@
+# MSLookup — Contratos da API para Integração Frontend
+
+**Fonte canônica:** OpenAPI 3.1 gerado por FastAPI (`GET /openapi.json` e Swagger em `GET /docs`, versão `1.1.0`).
+
+**Base URL local padrão:** `http://127.0.0.1:5000` (ou `http://localhost:5000`).
+
+**CORS:** origens explícitas via `CORS_ALLOWED_ORIGINS` (padrão: `http://localhost:5173`, `http://127.0.0.1:5173`), sem wildcard `*`, com `Access-Control-Expose-Headers: Content-Disposition`.
+
+---
+
+## 1. Tratamento de Erros Padrão
+
+Todos os erros de domínio e exceções tratadas seguem o formato unificado de [`src/api/errors/error_handler.py`](../src/api/errors/error_handler.py):
+
+- **HTTP 400 (`BadRequest`)**: filtro ausente/inválido (`InvalidFilterError`), planilha inválida, decisão sanitária inválida ou tentativa de finalizar/exportar conferência com itens cotados pendentes (`BadRequestDomainError`).
+- **HTTP 404 (`NotFound`)**: medicamento, dispositivo médico, conferência, item ou candidato não encontrado (`DrugNotFoundError`, `NotFoundDomainError`).
+- **HTTP 422**: erro de validação de schema Pydantic/FastAPI (payload padrão `{"detail": [...]}`).
+- **HTTP 500 (`Internal Server Error`)**: falha inesperada sem vazar stacktrace.
+
+```json
+{
+  "errors": [
+    {
+      "title": "BadRequest",
+      "detail": "Justificativa textual é obrigatória para isenção, não aplicabilidade ou outra condição regulatória."
+    }
+  ]
+}
+```
+
+---
+
+## 2. Estados e Enumerações Canônicas
+
+Definidos em [`src/core/models/conferences.py`](../src/core/models/conferences.py):
+
+| Enum | Valores | Descrição |
+| --- | --- | --- |
+| `ConferenceStatus` | `IMPORTED`, `SEARCHING`, `IN_REVIEW`, `COMPLETED` | Ciclo de vida da conferência |
+| `ItemSearchStatus` | `AWAITING_SEARCH`, `SEARCHING`, `CANDIDATES_AVAILABLE`, `INSUFFICIENT_MATCH`, `NOT_FOUND`, `SEARCH_ERROR` | Estado da pesquisa automática do item |
+| `ItemReviewStatus` | `AWAITING_REVIEW`, `DECISION_RECORDED`, `OFFICIAL_VERIFIED`, `PENDING_REVISION` | Estado de revisão humana do item |
+| `SanitaryDecisionType` | `PENDING`, `REGISTERED`, `NOTIFIED`, `EXEMPT`, `NOT_APPLICABLE`, `OTHER` | Enquadramento sanitário do item |
+| `DecisionSource` | `CANDIDATE_SELECTION`, `MANUAL_ENTRY` | Origem da decisão de regularização |
+
+---
+
+## 3. Módulo de Medicamentos
+
+### `GET /drugs/`
+Consulta registros válidos de medicamentos na base ANVISA (`only_valid=True`).
+
+- **Query params:**
+  - `product_name` (obrigatório, `1..100` chars)
+  - `active_ingredient` (opcional, `1..100` chars)
+  - `registration_holder` (opcional, `1..100` chars)
+  - `regulatory_category` (opcional, `1..100` chars)
+- **Resposta `200 OK` (`DrugResponseSchema`):**
+  - `active_ingredient` e `expiration_date` são `string | null` (`null` quando ausente na base oficial).
+
+```json
+{
+  "count": 1,
+  "data": [
+    {
+      "registration_number": "104070015",
+      "product_name": "DIPIRONA SODICA",
+      "active_ingredient": null,
+      "registration_holder": "LABORATORIO EXEMPLO LTDA",
+      "regulatory_category": "Genérico",
+      "expiration_date": "2030-12-31"
+    }
+  ]
+}
+```
+
+- **Erros:** `404` se nenhum registro válido corresponder; `422` se `product_name` ausente/inválido.
+
+---
+
+## 4. Módulo de Dispositivos Médicos (`/medical-devices`)
+
+### `GET /medical-devices/metadata`
+Retorna metadados da última ingestão das bases de dispositivos e modelos (`200 OK`).
+
+```json
+{
+  "medical_devices": {
+    "dataset_key": "medical_devices",
+    "source_url": "https://dados.anvisa.gov.br/dados/TA_PRODUTO_SAUDE_SITE.csv",
+    "source_updated_at": "11/30/2026 19:00:00",
+    "row_count": 116958,
+    "distinct_registrations": 101471,
+    "last_ingested_at": "2026-12-01T19:53:15.560846"
+  },
+  "medical_device_models": null
+}
+```
+
+### `GET /medical-devices/search`
+Pesquisa dispositivos médicos agrupados por `registration_number`.
+
+- **Query params (ao menos 1 critério obrigatório; caso contrário `400 BadRequest`):**
+  - `q`, `commercial_name`, `technical_name`, `holder`, `manufacturer`, `model` (`1..200` chars)
+  - `registration_number`, `holder_cnpj` (`1..30` chars)
+  - `brand` (`1..100` chars)
+  - `page` (`int >= 1`, padrão `1`), `page_size` (`1..100`, padrão `20`)
+- **Resposta `200 OK` (`MedicalDeviceSearchResponseSchema`):**
+
+```json
+{
+  "total_registrations": 1,
+  "total_rows": 1,
+  "page": 1,
+  "page_size": 20,
+  "count": 1,
+  "data": [
+    {
+      "registration_number": "10237610014",
+      "process_number": "250000179809554",
+      "commercial_name": "PINCA ANATOMICA KOLPLAST",
+      "technical_name": "Pincas",
+      "risk_class": "I",
+      "holder_cnpj": "12345678000199",
+      "holder_name": "KOLPLAST CI LTDA",
+      "publication_date": null,
+      "validity_raw": "VIGENTE",
+      "validity_date": null,
+      "is_indeterminate_validity": true,
+      "source_updated_at": "11/30/2026 19:00:00",
+      "manufacturers": [
+        {
+          "manufacturer_name": "KOLPLAST CI LTDA",
+          "manufacturer_country": "BRASIL"
+        }
+      ],
+      "models": [],
+      "match_evidences": ["tokens_produto(pinca)", "marca_em:detentor+fabricante"],
+      "official_portal_url": "https://consultas.anvisa.gov.br/#/saude/",
+      "official_detail_url": "https://consultas.anvisa.gov.br/#/saude/250000179809554/",
+      "official_url_verified": false
+    }
+  ]
+}
+```
+
+### `GET /medical-devices/{registration_number}`
+Retorna os detalhes de um registro específico (`MedicalDeviceGroupSchema`, `200 OK` ou `404 NotFound`).
+
+---
+
+## 5. Módulo de Conferências Sanitárias (`/conferences`)
+
+### 5.1 Importação de Planilha Excel
+#### `POST /conferences/import` (`201 Created`)
+- **Content-Type:** `multipart/form-data`
+  - `file`: arquivo `.xlsx` (SICP, DigitaGRP ou genérico com colunas compatíveis; colunas opcionais `Fabricante`, `Modelo`, `Código Comercial`).
+  - `name` (opcional, `string`): título da conferência (padrão: nome do arquivo sem extensão).
+- **Resposta (`ConferenceSchema`):**
+
+```json
+{
+  "id": "b6d9f1a0-...",
+  "name": "Pregão 12/2026",
+  "source_filename": "Proposta_DigitaGRP.xlsx",
+  "source_system": "digitagrp",
+  "status": "IMPORTED",
+  "total_items": 831,
+  "quoted_items": 320,
+  "incomplete_items": 4,
+  "search_total": 0,
+  "search_processed": 0,
+  "search_running": false,
+  "last_base_updated_at": "11/30/2026 19:00:00",
+  "imported_at": "2026-12-01T20:00:00+00:00",
+  "updated_at": "2026-12-01T20:00:00+00:00",
+  "summary": {
+    "total_items": 831,
+    "quoted_items": 320,
+    "quoted_decided": 0,
+    "quoted_pending": 320,
+    "official_verified": 0,
+    "base_change_alerts": 0,
+    "by_search_status": { "AWAITING_SEARCH": 831 },
+    "by_review_status": { "AWAITING_REVIEW": 831 },
+    "by_decision_type": { "PENDING": 831 }
+  }
+}
+```
+
+### 5.2 Listagem, Detalhe e Progresso Assíncrono
+- **`GET /conferences/`** -> `list[ConferenceSchema]` (sem `summary`, ordenado por data decrescente).
+- **`GET /conferences/{conference_id}`** -> `ConferenceSchema` com `summary` completo.
+- **`GET /conferences/{conference_id}/progress`** -> `ConferenceProgressSchema` (para polling não bloqueante durante pesquisa em lote):
+
+```json
+{
+  "conference_id": "b6d9f1a0-...",
+  "status": "SEARCHING",
+  "search_running": true,
+  "search_total": 320,
+  "search_processed": 145,
+  "search_pending": 175,
+  "summary": {
+    "total_items": 831,
+    "quoted_items": 320,
+    "quoted_decided": 12,
+    "quoted_pending": 308,
+    "official_verified": 4,
+    "base_change_alerts": 0,
+    "by_search_status": { "CANDIDATES_AVAILABLE": 110, "NOT_FOUND": 35, "AWAITING_SEARCH": 686 },
+    "by_review_status": { "DECISION_RECORDED": 12, "AWAITING_REVIEW": 819 },
+    "by_decision_type": { "REGISTERED": 10, "EXEMPT": 2, "PENDING": 819 }
+  }
+}
+```
+
+### 5.3 Pesquisa em Lote e Seleção de Itens
+- **`POST /conferences/{conference_id}/search`** (`200 OK`):
+  - **Body (`StartSearchRequestSchema`, opcional):**
+    ```json
+    {
+      "item_ids": null,
+      "only_selected": true,
+      "run_async": true
+    }
+    ```
+  - **Resposta (`StartSearchResponseSchema`):**
+    ```json
+    {
+      "conference_id": "b6d9f1a0-...",
+      "search_total": 320,
+      "search_running": true
+    }
+    ```
+- **`PATCH /conferences/{conference_id}/items/selection`** (`200 OK`):
+  - Permite incluir/remover itens da fila de pesquisa (ex.: propostas ainda sem preços).
+  - **Body (`UpdateSearchSelectionRequestSchema`):** `{"item_ids": ["..."], "selected_for_search": true}`
+  - **Resposta (`UpdateSearchSelectionResponseSchema`):** `{"updated": 1, "selected_for_search": true}`
+
+### 5.4 Paginação, Filtros e Consulta de Itens
+- **`GET /conferences/{conference_id}/items`** (`ConferenceItemListResponseSchema`):
+  - **Query params:**
+    - `search_status`: `AWAITING_SEARCH | SEARCHING | CANDIDATES_AVAILABLE | INSUFFICIENT_MATCH | NOT_FOUND | SEARCH_ERROR`
+    - `review_status`: `AWAITING_REVIEW | DECISION_RECORDED | OFFICIAL_VERIFIED | PENDING_REVISION`
+    - `decision_type`: `PENDING | REGISTERED | NOTIFIED | EXEMPT | NOT_APPLICABLE | OTHER`
+    - `only_quoted`, `only_selected_for_search`, `pending_only`, `selected_only`, `no_candidates_only` (`bool`)
+    - `q` (`string`): busca em descrição, marca ofertada, número do item ou registro selecionado
+    - `page` (`>= 1`, padrão `1`), `page_size` (`1..200`, padrão `50`)
+  - **Resposta:** `{"total": 320, "page": 1, "page_size": 50, "count": 50, "items": [ConferenceItemSchema, ...]}`
+- **`GET /conferences/{conference_id}/items/{item_id}`** -> `ConferenceItemSchema` (inclui `export_preview_text` e `next_pending_item_id`).
+
+### 5.5 Candidatos e Pesquisa Complementar do Item
+- **`GET /conferences/{conference_id}/items/{item_id}/candidates`** (`CandidateListResponseSchema`):
+  - **Query params:** `page` (`>= 1`, padrão `1`), `page_size` (`1..100`, padrão `20`).
+  - **Resposta:** `{"item_id": "...", "total_found": 56, "stored_candidates": 20, "page": 1, "page_size": 20, "count": 20, "candidates": [CandidateSchema, ...]}` (com `official_portal_url`, `official_detail_url` e `official_url_verified: false`).
+- **`POST /conferences/{conference_id}/items/{item_id}/research`** -> `ConferenceItemSchema`:
+  - **Body (`ResearchItemRequestSchema`, opcional; se todos os campos forem omitidos/nulos, refaz a busca automática):**
+    ```json
+    {
+      "q": "pinca anatomica",
+      "commercial_name": null,
+      "technical_name": null,
+      "registration_number": null,
+      "holder": null,
+      "holder_cnpj": null,
+      "manufacturer": null,
+      "brand": "kolplast",
+      "model": null
+    }
+    ```
+  - Atualiza `candidates` do item sem sobrescrever decisões sanitárias manuais já registradas.
+
+### 5.6 Decisões Sanitárias e Revisão Humana
+- **`PUT /conferences/{conference_id}/items/{item_id}/decision`** -> `ConferenceItemSchema`:
+  - **Body (`ItemDecisionRequestSchema`):**
+    ```json
+    {
+      "decision_type": "REGISTERED",
+      "candidate_id": "cand-uuid",
+      "registration_number": null,
+      "model": "MOD-14",
+      "normative_act": null,
+      "normative_article": null,
+      "justification": null,
+      "supporting_link": null,
+      "notes": "Conferido no portal oficial.",
+      "custom_export_text": null,
+      "official_verified": true
+    }
+    ```
+  - **Regras de validação (retornam `400 BadRequest` quando violadas):**
+    - `REGISTERED` / `NOTIFIED`: exigem `candidate_id` ou `registration_number` não vazio; se manual e ausente na base local, grava `manual_unverified: true`.
+    - `EXEMPT` / `NOT_APPLICABLE` / `OTHER`: exigem `justification` textual não vazia (citar `normative_act` isoladamente é rejeitado).
+    - `PENDING`: retorna o item para `AWAITING_REVIEW`, limpa campos regulatórios e preserva `notes`.
+  - Retorna `next_pending_item_id` para facilitar o avanço contínuo na UI.
+- **`DELETE /conferences/{conference_id}/items/{item_id}/decision`** -> `ConferenceItemSchema`: limpa decisão e retorna o item para `PENDING` / `AWAITING_REVIEW`.
+- **`POST /conferences/{conference_id}/items/{item_id}/mark-pending`** -> `ConferenceItemSchema`:
+  - **Body opcional (`MarkPendingRevisionRequestSchema`):** `{"notes": "Verificar lote/modelo com fabricante"}`.
+  - Marca `review_status = "PENDING_REVISION"` sem apagar eventual decisão anterior.
+
+### 5.7 Finalização e Exportação Excel
+- **`POST /conferences/{conference_id}/finalize`** (`200 OK` -> `ConferenceSchema`):
+  - Bloqueia com `400 BadRequest` se houver qualquer item **cotado** (`is_quoted: true`) com `decision_type == "PENDING"`. Itens não cotados não bloqueiam.
+  - Marca `status = "COMPLETED"`.
+- **`GET /conferences/{conference_id}/export`** (`200 OK`, arquivo binário `.xlsx`):
+  - **Query params:**
+    - `only_quoted` (`bool`, padrão `false`): exporta somente itens cotados se `true`.
+    - `require_complete` (`bool`, padrão `false`): se `true` e houver itens cotados pendentes, retorna `400 BadRequest`; se `false`, permite exportação parcial sinalizada na aba `Resumo_Conferencia`.
+  - **Headers relevantes para o frontend:**
+    - `Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`
+    - `Content-Disposition: attachment; filename="<nome>_conferida.xlsx"` (exposto via CORS em `Access-Control-Expose-Headers`).

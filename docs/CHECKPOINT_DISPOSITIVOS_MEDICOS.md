@@ -1,136 +1,133 @@
-# MSLookup — Checkpoint de Desenvolvimento e Continuidade
+# MSLookup — Checkpoint Integrado e Continuidade
 
 **Branch de desenvolvimento:** `feat/medical-devices-conference`
-**Objetivo:** Preservar o backend implementado para pesquisa de dispositivos médicos da ANVISA e conferência persistente de propostas licitatórias, permitindo retomada imediata do desenvolvimento (inclusive geração e integração do frontend) em outro ambiente.
+
+**Status atual:** Backend e frontend integrados, testados em ambiente isolado e prontos para **homologação prática pelo usuário** com a planilha real (sem necessidade de nova investigação, auditoria ou implementação geral antes da validação manual).
 
 ---
 
 ## 1. Funcionalidades Implementadas
 
-### 1.1 Preservação integral de medicamentos
-- Fluxo original de medicamentos mantido intacto: `GET /drugs/`, `Drug`, `DrugEntity`, `DrugsRepository`, `DrugFinderService`, `src/tasks/anvisa_ingestion.py`, `src/tasks/validator.py` e `src/tasks/loader.py`.
-- `tests/conftest.py` corrigido para definir `DATABASE_URL = "sqlite:///:memory:"` antes da inicialização do `engine`, evitando alterações acidentais no arquivo `mslookup.db` durante a execução da suíte.
+### 1.1 Medicamentos (preservado e corrigido para dados reais da ANVISA)
+- Fluxo preservado: `GET /drugs/`, `Drug`, `DrugEntity`, `DrugsRepository`, `DrugFinderService`, `src/tasks/anvisa_ingestion.py`, `src/tasks/validator.py` e `src/tasks/loader.py`.
+- Corrigido `ResponseValidationError` em `GET /drugs/` com a base real da ANVISA (`207.374` registros em `mslookup.db`):
+  - `active_ingredient` vazio (`""`, presente em `10.713` registros) é normalizado para `null` (`None`) na saída (`DrugAttributesSchema` e `DrugFinderService`) e em futuras ingestões (`loader.py`), sem inventar princípios ativos nem excluir registros.
+  - `DrugAttributesSchema` ajustado apenas na serialização de resposta para aceitar princípios ativos multicomponentes até `500` caracteres (`1.373` registros > 200 chars, máx. `380`) e números históricos de registro entre `1` e `20` caracteres (`56` registros < 9 dígitos), mantendo validações estritas de entrada em `DrugQuerySchema`.
 
 ### 1.2 Ingestão independente de dispositivos médicos
 - **Validação CSV (`src/tasks/medical_devices_validator.py`)**: valida encoding (`latin-1` / `utf-8`), delimitador `;` e as 12 colunas obrigatórias de `TA_PRODUTO_SAUDE_SITE.csv`.
 - **Carga transacional (`src/tasks/medical_devices_loader.py`)**:
   - Preserva todas as relações `(NUMERO_REGISTRO_CADASTRO, NOME_FABRICANTE, NOME_PAIS_FABRIC)`.
-  - Trata `VALIDADE_REGISTRO_CADASTRO = "VIGENTE"` como vigência indeterminada (`is_indeterminate_validity=True`, `validity_date=None`) sem marcá-la como expirada.
-  - Executa substituição da tabela `medical_devices`, rebuild do índice SQLite FTS5 (`medical_devices_fts`) e atualização de `ingestion_metadata` em transação única (rollback preserva a última base válida em caso de falha).
-  - Reconcilia `conference_items` já existentes após re-ingestão, sinalizando itens cuja regularização desapareceu ou sofreu alteração (`base_change_alert` e `review_status = PENDING_REVISION`), sem apagar seleções ou decisões manuais.
-- **CLI (`src/tasks/medical_devices_ingestion.py`)**: executa download de `https://dados.anvisa.gov.br/dados/TA_PRODUTO_SAUDE_SITE.csv` (ou leitura local com `--skip-download`), validação e carga.
-- **Loader incremental de modelos (`src/tasks/medical_device_models_loader.py`)**: suporte opcional para ingestão em chunks de `TA_PRODUTO_SAUDE_MODELO.csv` (`~1,23 GB`), com filtro opcional por conjunto de registros (`filter_registrations`). A base principal opera de forma 100% independente.
+  - Trata `VALIDADE_REGISTRO_CADASTRO = "VIGENTE"` como vigência indeterminada (`is_indeterminate_validity=True`, `validity_date=None`).
+  - Substitui `medical_devices`, reconstrói o índice SQLite FTS5 (`medical_devices_fts`) e atualiza `ingestion_metadata` em transação única (rollback preserva a última base válida em caso de falha).
+  - Reconcilia `conference_items` existentes após re-ingestão, sinalizando alterações (`base_change_alert` e `review_status = PENDING_REVISION`) sem apagar seleções ou decisões humanas.
+- **CLI (`src/tasks/medical_devices_ingestion.py`)**: download de `https://dados.anvisa.gov.br/dados/TA_PRODUTO_SAUDE_SITE.csv` (ou `--skip-download`).
+- **Loader incremental de modelos (`src/tasks/medical_device_models_loader.py`)**: suporte opcional para `TA_PRODUTO_SAUDE_MODELO.csv` (`~1,23 GB`); a base principal opera 100% independente.
 
 ### 1.3 Motor de pesquisa de dispositivos médicos
-- **Tokenização (`src/utils/device_search_tokens.py`)**: reutiliza `normalize_text`, remove medidas/unidades e palavras genéricas de edital (`ref`, `mod`, `cod`, `nr`, `lote`, etc.) e aplica radicalização básica de plurais em português (ex.: `descartavel` -> `descartave` para alcançar `Descartaveis`).
+- **Tokenização (`src/utils/device_search_tokens.py`)**: reutiliza `normalize_text`, remove medidas/unidades e termos genéricos de edital e aplica radicalização básica de plurais em português.
 - **Repositório e serviço (`src/repositories/medical_devices_repository.py`, `src/services/medical_device_search_service.py`)**:
-  - Pesquisa por nome comercial, nome técnico, número de regularização, marca, detentor, fabricante, CNPJ do detentor e modelo (quando disponível).
-  - Utiliza SQLite FTS5 com fallback automático para `LIKE` SQLAlchemy.
-  - Agrupa resultados por `registration_number`, preservando todos os fabricantes/países e modelos associados, com paginação (`total_registrations` vs `total_rows`).
-  - Apresenta evidências factuais de correspondência (`match_evidences`), sem scores heurísticos apresentados como probabilidade estatística.
-  - Inclui `official_portal_url`, `official_detail_url` e `official_url_verified: false`.
+  - SQLite FTS5 com fallback automático para `LIKE` SQLAlchemy.
+  - Agrupamento por `registration_number`, preservando fabricantes/países e modelos, paginação (`total_registrations` vs `total_rows`), evidências factuais (`match_evidences`, sem scores probabilísticos) e links `official_portal_url`, `official_detail_url` e `official_url_verified: false`.
 
 ### 1.4 Conferência persistente, pesquisa em lote e enquadramento sanitário
 - **Importação e exportação Excel (`src/services/excel_proposal_service.py`)**:
-  - Compatível com planilhas `Proposta_SICP` e `Proposta_DigitaGRP` geradas pelo SICP Hub (além de colunas opcionais `Fabricante`, `Modelo`, `Código Comercial`).
-  - Identifica itens cotados (`is_quoted`), dados incompletos (`has_incomplete_data`) e seleciona cotados por padrão (`selected_for_search`), permitindo ajuste manual quando a proposta ainda não possui preços.
-  - Exporta `.xlsx` com aba `Proposta_Conferida` (uma linha por item original preservado) e aba `Resumo_Conferencia`, protegendo células contra formula injection (`=`, `+`, `-`, `@`, `\t`, `\r`) e gravando números de regularização como texto (`data_type = "s"`).
-- **Pesquisa em lote (`src/services/conference_search_service.py`)**:
-  - Execução assíncrona em thread dedicada (ou síncrona via `run_async=false`) com progresso persistido em banco (`search_total`, `search_processed`, `search_running`).
-  - Cache em memória por assinatura normalizada na execução em lote, mantendo `ConferenceItemCandidateEntity` independentes por item.
-  - Nunca confirma candidatos automaticamente nem sobrescreve decisões manuais em re-pesquisas.
-- **Decisões sanitárias e autonomia do usuário (`src/services/conference_service.py`)**:
-  - Enquadramentos suportados: `REGISTERED`, `NOTIFIED`, `EXEMPT`, `NOT_APPLICABLE`, `OTHER`, `PENDING`.
-  - Validações: `REGISTERED` e `NOTIFIED` exigem `registration_number` (manual ou via `candidate_id`, marcando `manual_unverified=True` quando não encontrado na base local); `EXEMPT`, `NOT_APPLICABLE` e `OTHER` exigem `justification` textual (citar RDC isoladamente sem justificativa é rejeitado com HTTP 400).
-  - Permite `normative_act`, `normative_article`, `supporting_link`, `notes`, `custom_export_text`, `official_verified` e prévia ao vivo (`export_preview_text`).
-  - Finalização (`POST /conferences/{id}/finalize`) bloqueada se houver itens cotados com decisão `PENDING`; itens não cotados não bloqueiam. Exportação parcial sempre permitida e sinalizada como incompleta.
+  - Compatível com `Proposta_SICP`, `Proposta_DigitaGRP` e planilhas equivalentes (além de colunas opcionais `Fabricante`, `Modelo`, `Código Comercial`).
+  - Diferencia itens cotados (`is_quoted`), dados incompletos (`has_incomplete_data`) e seleciona cotados por padrão (`selected_for_search`), permitindo ajuste manual quando ainda não há preços.
+  - Exporta `.xlsx` (`Proposta_Conferida` e `Resumo_Conferencia`), protegendo contra formula injection e gravando números de regularização como texto (`data_type = "s"`).
+- **Pesquisa em lote (`src/services/conference_search_service.py`)**: execução assíncrona em thread dedicada (ou síncrona via `run_async=false`) com progresso persistido em banco (`search_total`, `search_processed`, `search_running`), sem confirmar candidatos automaticamente e sem sobrescrever decisões humanas.
+- **Decisões sanitárias (`src/services/conference_service.py`)**:
+  - Enquadramentos: `REGISTERED`, `NOTIFIED`, `EXEMPT`, `NOT_APPLICABLE`, `OTHER`, `PENDING`.
+  - `REGISTERED`/`NOTIFIED` exigem `registration_number` (candidato ou manual; `manual_unverified=True` se ausente na base local); `EXEMPT`/`NOT_APPLICABLE`/`OTHER` exigem `justification` textual (RDC isolada sem justificativa retorna HTTP 400).
+  - Finalização (`POST /conferences/{id}/finalize`) bloqueada se houver itens cotados `PENDING`; itens não cotados não bloqueiam. Exportação parcial sempre permitida.
+
+### 1.5 Frontend Web (`frontend/`)
+- Implementado em **React 19 + TypeScript + Vite + Tailwind CSS v4**, com fontes locais `Inter` e `JetBrains Mono` (`@fontsource`, sem dependência de CDN).
+- Fluxo de conferência sequencial centralizado (**uma tarefa por vez**, coluna `max-w-[780px]`, sem barra lateral permanente e sem dashboards decorativos):
+  - `/` (`HomePage`): lista de conferências salvas e retomada.
+  - `/conferences/new` (`NewConferencePage`): importação `.xlsx` (SICP / DigitaGRP), resumo imediato, seleção opcional de itens antes dos preços e disparo da pesquisa em lote.
+  - `/conferences/:conferenceId` (`ConferenceWorkspacePage`): cabeçalho compacto com progresso efetivo separado da posição na sequência e do número original do item; barra real de progresso assíncrono não bloqueante; descrição predominante + marca ofertada; candidatos recolhidos por padrão sem numeração ou scores; expansão sob demanda (`Detalhes`) sem seleção automática; consulta oficial ANVISA em nova aba sem marcar verificação automática; seleção com escolha `Registro`/`Notificação`, prévia ao vivo e salvamento com proteção de alterações não salvas; pesquisa complementar; estado objetivo para 0 candidatos; ponto único `Definir manualmente` abaixo dos candidatos com modal contextual acessível; acesso sob demanda a `Ver lista de itens`.
+  - `/conferences/:conferenceId/review` (`ReviewExportPage`): contadores reais, atalho para itens cotados pendentes, exportação parcial e finalização/exportação completa `.xlsx`.
+  - `/lookup` (`LookupPage`): consulta individual independente para dispositivos médicos e medicamentos.
 
 ---
 
-## 2. Decisões de Produto Aprovadas
+## 2. Decisões de Produto Consolidadas
 
-1. O Excel atua apenas como formato de entrada e saída; a conferência item a item ocorre na aplicação web.
-2. O usuário pode concluir qualquer item com enquadramento sanitário próprio independentemente da existência ou quantidade de candidatos na base local.
-3. Ausência de candidatos (`NOT_FOUND`) jamais é convertida em `EXEMPT` ou `NOT_APPLICABLE` nem interpretada como isenção/irregularidade.
-4. Estado da pesquisa automática, candidatos encontrados, decisão sanitária do usuário, verificação no portal oficial e texto de exportação são mantidos estruturalmente independentes.
-5. Nenhum candidato é confirmado automaticamente (mesmo quando único).
+1. O Excel atua apenas como entrada e saída; a conferência item a item ocorre na aplicação web.
+2. O usuário pode concluir qualquer item com enquadramento sanitário próprio independentemente de candidatos na base local.
+3. Ausência de candidatos (`NOT_FOUND`) jamais é convertida em `EXEMPT` ou `NOT_APPLICABLE` nem interpretada como isenção ou irregularidade.
+4. Estado da pesquisa automática, candidatos, decisão humana, verificação oficial no portal ANVISA e texto de exportação são independentes.
+5. Nenhum candidato é confirmado automaticamente (mesmo quando único), nem expandi-lo o seleciona.
 6. Nenhuma integração direta de código ou banco entre `mslookup` e `sicphub` nesta etapa (intercâmbio via `.xlsx`).
 
 ---
 
-## 3. Arquitetura Atual
+## 3. Identidade Visual Aprovada e Referências de Design
 
-- **Domínio (`src/core/`)**:
-  - `src/core/models/drugs.py`, `src/core/models/medical_devices.py`, `src/core/models/conferences.py`
-  - `src/core/errors/domain_errors.py`
-- **Infraestrutura e Persistência (`src/infra/db/`)**:
-  - `src/infra/db/settings/connection.py` (SQLite com `check_same_thread=False`, `PRAGMA foreign_keys=ON`, `WAL` em disco e `StaticPool` em `:memory:`)
-  - `src/infra/db/settings/create_tables.py` (criação de tabelas + índice FTS5 e triggers `ai`/`ad`/`au`)
-  - Entidades: `drugs`, `medical_devices`, `medical_device_models`, `ingestion_metadata`, `conferences`, `conference_items`, `conference_item_candidates`
-- **Repositórios (`src/repositories/`)**:
-  - `drugs_repository.py`, `medical_devices_repository.py`, `conferences_repository.py`
-- **Serviços (`src/services/`)**:
-  - `drug_finder_service.py`, `medical_device_search_service.py`, `excel_proposal_service.py`, `conference_service.py`, `conference_search_service.py`
-- **Tasks (`src/tasks/`)**:
-  - `downloader.py`, `anvisa_ingestion.py`, `validator.py`, `loader.py`, `medical_devices_ingestion.py`, `medical_devices_validator.py`, `medical_devices_loader.py`, `medical_device_models_loader.py`
-- **Utilitários (`src/utils/`)**:
-  - `device_search_tokens.py`, `normalizer.py`, `logging.py`
-- **API (`src/api/` e `src/main.py`)**:
-  - `drug_routes.py`, `drug_schemas.py`, `medical_device_routes.py`, `medical_device_schemas.py`, `conference_routes.py`, `conference_schemas.py`, `errors/error_handler.py`
+- Referências aprovadas preservadas em `docs/design/` (`README.md`, `DESIGN.md` consolidado e os 5 estados de referência visual do Stitch: `conferencia-principal`, `registro-expandido`, `registro-selecionado`, `definicao-manual`, `sem-candidatos`).
+- Tema claro (`#f8f9ff`), cards `#ffffff`, superfícies contextuais `#eff4ff`/`#e5eeff`, azul institucional (`#00288e` / `#1e40af` / `#0051d5`), texto `#0b1c30`/`#444653`, `Inter` para interface/descrições e `JetBrains Mono` (`tabular-nums`) para registros, processos, CNPJ e contadores.
+- Proibidos: barras laterais permanentes, numeração ordinal de candidatos, scores percentuais, botões duplicados de definição manual, CATMAT/lotes/matrícula técnica inventados e ações automáticas de print/autenticação.
 
 ---
 
-## 4. Contratos da API
+## 4. Estrutura do Projeto (Backend e Frontend)
 
-- **Medicamentos (preservado)**:
-  - `GET /drugs/`
-- **Dispositivos médicos (`/medical-devices`)**:
-  - `GET /medical-devices/search` (`q`, `commercial_name`, `technical_name`, `registration_number`, `holder`, `holder_cnpj`, `manufacturer`, `brand`, `model`, `page`, `page_size`)
-  - `GET /medical-devices/metadata`
-  - `GET /medical-devices/{registration_number}`
+### Backend (`src/`)
+- **Domínio (`src/core/`)**: `models/drugs.py`, `models/medical_devices.py`, `models/conferences.py`, `errors/domain_errors.py`.
+- **Infraestrutura (`src/infra/db/`)**: `settings/connection.py` (SQLite com `PRAGMA foreign_keys=ON`, `WAL` em disco, `StaticPool` em `:memory:`), `settings/create_tables.py` (tabelas + FTS5 + triggers), entidades `drugs`, `medical_devices`, `medical_device_models`, `ingestion_metadata`, `conferences`, `conference_items`, `conference_item_candidates`.
+- **Repositórios (`src/repositories/`)**: `drugs_repository.py`, `medical_devices_repository.py`, `conferences_repository.py`.
+- **Serviços (`src/services/`)**: `drug_finder_service.py`, `medical_device_search_service.py`, `excel_proposal_service.py`, `conference_service.py`, `conference_search_service.py`.
+- **Tasks (`src/tasks/`)**: `downloader.py`, `anvisa_ingestion.py`, `validator.py`, `loader.py`, `medical_devices_ingestion.py`, `medical_devices_validator.py`, `medical_devices_loader.py`, `medical_device_models_loader.py`.
+- **Utilitários (`src/utils/`)**: `device_search_tokens.py`, `normalizer.py`, `logging.py`.
+- **API (`src/api/`, `src/main.py`, `run.py`)**: `drug_routes.py`, `drug_schemas.py`, `medical_device_routes.py`, `medical_device_schemas.py`, `conference_routes.py`, `conference_schemas.py`, `errors/error_handler.py`, `CORSMiddleware` parametrizado e bind padrão em `127.0.0.1:5000`.
+
+### Frontend (`frontend/`)
+- **Configuração**: `package.json`, `package-lock.json`, `vite.config.ts`, `tsconfig.json`, `index.html`, `.env.example`, `playwright.config.ts`, `src/vite-env.d.ts`, `src/index.css`.
+- **Cliente API e utilitários (`frontend/src/api/`, `frontend/src/utils/`)**: `client.ts`, `types.ts`, `conferences.ts`, `medicalDevices.ts`, `drugs.ts`, `sanitary.ts`.
+- **Componentes (`frontend/src/components/`)**: `AppHeader.tsx`, `CandidateCard.tsx`, `ComplementarySearchBox.tsx`, `ManualDecisionModal.tsx`, `ItemListModal.tsx`.
+- **Páginas (`frontend/src/pages/`)**: `HomePage.tsx`, `NewConferencePage.tsx`, `ConferenceWorkspacePage.tsx`, `ReviewExportPage.tsx`, `LookupPage.tsx`.
+- **Testes (`frontend/src/**/*.test.*` e `frontend/e2e/`)**: `sanitary.test.ts`, `CandidateAndManual.test.tsx`, `e2e_backend.py` (servidor isolado com SQLite temporário e fixtures sintéticas), `mslookup.spec.ts`.
+
+---
+
+## 5. Rotas e Contratos da API
+
+Referência técnica completa e exemplos JSON em [`docs/CONTRATOS_API_FRONTEND.md`](CONTRATOS_API_FRONTEND.md) (fonte canônica em `GET /openapi.json` e Swagger `GET /docs`):
+
+- **Medicamentos**: `GET /drugs/`
+- **Dispositivos médicos (`/medical-devices`)**: `GET /medical-devices/search`, `GET /medical-devices/metadata`, `GET /medical-devices/{registration_number}`
 - **Conferências (`/conferences`)**:
-  - `POST /conferences/import` (multipart: `file` `.xlsx`, `name` opcional) -> `201`
-  - `GET /conferences/` -> lista conferências
-  - `GET /conferences/{conference_id}` -> detalhes + `summary`
-  - `GET /conferences/{conference_id}/progress` -> progresso em lote + contagens
-  - `POST /conferences/{conference_id}/search` (`{item_ids, only_selected, run_async}`)
-  - `GET /conferences/{conference_id}/items` (`search_status`, `review_status`, `decision_type`, `only_quoted`, `only_selected_for_search`, `pending_only`, `selected_only`, `no_candidates_only`, `q`, `page`, `page_size`)
-  - `PATCH /conferences/{conference_id}/items/selection` (`{item_ids, selected_for_search}`)
-  - `GET /conferences/{conference_id}/items/{item_id}`
-  - `GET /conferences/{conference_id}/items/{item_id}/candidates` (`page`, `page_size`)
-  - `POST /conferences/{conference_id}/items/{item_id}/research` (critérios customizados de busca)
-  - `PUT /conferences/{conference_id}/items/{item_id}/decision` (registra decisão sanitária e retorna `next_pending_item_id`)
-  - `DELETE /conferences/{conference_id}/items/{item_id}/decision` (retorna decisão para `PENDING`)
-  - `POST /conferences/{conference_id}/items/{item_id}/mark-pending` (marca `PENDING_REVISION`)
-  - `POST /conferences/{conference_id}/finalize` (valida cotados e marca `COMPLETED`)
-  - `GET /conferences/{conference_id}/export` (`only_quoted`, `require_complete`) -> `.xlsx`
+  - `POST /conferences/import` (`multipart/form-data`, `201`)
+  - `GET /conferences/`, `GET /conferences/{conference_id}`, `GET /conferences/{conference_id}/progress`
+  - `POST /conferences/{conference_id}/search`, `PATCH /conferences/{conference_id}/items/selection`
+  - `GET /conferences/{conference_id}/items`, `GET /conferences/{conference_id}/items/{item_id}`
+  - `GET /conferences/{conference_id}/items/{item_id}/candidates`, `POST /conferences/{conference_id}/items/{item_id}/research`
+  - `PUT /conferences/{conference_id}/items/{item_id}/decision`, `DELETE /conferences/{conference_id}/items/{item_id}/decision`, `POST /conferences/{conference_id}/items/{item_id}/mark-pending`
+  - `POST /conferences/{conference_id}/finalize`, `GET /conferences/{conference_id}/export` (`only_quoted`, `require_complete`)
 
 ---
 
-## 5. Comandos de Ambiente e Operação
+## 6. Reconstrução do Ambiente em Outro Computador
 
-> **Portabilidade e segurança:** bases brutas (`raw_data/`), bancos SQLite locais (`*.db`), planilhas comerciais, logs e arquivos `.env` não são versionados no Git (`.gitignore`). Em um novo computador, reconstrua o ambiente e baixe novamente os dados com os comandos abaixo.
+> **Portabilidade e segurança:** bases brutas (`raw_data/`), bancos SQLite locais (`*.db`, `*.db-wal`, `*.db-shm`), planilhas comerciais reais, arquivos `.env` privados, `node_modules/`, `dist/`, logs e relatórios temporários ficam fora do Git (`.gitignore`).
 
-### 5.0 Clonar e posicionar na branch de desenvolvimento
-Requisito: Python `3.12` (`.python-version`) e Poetry instalados.
+### 6.1 Clonar e posicionar na branch
+Pré-requisitos: Python `3.12` (`.python-version`), Poetry, Node.js (`>= 20`, testado com `v24.19.0`) e npm.
 ```bash
 git clone https://github.com/MuriloCSeidenstucker/mslookup-ref.git
 cd mslookup-ref
 git checkout feat/medical-devices-conference
 ```
-Opcionalmente, crie um `.env` local caso queira sobrescrever o padrão `DATABASE_URL=sqlite:///mslookup.db`.
 
-### 5.1 Instalação das dependências
+### 6.2 Instalar dependências do backend e inicializar o banco
 ```bash
 poetry install
-```
-
-### 5.2 Inicialização do banco de dados
-```bash
 poetry run python -m src.infra.db.settings.create_tables
 ```
+*(Alternativa fora do Poetry: `pip install -r requirements.txt`.)*
 
-### 5.3 Ingestão das bases da ANVISA
+### 6.3 Ingestão das bases da ANVISA
 - **Medicamentos**:
   ```bash
   poetry run python -m src.tasks.anvisa_ingestion
@@ -143,123 +140,78 @@ poetry run python -m src.infra.db.settings.create_tables
   ```bash
   poetry run python -m src.tasks.medical_devices_ingestion --skip-download
   ```
-- **Modelos de dispositivos (opcional, apenas se `TA_PRODUTO_SAUDE_MODELO.csv` for baixado localmente)**:
-  Utilizar `load_medical_device_models_csv` em `src/tasks/medical_device_models_loader.py` com processamento incremental (`batch_size` configurável e `filter_registrations` opcional).
+- **Modelos (`TA_PRODUTO_SAUDE_MODELO.csv`, ~1,23 GB — opcional, não baixar por padrão)**: usar `load_medical_device_models_csv` em `src/tasks/medical_device_models_loader.py` se necessário no futuro.
 
-### 5.4 Iniciar a API
+### 6.4 Instalar dependências do frontend
+```bash
+cd frontend
+npm ci
+```
+*(No Windows PowerShell, se a política de execução bloquear `npm.ps1`, utilize `npm.cmd ci` e `npx.cmd`.)*
+
+### 6.5 Configuração de CORS, host e `VITE_API_BASE_URL`
+- **Backend (`src/main.py` e `run.py`)**:
+  - Bind padrão em `127.0.0.1:5000` (configurável por `API_HOST` e `API_PORT`, evitando exposição desnecessária à rede externa).
+  - `CORS_ALLOWED_ORIGINS` aceita lista separada por vírgulas (padrão: `http://localhost:5173,http://127.0.0.1:5173`), rejeitando wildcard `*` e expondo `Content-Disposition` para downloads `.xlsx`.
+- **Frontend (`frontend/.env.example`)**:
+  - `VITE_API_BASE_URL` define a URL base da API (padrão: `http://127.0.0.1:5000`). Copie `frontend/.env.example` para `frontend/.env.local` apenas se precisar alterar a URL.
+- **Usar porta alternativa caso a `5173` esteja ocupada** (ex.: por outro projeto local como o BalanceHub, sem fixar porta alternativa no código):
+  - Inicie o backend incluindo a porta escolhida em `CORS_ALLOWED_ORIGINS` (exemplo com `5175`):
+    - PowerShell: `$env:CORS_ALLOWED_ORIGINS="http://localhost:5173,http://127.0.0.1:5173,http://localhost:5175,http://127.0.0.1:5175"; poetry run python run.py`
+    - Bash: `CORS_ALLOWED_ORIGINS="http://localhost:5173,http://127.0.0.1:5173,http://localhost:5175,http://127.0.0.1:5175" poetry run python run.py`
+  - Inicie o frontend na porta alternativa: `npx vite --host 127.0.0.1 --port 5175` (ou `npx.cmd` no PowerShell).
+
+### 6.6 Iniciar backend e frontend (porta padrão `5173`)
+Terminal 1 (raiz do repositório):
 ```bash
 poetry run python run.py
 ```
-Swagger disponível em `http://localhost:5000/docs`.
-
----
-
-## 6. Resultados de Testes, Formatação, Benchmarks e Pylint
-
-- **Suíte automatizada**: `poetry run pytest -vv` -> **73 passed in 9.23s** (57 testes originais preservados + 16 novos testes unitários e de integração; 1 aviso local de permissão em `.pytest_cache`).
-- **Formatação e imports**: `poetry run black --check src tests` e `poetry run isort --check src tests` aprovados (`78 files would be left unchanged`).
-- **Verificação de whitespace/diff**: `git diff --check` aprovado sem ocorrências.
-- **Benchmark com base real (`TA_PRODUTO_SAUDE_SITE.csv`)**:
-  - Ingestão completa: `116.958` linhas / `101.471` registros distintos (`DT_ATUALIZACAO_DADO`: `11/30/2026 19:00:00`, contagens confirmadas em `ingestion_metadata`; duração reportada na carga: `12,97 s`).
-  - Lote de `831` itens simulados (sem repetição de descrição): `10,90 s` (`13,11 ms/item`, conforme relatório do backend).
-- **Avisos remanescentes do Pylint** (execução `pylint -rn -sn --rcfile=.pylintrc --load-plugins=pylint.extensions.docparams src tests`, mantidos sem refatoração nesta etapa):
-  - `E1102 (not-callable)` em `func.now` / `func.count`: `src/infra/db/entities/conference_entity.py`, `src/infra/db/entities/medical_device_entity.py`, `src/repositories/conferences_repository.py`, `src/repositories/medical_devices_repository.py`.
-  - Complexidade/tamanho de funções (`R0911`, `R0912`, `R0914`, `R0915`): `src/repositories/conferences_repository.py`, `src/repositories/medical_devices_repository.py`, `src/services/conference_search_service.py`, `src/services/conference_service.py`, `src/services/excel_proposal_service.py`, `src/tasks/medical_devices_loader.py`, `tests/integration/api/conference_routes_test.py`.
-  - `C0413 (wrong-import-position)` em `tests/conftest.py` (decorrente da definição intencional de `DATABASE_URL = "sqlite:///:memory:"` antes de importar `connection`).
-  - `R0801 (duplicate-code)` entre schemas/loaders/testes similares.
-
----
-
-## 7. Limitações Conhecidas
-
-1. **Links oficiais da ANVISA**: o portal `https://consultas.anvisa.gov.br/` apresentou desafio anti-bot Cloudflare (`Executando verificação de segurança`) durante tentativa automatizada de validação em navegador headless. Por integridade regulatória, `official_url_verified` permanece `false`, fornecendo o endereço de pesquisa oficial (`https://consultas.anvisa.gov.br/#/saude/`), a URL candidata construída por processo/registro e a cópia do identificador para confirmação humana no navegador.
-2. **Base de modelos (`1,23 GB`)**: não ingerida por padrão; variações existentes apenas em `DS_MODELO_PRODUTO_MEDICO` (ex.: `dente de rato`) não aparecem na base principal e dependem de busca por termo-núcleo, filtro de marca ou carga opcional da tabela de modelos.
-3. **Avisos de Pylint e `requirements.txt`**: `poetry.lock` e `pyproject.toml` foram atualizados com `openpyxl`, mas `requirements.txt` não foi reexportado porque o plugin `poetry-export` não está instalado neste ambiente; os avisos de Pylint listados na seção 6 permanecem para limpeza pontual antes de merge futuro na `main`.
-
----
-
-## 8. Prompt Completo para o Google Stitch
-
-```text
-Crie o protótipo de uma aplicação web desktop (1280px+), em português brasileiro (pt-BR), chamada "MSLookup — Conferência Sanitária", voltada à preparação de propostas comerciais de licitações hospitalares a partir de planilhas Excel exportadas pelo SICP Hub (SICP / DigitaGRP) e dados públicos da ANVISA.
-
-Diretrizes visuais e de usabilidade:
-- Interface desktop limpa, baixa densidade visual, alto contraste e foco operacional (sem dashboards decorativos, gráficos de vaidade, telas de login/cadastro ou animações distrativas).
-- Tipografia legível com números tabulares para códigos de registro (10-11 dígitos), CNPJ e valores monetários.
-- Divulgação progressiva de informações: exibir primeiro o essencial e expandir detalhes técnicos ou campos específicos somente quando necessário.
-- Integridade regulatória visível: deixar claro que a pesquisa local apoia a conferência e não substitui a confirmação no portal oficial da ANVISA; nunca apresentar scores numéricos probabilísticos.
-
-Fluxo e telas obrigatórias:
-
-1. Tela Inicial de Conferências e Importação:
-- Lista simples de conferências salvas com: nome da licitação/processo, arquivo de origem, sistema (SICP / DigitaGRP), data de importação, progresso de revisão (ex.: "142 / 831 cotados concluídos"), status ("Importada", "Pesquisando", "Em conferência", "Finalizada") e ações "Continuar conferência" e "Exportar Excel".
-- Painel/modal de importação de planilha `.xlsx`: campo para nome da conferência, upload do arquivo Excel do SICP Hub e exibição imediata do resumo pós-importação (total de itens, itens cotados selecionados por padrão, itens não cotados e itens com dados incompletos), além de opção para selecionar manualmente itens para pesquisa caso a proposta ainda não tenha preços preenchidos e botão "Iniciar pesquisa na base ANVISA".
-
-2. Barra de Progresso da Pesquisa em Lote:
-- Barra não bloqueante no topo da área de trabalho mostrando itens pesquisados vs pendentes (ex.: "Pesquisando: 320 / 831"), permitindo que o usuário já comece a conferir os itens já processados enquanto o lote termina em segundo plano.
-
-3. Área de Trabalho Item por Item (tela principal):
-Layout de duas colunas (navegação lateral esquerda + área principal à direita):
-
-- Coluna Lateral Esquerda (Navegação e Filtros):
-  - Campo de busca rápida por número do item, descrição, marca ou registro.
-  - Filtros claros em pílulas: "Todos", "Pendentes", "Concluídos", "Sem candidatos", "Pendente de revisão", "Apenas cotados".
-  - Lista compacta exibindo nº do item, trecho da descrição, marca ofertada e dois indicadores visuais distintos:
-    (a) Estado da pesquisa automática ("Candidatos", "Corresp. insuficiente", "Não encontrado", "Aguardando").
-    (b) Decisão sanitária humana ("Pendente", "Registrado", "Notificado", "Isento", "Não aplicável", "Outra", "Verificado oficial").
-
-- Área Principal Direita (1 item por vez):
-  - Cabeçalho do Item: número do item, descrição integral do edital, unidade, quantidade, marca ofertada, valor unitário e botões de navegação "Anterior", "Pular (Marcar pendente de revisão)" e "Próximo pendente".
-  - Bloco 1 — Decisão Sanitária do Usuário (sempre visível e independente do resultado da pesquisa, permitindo concluir qualquer item mesmo sem candidatos):
-    - Seletor objetivo do tipo de enquadramento:
-      1. Registrado na ANVISA (`REGISTERED`)
-      2. Notificado na ANVISA (`NOTIFIED`)
-      3. Isento / Dispensado (`EXEMPT`)
-      4. Não aplicável (`NOT_APPLICABLE`)
-      5. Outra condição regulatória (`OTHER`)
-      6. Pendente (`PENDING`)
-    - Divulgação progressiva dos campos conforme o enquadramento escolhido:
-      - Para Registrado / Notificado: número de regularização (preenchido ao clicar em um candidato OU digitado manualmente, sinalizando quando for entrada manual não verificada na base local) e modelo/referência.
-      - Para Isento / Não aplicável / Outra: campo obrigatório de justificativa textual, além de campos opcionais para ato normativo (RDC / IN), artigo/inciso/anexo e link comprobatório (deixando claro que citar uma RDC isoladamente não substitui a justificativa).
-    - Campos opcionais comuns recolhíveis ("Mais detalhes para exportação"): observações internas, texto personalizado para a coluna "Informação Anvisa" no Excel, e prévia ao vivo do texto que será exportado.
-    - Checkbox explícito: "Consulta confirmada no portal oficial da ANVISA pelo usuário".
-    - Botões: "Salvar e avançar para próximo pendente", "Salvar" e "Limpar decisão". Indicação discreta de salvamento automático e atalho para editar decisões anteriores.
-
-  - Bloco 2 — Candidatos Encontrados e Pesquisa Complementar:
-    - Resumo da pesquisa automática: termos usados, data de atualização da base ANVISA e contagem ("Exibindo 20 de 56 registros encontrados").
-    - Barra de pesquisa complementar recolhível/rápida para pesquisar novamente este item por termos personalizados, marca, fabricante, detentor, CNPJ, modelo ou número de regularização manual.
-    - Lista de cartões recolhíveis (accordion) — recolhidos por padrão, um por número de regularização distinto:
-      - Cabeçalho do cartão: Nome comercial, Nome técnico, Nº de regularização (com botão "Copiar número"), Classe de risco, Validade (`VIGENTE` ou data), Evidências de correspondência (etiquetas claras como "Marca em detentor", "Frase exata no nome comercial").
-      - Corpo expandido sob demanda: Detentor + CNPJ, lista completa de fabricantes e países de fabricação, modelos associados (quando disponíveis), botão "Consultar no portal oficial da ANVISA" (abrindo o endereço oficial em nova aba com aviso de que a abertura não confirma regularidade) e botão principal "Selecionar este candidato".
-    - Representar claramente os estados: item com candidatos selecionáveis, item sem candidatos (com destaque imediato para definição manual de registro/notificação ou declaração de isenção/não aplicabilidade) e alerta de alteração após atualização da base ANVISA.
-
-4. Tela/Modal de Revisão Final e Exportação Excel:
-- Resumo claro de pendências: itens cotados concluídos por tipo de enquadramento, itens cotados ainda pendentes e itens com verificação oficial confirmada.
-- Dois modos explícitos de exportação para `.xlsx` (sem alterar a planilha original):
-  - "Exportar parcial (com pendências identificadas)" — sempre disponível.
-  - "Finalizar e exportar proposta completa" — habilitado apenas quando todos os itens cotados possuírem decisão válida preenchida (itens não cotados não bloqueiam a finalização).
+Terminal 2 (`frontend/`):
+```bash
+npm run dev
 ```
+- API / Swagger: `http://127.0.0.1:5000/docs`
+- Frontend: `http://127.0.0.1:5173`
 
 ---
 
-## 9. Próximas Etapas para Implementação do Frontend
+## 7. Resultados de Testes, Formatação, Build e Pylint
 
-1. Configurar CORS em `src/main.py` para a origem do frontend local quando iniciar a UI.
-2. Gerar e revisar o protótipo no Google Stitch com o prompt da seção 8.
-3. Implementar a aplicação frontend (ex.: React/Vite ou Next.js em diretório dedicado) consumindo os endpoints `/conferences/*` e `/medical-devices/*`.
-4. Tratar os avisos remanescentes do Pylint e atualizar `requirements.txt` antes da revisão final para merge na `main`.
+- **Backend (`poetry run pytest -vv`)**: **78 passed, 1 warning** (apenas `PytestCacheWarning` por permissão local em `.pytest_cache`), com `testpaths = ["src", "tests"]` em `pyproject.toml`.
+- **Formatação Python (`poetry run black --check src tests run.py` e `poetry run isort --check src tests run.py`)**: aprovados (`80 files would be left unchanged`).
+- **Frontend unitário (`npm test` / `npm.cmd test` em `frontend/`)**: **2 arquivos / 6 testes aprovados** (Vitest + Testing Library).
+- **Build do frontend (`npm run build` / `npm.cmd run build`)**: aprovado (`tsc -b && vite build`).
+- **Testes E2E (`npx playwright test` em `frontend/`, com banco SQLite temporário isolado em `frontend/e2e/.tmp/`)**: **4 passed** (`desktop-1366x768` e `desktop-1920x1080`). Caso o navegador Chromium do Playwright ainda não esteja instalado no novo computador, execute `npx playwright install chromium` dentro de `frontend/`.
+- **Benchmark com base real (`TA_PRODUTO_SAUDE_SITE.csv`)**: `116.958` linhas / `101.471` registros distintos (`DT_ATUALIZACAO_DADO`: `11/30/2026 19:00:00`), e `207.374` registros em `drugs`.
+- **Avisos conhecidos do Pylint** (`poetry run pylint -rn -sn --rcfile=.pylintrc --load-plugins=pylint.extensions.docparams src tests`, mantidos sem refatorações adicionais):
+  - `R0914 (too-many-locals)` em `src/repositories/conferences_repository.py:134` (`16/15`), `src/services/conference_search_service.py:102` (`18/15`) e `src/services/excel_proposal_service.py:424` (`16/15`), decorrentes das assinaturas amplas de filtros/exportação.
+  - `R0914`/`R0915` em `tests/integration/api/conference_routes_test.py:107`.
+  - `R0801 (duplicate-code)` estrutural entre schemas (`conference_schemas.py` / `medical_device_schemas.py` / `conference_service.py`), validadores (`validator.py` / `medical_devices_validator.py`), loaders (`medical_devices_loader.py` / `medical_device_models_loader.py`) e fixtures de teste.
 
 ---
 
-## 10. Procedimento de Homologação
+## 8. Procedimento de Homologação Manual (Próxima Etapa)
 
-1. Executar `poetry install`, criar as tabelas (`poetry run python -m src.infra.db.settings.create_tables`) e rodar as ingestões (`anvisa_ingestion` e `medical_devices_ingestion`).
-2. Validar preservação de medicamentos via `GET /drugs/?product_name=DIPIRONA`.
-3. Importar uma planilha `.xlsx` real do SICP Hub via `POST /conferences/import`, conferir contagens de itens cotados e incompletos e disparar `POST /conferences/{id}/search`.
-4. Acompanhar `GET /conferences/{id}/progress`, navegar pelos itens, testar:
-   - seleção de candidato com link oficial e verificação manual no navegador;
-   - preenchimento manual de registro/notificação;
-   - preenchimento de `EXEMPT`/`NOT_APPLICABLE` com justificativa e fundamentação normativa;
-   - tentativa de finalização com pendências (deve bloquear) e exportação parcial (deve marcar pendências);
-   - finalização completa e conferência da planilha exportada (zeros à esquerda preservados e ausência de fórmulas indevidas).
-5. Reiniciar a API (`run.py`) e validar que todas as conferências, decisões e observações permanecem intactas via `GET /conferences/{id}/items`.
+**A próxima etapa é exclusivamente a homologação prática pelo usuário** com uma planilha real do SICP Hub (sem iniciar nova investigação, auditoria ou implementação geral antecipadamente):
+
+1. Subir backend (`poetry run python run.py`) e frontend (`npm run dev` em `frontend/`).
+2. Acessar `http://127.0.0.1:5173/conferences/new`, importar uma planilha real do SICP Hub (SICP ou DigitaGRP) e confirmar contagens de cotados, não cotados e incompletos.
+3. Iniciar a pesquisa na base ANVISA e validar o progresso real não bloqueante.
+4. Na área de conferência item a item, testar:
+   - leitura da descrição integral e marca ofertada;
+   - expansão de candidato, cópia do número e abertura do portal oficial da ANVISA em nova aba;
+   - seleção de candidato (`REGISTERED` / `NOTIFIED`), marcação manual de verificação oficial e `Salvar e avançar`;
+   - pesquisa complementar e `Definir manualmente` (registro manual, isenção fundamentada com justificativa, não aplicável);
+   - ação única `Pular item` e retomada após recarregar a página;
+   - `Ver lista de itens` para filtrar pendentes e navegar diretamente.
+5. Em `Revisão e exportação`, testar exportação parcial `.xlsx`, tentativa de finalização com pendências cotadas (deve bloquear), finalização completa e conferência da planilha exportada (zeros à esquerda preservados e ausência de fórmulas indevidas).
+6. Validar consulta individual em `/lookup` (dispositivos médicos e medicamentos como `DIPIRONA`, `PARACETAMOL` e `METRONIDAZOL`).
+
+---
+
+## 9. Limitações Remanescentes
+
+1. **Links oficiais da ANVISA**: o portal `https://consultas.anvisa.gov.br/` apresenta desafio anti-bot Cloudflare em automação headless; `official_url_verified` permanece `false` e a confirmação ocorre manualmente pelo usuário no navegador.
+2. **Base auxiliar de modelos (`1,23 GB`)**: não ingerida por padrão; variações exclusivas de `DS_MODELO_PRODUTO_MEDICO` exigem busca por termo-núcleo, filtro de marca ou carga opcional da tabela de modelos.
+3. **Avisos pontuais do Pylint**: os 3 `R0914` marginais em `src/` e os `R0914`/`R0915`/`R0801` restantes permanecem para eventual limpeza antes de merge futuro na `main`.
+4. **Sem autenticação**: aplicação destinada a execução local (`127.0.0.1`) até eventual etapa futura de autenticação.

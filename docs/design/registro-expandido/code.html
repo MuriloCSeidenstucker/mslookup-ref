@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+
+<html lang="pt-BR"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><meta content="web_standard" name="shell-type"/><title>MSLookup — Conferência Sanitária</title><link href="https://fonts.googleapis.com" rel="preconnect"/><link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base { html, body { margin: 0; padding: 0; } body { overscroll-behavior: none; } main > :first-child { margin-top: 0 !important; } main > :last-child { margin-bottom: 0 !important; } } ::-webkit-scrollbar { display: none; }</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config = { darkMode: "class", theme: { extend: { "colors": { "surface": "#f8f9ff", "tertiary-fixed": "#85f8c4", "background": "#f8f9ff", "outline-variant": "#c4c5d5", "error-container": "#ffdad6", "error": "#ba1a1a", "on-secondary-fixed-variant": "#003ea8", "on-tertiary-container": "#5bcf9e", "primary-fixed-dim": "#b8c4ff", "outline": "#757684", "tertiary": "#003d28", "surface-container-lowest": "#ffffff", "on-error-container": "#93000a", "on-secondary-container": "#fefcff", "on-background": "#0b1c30", "secondary-container": "#316bf3", "secondary-fixed-dim": "#b4c5ff", "on-primary-container": "#a8b8ff", "tertiary-fixed-dim": "#68dba9", "on-primary-fixed": "#001453", "on-primary": "#ffffff", "primary-container": "#1e40af", "surface-dim": "#cbdbf5", "on-surface": "#0b1c30", "on-tertiary-fixed-variant": "#005137", "on-primary-fixed-variant": "#173bab", "on-secondary-fixed": "#00174b", "on-tertiary": "#ffffff", "primary": "#00288e", "secondary-fixed": "#dbe1ff", "surface-variant": "#d3e4fe", "on-tertiary-fixed": "#002114", "inverse-on-surface": "#eaf1ff", "on-surface-variant": "#444653", "inverse-primary": "#b8c4ff", "surface-container-highest": "#d3e4fe", "inverse-surface": "#213145", "on-error": "#ffffff", "on-secondary": "#ffffff", "surface-tint": "#3755c3", "surface-container-high": "#dce9ff", "surface-container-low": "#eff4ff", "secondary": "#0051d5", "surface-bright": "#f8f9ff", "primary-fixed": "#dde1ff", "surface-container": "#e5eeff", "tertiary-container": "#00563a" }, "borderRadius": { "DEFAULT": "0.125rem", "lg": "0.25rem", "xl": "0.5rem", "full": "0.75rem" }, "spacing": { "space-xs": "0.25rem", "space-sm": "0.375rem", "space-xl": "1.25rem", "space-md": "0.5rem", "space-lg": "0.75rem", "gutter": "0.75rem", "margin": "1rem", "margin-desktop": "1.5rem", "gutter-desktop": "1rem" }, "fontFamily": { "label-md": [ "Inter" ], "body-sm": [ "Inter" ], "data-mono": [ "JetBrains Mono" ], "headline-md": [ "Inter" ], "body-lg": [ "Inter" ], "headline-sm": [ "Inter" ], "label-sm": [ "Inter" ], "headline-lg": [ "Inter" ], "body-md": [ "Inter" ], "data-mono-dense": [ "JetBrains Mono" ] }, "fontSize": { "label-md": [ "0.75rem", { "lineHeight": "1rem", "letterSpacing": "0.04em", "fontWeight": "600" } ], "body-sm": [ "0.8125rem", { "lineHeight": "1.125rem", "fontWeight": "400" } ], "data-mono": [ "0.8125rem", { "lineHeight": "1.125rem", "letterSpacing": "-0.02em", "fontWeight": "500" } ], "headline-md": [ "1.25rem", { "lineHeight": "1.75rem", "letterSpacing": "-0.01em", "fontWeight": "600" } ], "body-lg": [ "0.9375rem", { "lineHeight": "1.375rem", "fontWeight": "400" } ], "headline-sm": [ "1rem", { "lineHeight": "1.5rem", "letterSpacing": "0em", "fontWeight": "600" } ], "label-sm": [ "0.6875rem", { "lineHeight": "0.875rem", "letterSpacing": "0.05em", "fontWeight": "600" } ], "headline-lg": [ "1.75rem", { "lineHeight": "2.25rem", "letterSpacing": "-0.02em", "fontWeight": "600" } ], "body-md": [ "0.875rem", { "lineHeight": "1.25rem", "fontWeight": "400" } ], "data-mono-dense": [ "0.75rem", { "lineHeight": "1rem", "letterSpacing": "-0.01em", "fontWeight": "500" } ] } } } };</script></head><body class="bg-surface font-body-md text-body-md text-on-surface min-h-screen flex flex-col antialiased selection:bg-primary-fixed selection:text-on-primary-fixed"><header class="fixed top-0 left-0 right-0 z-40 bg-surface/90 backdrop-blur-md border-b border-outline-variant/30"><div class="h-14 max-w-4xl mx-auto px-margin md:px-margin-desktop flex items-center justify-between gap-space-md"><div class="flex items-center gap-space-sm"><span class="font-headline-sm text-headline-sm font-semibold tracking-tight text-primary">MSLookup</span><span class="hidden sm:inline-block font-label-sm text-label-sm uppercase tracking-wider text-outline px-space-xs py-0.5 rounded bg-surface-container-low">Conferência</span></div><div class="flex items-center justify-center"><div class="flex items-center gap-space-xs font-data-mono text-data-mono text-on-surface-variant bg-surface-container-low/70 px-space-md py-1 rounded"><span class="text-on-surface font-semibold">Item 143</span><span class="text-outline">de 831</span><span class="text-primary font-medium pl-space-xs">(17%)</span></div></div><nav class="flex items-center" data-active-classes="bg-surface-container-high text-on-surface font-semibold"><a class="inline-flex items-center gap-space-xs text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low px-space-md py-1.5 rounded transition-colors font-body-sm text-body-sm" data-path="lista-de-itens" href="#"><span class="material-symbols-outlined text-[18px]">list_alt</span><span>Ver lista de itens</span></a></nav></div></header><main class="w-full pt-14 flex-1"><div class="flex flex-col w-full">
+<!-- Progress Tracker Module -->
+<div class="w-full bg-surface-container-low/60 py-space-sm px-margin md:px-margin-desktop">
+<div class="max-w-4xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-space-sm">
+<div class="flex items-center gap-space-md">
+<span class="font-label-sm text-label-sm uppercase tracking-wider text-outline">Progresso Global</span>
+<div class="flex items-center gap-space-xs font-data-mono text-data-mono text-on-surface">
+<span class="font-semibold text-primary">142 conferidos</span>
+<span class="text-outline">/ 831</span>
+<span class="font-semibold text-on-surface-variant text-label-sm ml-space-xs">(17% concluído)</span>
+</div>
+</div>
+<div class="flex items-center gap-space-sm w-full sm:w-64">
+<div class="h-1.5 w-full bg-surface-container-highest rounded-full overflow-hidden">
+<div class="h-full bg-secondary transition-all duration-300 rounded-full" style="width: 17.08%"></div>
+</div>
+<span class="font-data-mono-dense text-data-mono-dense text-outline">17%</span>
+</div>
+</div>
+</div>
+<div class="w-full max-w-4xl mx-auto px-margin md:px-margin-desktop py-space-md flex flex-col gap-space-lg">
+<!-- Sub-navegação estrita -->
+<nav aria-label="Navegação entre itens" class="flex items-center justify-between pt-space-xs">
+<button class="group inline-flex items-center gap-space-xs px-space-md py-1.5 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors font-body-sm text-body-sm" type="button">
+<span class="material-symbols-outlined text-[18px] group-hover:-translate-x-0.5 transition-transform">arrow_back</span>
+<span>Item anterior (142)</span>
+</button>
+<button class="group inline-flex items-center gap-space-xs px-space-md py-1.5 rounded-lg text-on-surface-variant hover:text-secondary hover:bg-surface-container transition-colors font-body-sm text-body-sm" type="button">
+<span>Pular este item</span>
+<span class="material-symbols-outlined text-[18px] group-hover:translate-x-0.5 transition-transform">arrow_forward</span>
+</button>
+</nav>
+<!-- Card Principal do Produto em Análise -->
+<section class="bg-surface-container-lowest rounded-xl p-space-lg shadow-sm flex flex-col gap-space-md">
+<div class="flex flex-wrap items-center justify-between gap-space-xs">
+<div class="inline-flex items-center gap-space-xs px-space-sm py-0.5 rounded bg-surface-container-low text-primary">
+<span class="material-symbols-outlined text-[14px]">inventory_2</span>
+<span class="font-label-sm text-label-sm uppercase tracking-wider font-semibold">Lote 04 · Material Médico-Hospitalar</span>
+</div>
+<span class="font-data-mono text-data-mono-dense text-outline">Cód. Interno: MAT-8812</span>
+</div>
+<div class="flex flex-col gap-space-xs">
+<h1 class="font-headline-md text-headline-md text-on-surface tracking-tight font-bold">
+          Seringa descartável de 10 ml, sem agulha
+        </h1>
+<div class="flex items-center gap-space-sm">
+<span class="font-label-md text-label-md text-on-surface-variant">Marca ofertada:</span>
+<span class="px-space-sm py-0.5 rounded-lg bg-surface-container font-headline-sm text-headline-sm font-semibold text-primary">
+            Descarpack
+          </span>
+</div>
+</div>
+<div class="bg-surface-container-low/50 rounded-lg p-space-md flex flex-wrap items-center gap-x-space-xl gap-y-space-xs text-body-sm font-body-sm text-on-surface-variant">
+<div class="flex items-center gap-space-xs">
+<span class="text-outline">Quantidade:</span>
+<span class="font-data-mono text-data-mono text-on-surface font-semibold">15.000 un</span>
+</div>
+<div class="flex items-center gap-space-xs">
+<span class="text-outline">Processo:</span>
+<span class="font-body-sm text-on-surface font-medium">Pregão Presencial 058/2026</span>
+</div>
+<div class="flex items-center gap-space-xs">
+<span class="text-outline">Órgão:</span>
+<span class="font-body-sm text-on-surface font-medium">FMS · Hospital Municipal</span>
+</div>
+</div>
+</section>
+<!-- Seção de Registros Candidatos -->
+<section class="flex flex-col gap-space-md">
+<div class="flex flex-col sm:flex-row sm:items-baseline justify-between gap-space-xs">
+<div class="flex items-center gap-space-sm">
+<h2 class="font-headline-sm text-headline-sm text-on-surface font-semibold">
+            2 registros encontrados para este produto
+          </h2>
+<span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-secondary-container text-on-secondary font-label-sm text-label-sm font-bold">
+            2
+          </span>
+</div>
+<p class="font-body-sm text-body-sm text-on-surface-variant">
+          Selecione o registro correspondente para vincular à proposta ou consulte os detalhes.
+        </p>
+</div>
+<!-- 1º Candidato: EXPANDIDO -->
+<article class="bg-surface-container-lowest rounded-xl shadow-md overflow-hidden ring-2 ring-primary">
+<!-- Top bar de correspondência e cabeçalho expansível -->
+<div class="bg-surface-container-low px-space-lg py-space-md flex items-center justify-between cursor-pointer select-none" id="card-1-header">
+<div class="flex items-start md:items-center gap-space-md">
+<span class="flex items-center justify-center w-6 h-6 rounded-full bg-primary text-on-primary font-label-sm text-label-sm font-bold">
+              1
+            </span>
+<div class="flex flex-col">
+<div class="flex items-center gap-space-sm flex-wrap">
+<span class="font-headline-sm text-headline-sm font-bold text-on-surface">
+                  SERINGA DESCARTÁVEL PLÁSTICA LUER LOCK DESCARPACK
+                </span>
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-tertiary-fixed text-on-tertiary-fixed font-label-sm text-label-sm font-semibold">
+<span class="material-symbols-outlined text-[13px]">verified</span>
+                  Vigente
+                </span>
+</div>
+<div class="flex flex-wrap items-center gap-x-space-md gap-y-0.5 font-data-mono text-data-mono-dense text-on-surface-variant mt-0.5">
+<span>Reg. Anvisa: <strong class="text-on-surface font-semibold">10330660112</strong></span>
+<span class="text-outline">·</span>
+<span class="font-body-sm text-body-sm">Detentor: Descarpack Artigos Hospitalares Ltda</span>
+</div>
+</div>
+</div>
+<div class="flex items-center gap-space-xs text-primary">
+<span class="material-symbols-outlined text-[24px]">expand_less</span>
+</div>
+</div>
+<!-- Conteúdo expandido com detalhes sanitários -->
+<div class="p-space-lg flex flex-col gap-space-lg">
+<!-- Grade técnica de atributos regulatórios -->
+<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-space-md">
+<div class="bg-surface-container-low/40 rounded-lg p-space-md flex flex-col justify-between">
+<span class="font-label-sm text-label-sm uppercase tracking-wider text-outline">Número de Regularização</span>
+<div class="flex items-center justify-between mt-1">
+<span class="font-data-mono text-data-mono text-on-surface font-bold text-headline-sm">10330660112</span>
+<button class="text-on-surface-variant hover:text-primary transition-colors p-1 rounded" onclick="navigator.clipboard.writeText('10330660112')" title="Copiar número de registro" type="button">
+<span class="material-symbols-outlined text-[16px]">content_copy</span>
+</button>
+</div>
+</div>
+<div class="bg-surface-container-low/40 rounded-lg p-space-md flex flex-col justify-between">
+<span class="font-label-sm text-label-sm uppercase tracking-wider text-outline">Nome Técnico</span>
+<span class="font-body-md text-body-md text-on-surface font-semibold mt-1">Seringa Hipodérmica</span>
+</div>
+<div class="bg-surface-container-low/40 rounded-lg p-space-md flex flex-col justify-between">
+<span class="font-label-sm text-label-sm uppercase tracking-wider text-outline">Classe de Risco Sanitário</span>
+<span class="font-body-md text-body-md text-on-surface font-semibold mt-1">Classe II — Médio Risco</span>
+</div>
+<div class="bg-surface-container-low/40 rounded-lg p-space-md flex flex-col justify-between md:col-span-2">
+<span class="font-label-sm text-label-sm uppercase tracking-wider text-outline">Detentor do Registro &amp; CNPJ</span>
+<span class="font-body-md text-body-md text-on-surface mt-1">
+<strong class="font-semibold">Descarpack Artigos Hospitalares Ltda</strong> · <span class="font-data-mono text-data-mono text-on-surface-variant">01.057.428/0001-33</span>
+</span>
+</div>
+<div class="bg-surface-container-low/40 rounded-lg p-space-md flex flex-col justify-between">
+<span class="font-label-sm text-label-sm uppercase tracking-wider text-outline">Validade na Anvisa</span>
+<div class="flex items-center gap-space-xs mt-1">
+<span class="font-label-sm text-label-sm font-bold text-tertiary uppercase">Vigente</span>
+<span class="font-data-mono text-data-mono text-on-surface-variant">(Venc: 14/11/2028)</span>
+</div>
+</div>
+<div class="bg-surface-container-low/40 rounded-lg p-space-md flex flex-col justify-between md:col-span-2 lg:col-span-3">
+<span class="font-label-sm text-label-sm uppercase tracking-wider text-outline">Fabricante e Origem</span>
+<span class="font-body-md text-body-md text-on-surface mt-1">Descarpack Indústria e Comércio - Blumenau/SC (Brasil)</span>
+</div>
+<div class="bg-surface-container-low/40 rounded-lg p-space-md flex flex-col justify-between md:col-span-2 lg:col-span-3">
+<span class="font-label-sm text-label-sm uppercase tracking-wider text-outline">Modelos e Apresentações Aprovadas</span>
+<span class="font-body-md text-body-md text-on-surface mt-1">10 ml Luer Lock (bico rosca), estéril, uso único, corpo transparente com graduação legível indelével.</span>
+</div>
+</div>
+<!-- Destaque de Evidências Regulatórias -->
+<div class="bg-surface-container p-space-md rounded-lg flex flex-col gap-space-xs">
+<span class="font-label-sm text-label-sm uppercase tracking-wider text-primary font-bold flex items-center gap-1">
+<span class="material-symbols-outlined text-[16px]">fact_check</span>
+              Evidências da correspondência textual
+            </span>
+<div class="flex flex-wrap items-center gap-space-xs pt-1">
+<span class="inline-flex items-center gap-1 px-space-sm py-1 rounded bg-surface-container-lowest text-on-surface font-body-sm text-body-sm shadow-sm">
+<span class="material-symbols-outlined text-tertiary text-[14px]">check</span>
+                Marca coincidente: <strong>"Descarpack"</strong>
+</span>
+<span class="inline-flex items-center gap-1 px-space-sm py-1 rounded bg-surface-container-lowest text-on-surface font-body-sm text-body-sm shadow-sm">
+<span class="material-symbols-outlined text-tertiary text-[14px]">check</span>
+                Capacidade: <strong>"10 ml"</strong>
+</span>
+<span class="inline-flex items-center gap-1 px-space-sm py-1 rounded bg-surface-container-lowest text-on-surface font-body-sm text-body-sm shadow-sm">
+<span class="material-symbols-outlined text-tertiary text-[14px]">check</span>
+                Tipo: <strong>"sem agulha"</strong>
+</span>
+<span class="inline-flex items-center gap-1 px-space-sm py-1 rounded bg-surface-container-lowest text-on-surface font-body-sm text-body-sm shadow-sm">
+<span class="material-symbols-outlined text-tertiary text-[14px]">check</span>
+                Bico Luer Lock compatível
+              </span>
+</div>
+</div>
+<!-- Rodapé de Ações do Card Expandido -->
+<div class="pt-space-sm flex flex-col sm:flex-row items-center justify-between gap-space-md">
+<div class="flex items-center gap-space-sm w-full sm:w-auto">
+<a class="inline-flex items-center justify-center gap-space-xs px-space-md py-2 rounded-lg bg-surface-container-low hover:bg-surface-container text-secondary transition-colors font-body-sm text-body-sm font-semibold" href="https://consultas.anvisa.gov.br" rel="noopener noreferrer" target="_blank">
+<span>Consultar na Anvisa</span>
+<span class="material-symbols-outlined text-[16px]">open_in_new</span>
+</a>
+<button class="inline-flex items-center justify-center gap-space-xs px-space-md py-2 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-surface-variant hover:text-on-surface transition-colors font-body-sm text-body-sm" onclick="navigator.clipboard.writeText('10330660112')" type="button">
+<span class="material-symbols-outlined text-[16px]">content_copy</span>
+<span>Copiar número</span>
+</button>
+</div>
+<button class="w-full sm:w-auto inline-flex items-center justify-center gap-space-xs px-space-xl py-2 rounded-lg bg-primary hover:bg-primary-container text-on-primary transition-all font-body-md text-body-md font-semibold shadow-sm hover:shadow" id="select-card-1" type="button">
+<span class="material-symbols-outlined text-[18px]">check_circle</span>
+<span>Selecionar registro</span>
+</button>
+</div>
+</div>
+</article>
+<!-- 2º Candidato: RECOLHIDO -->
+<article class="bg-surface-container-lowest rounded-xl shadow-sm transition-all hover:bg-surface-container-low/30 cursor-pointer">
+<div class="px-space-lg py-space-md flex items-center justify-between">
+<div class="flex items-start md:items-center gap-space-md">
+<span class="flex items-center justify-center w-6 h-6 rounded-full bg-surface-container-high text-on-surface-variant font-label-sm text-label-sm font-bold">
+              2
+            </span>
+<div class="flex flex-col">
+<div class="flex items-center gap-space-sm flex-wrap">
+<span class="font-headline-sm text-headline-sm font-semibold text-on-surface">
+                  SERINGA HIPODÉRMICA DESCARTÁVEL DESCARPACK
+                </span>
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-label-sm text-label-sm font-medium">
+                  Luer Slip
+                </span>
+</div>
+<div class="flex flex-wrap items-center gap-x-space-md gap-y-0.5 font-data-mono text-data-mono-dense text-on-surface-variant mt-0.5">
+<span>Reg. Anvisa: <strong class="text-on-surface font-semibold">10330660045</strong></span>
+<span class="text-outline">·</span>
+<span class="font-body-sm text-body-sm">Detentor: Descarpack Artigos Hospitalares Ltda</span>
+</div>
+</div>
+</div>
+<div class="flex items-center gap-space-xs text-on-surface-variant">
+<span class="material-symbols-outlined text-[24px]">expand_more</span>
+</div>
+</div>
+</article>
+<!-- Card de Definição Manual -->
+<aside class="bg-surface-container-low/70 rounded-xl p-space-md flex flex-col sm:flex-row sm:items-center justify-between gap-space-md">
+<div class="flex items-start gap-space-sm">
+<div class="p-1.5 rounded-lg bg-surface-container-high text-on-surface-variant mt-0.5 sm:mt-0">
+<span class="material-symbols-outlined text-[20px]">tune</span>
+</div>
+<div class="flex flex-col">
+<span class="font-headline-sm text-headline-sm font-semibold text-on-surface">Definir manualmente</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">
+              Caso nenhum registro atenda ou o produto seja isento / notificado, defina a condição regulatória manualmente.
+            </span>
+</div>
+</div>
+<button class="inline-flex items-center justify-center gap-space-xs px-space-md py-1.5 rounded-lg bg-surface-container-lowest hover:bg-surface-container text-on-surface font-body-sm text-body-sm font-semibold whitespace-nowrap shadow-sm" type="button">
+<span>Configurar</span>
+<span class="material-symbols-outlined text-[16px]">chevron_right</span>
+</button>
+</aside>
+</section>
+<!-- Rodapé da Página: Salvar e Avançar -->
+<div class="pt-space-sm pb-space-lg flex justify-end">
+<button class="inline-flex items-center justify-center gap-space-xs px-space-xl py-2.5 rounded-lg bg-primary text-on-primary font-headline-sm text-headline-sm font-semibold opacity-50 cursor-not-allowed shadow-none transition-all" disabled="" id="btn-save-advance" title="Selecione um registro sanitário para prosseguir" type="button">
+<span>Salvar e avançar</span>
+<span class="material-symbols-outlined text-[20px]">done</span>
+</button>
+</div>
+</div>
+<script>
+    // Interatividade sutil de seleção para demonstrar estado regulatório
+    const selectBtn = document.getElementById('select-card-1');
+    const saveBtn = document.getElementById('btn-save-advance');
+
+    if (selectBtn && saveBtn) {
+      selectBtn.addEventListener('click', function() {
+        const isSelected = this.getAttribute('data-selected') === 'true';
+        if (!isSelected) {
+          this.setAttribute('data-selected', 'true');
+          this.classList.remove('bg-primary', 'hover:bg-primary-container');
+          this.classList.add('bg-tertiary-container', 'text-on-tertiary');
+          this.innerHTML = '<span class="material-symbols-outlined text-[18px]">check</span><span>Registro Selecionado</span>';
+          
+          saveBtn.disabled = false;
+          saveBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+          saveBtn.classList.add('hover:bg-primary-container', 'cursor-pointer', 'shadow-md');
+          saveBtn.removeAttribute('title');
+        } else {
+          this.setAttribute('data-selected', 'false');
+          this.classList.remove('bg-tertiary-container', 'text-on-tertiary');
+          this.classList.add('bg-primary', 'hover:bg-primary-container');
+          this.innerHTML = '<span class="material-symbols-outlined text-[18px]">check_circle</span><span>Selecionar registro</span>';
+          
+          saveBtn.disabled = true;
+          saveBtn.classList.add('opacity-50', 'cursor-not-allowed');
+          saveBtn.classList.remove('hover:bg-primary-container', 'cursor-pointer', 'shadow-md');
+          saveBtn.setAttribute('title', 'Selecione um registro sanitário para prosseguir');
+        }
+      });
+    }
+  </script>
+</div></main><footer class="w-full border-t border-outline-variant/20 py-space-md mt-auto"><div class="max-w-[780px] mx-auto px-margin md:px-margin-desktop flex items-center justify-between text-on-surface-variant font-label-sm text-label-sm"><span>MSLookup · Auditoria e Regulação Sanitária</span><span class="font-data-mono text-data-mono-dense text-outline">v2.4 · Anvisa Mirror</span></div></footer></body></html>

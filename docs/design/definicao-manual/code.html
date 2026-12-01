@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+
+<html lang="pt-BR"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><meta content="web_standard" name="shell-type"/><title>MSLookup — Conferência Sanitária</title><link href="https://fonts.googleapis.com" rel="preconnect"/><link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base { html, body { margin: 0; padding: 0; } body { overscroll-behavior: none; } main > :first-child { margin-top: 0 !important; } main > :last-child { margin-bottom: 0 !important; } } ::-webkit-scrollbar { display: none; }</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config = { darkMode: "class", theme: { extend: { "colors": { "surface": "#f8f9ff", "tertiary-fixed": "#85f8c4", "background": "#f8f9ff", "outline-variant": "#c4c5d5", "error-container": "#ffdad6", "error": "#ba1a1a", "on-secondary-fixed-variant": "#003ea8", "on-tertiary-container": "#5bcf9e", "primary-fixed-dim": "#b8c4ff", "outline": "#757684", "tertiary": "#003d28", "surface-container-lowest": "#ffffff", "on-error-container": "#93000a", "on-secondary-container": "#fefcff", "on-background": "#0b1c30", "secondary-container": "#316bf3", "secondary-fixed-dim": "#b4c5ff", "on-primary-container": "#a8b8ff", "tertiary-fixed-dim": "#68dba9", "on-primary-fixed": "#001453", "on-primary": "#ffffff", "primary-container": "#1e40af", "surface-dim": "#cbdbf5", "on-surface": "#0b1c30", "on-tertiary-fixed-variant": "#005137", "on-primary-fixed-variant": "#173bab", "on-secondary-fixed": "#00174b", "on-tertiary": "#ffffff", "primary": "#00288e", "secondary-fixed": "#dbe1ff", "surface-variant": "#d3e4fe", "on-tertiary-fixed": "#002114", "inverse-on-surface": "#eaf1ff", "on-surface-variant": "#444653", "inverse-primary": "#b8c4ff", "surface-container-highest": "#d3e4fe", "inverse-surface": "#213145", "on-error": "#ffffff", "on-secondary": "#ffffff", "surface-tint": "#3755c3", "surface-container-high": "#dce9ff", "surface-container-low": "#eff4ff", "secondary": "#0051d5", "surface-bright": "#f8f9ff", "primary-fixed": "#dde1ff", "surface-container": "#e5eeff", "tertiary-container": "#00563a" }, "borderRadius": { "DEFAULT": "0.125rem", "lg": "0.25rem", "xl": "0.5rem", "full": "0.75rem" }, "spacing": { "space-xs": "0.25rem", "space-sm": "0.375rem", "space-xl": "1.25rem", "space-md": "0.5rem", "space-lg": "0.75rem", "gutter": "0.75rem", "margin": "1rem", "margin-desktop": "1.5rem", "gutter-desktop": "1rem" }, "fontFamily": { "label-md": [ "Inter" ], "body-sm": [ "Inter" ], "data-mono": [ "JetBrains Mono" ], "headline-md": [ "Inter" ], "body-lg": [ "Inter" ], "headline-sm": [ "Inter" ], "label-sm": [ "Inter" ], "headline-lg": [ "Inter" ], "body-md": [ "Inter" ], "data-mono-dense": [ "JetBrains Mono" ] }, "fontSize": { "label-md": [ "0.75rem", { "lineHeight": "1rem", "letterSpacing": "0.04em", "fontWeight": "600" } ], "body-sm": [ "0.8125rem", { "lineHeight": "1.125rem", "fontWeight": "400" } ], "data-mono": [ "0.8125rem", { "lineHeight": "1.125rem", "letterSpacing": "-0.02em", "fontWeight": "500" } ], "headline-md": [ "1.25rem", { "lineHeight": "1.75rem", "letterSpacing": "-0.01em", "fontWeight": "600" } ], "body-lg": [ "0.9375rem", { "lineHeight": "1.375rem", "fontWeight": "400" } ], "headline-sm": [ "1rem", { "lineHeight": "1.5rem", "letterSpacing": "0em", "fontWeight": "600" } ], "label-sm": [ "0.6875rem", { "lineHeight": "0.875rem", "letterSpacing": "0.05em", "fontWeight": "600" } ], "headline-lg": [ "1.75rem", { "lineHeight": "2.25rem", "letterSpacing": "-0.02em", "fontWeight": "600" } ], "body-md": [ "0.875rem", { "lineHeight": "1.25rem", "fontWeight": "400" } ], "data-mono-dense": [ "0.75rem", { "lineHeight": "1rem", "letterSpacing": "-0.01em", "fontWeight": "500" } ] } } } };</script></head><body class="bg-surface font-body-md text-body-md text-on-surface min-h-screen flex flex-col antialiased selection:bg-primary-fixed selection:text-on-primary-fixed"><header class="fixed top-0 left-0 right-0 z-40 bg-surface/90 backdrop-blur-md border-b border-outline-variant/30"><div class="h-14 max-w-4xl mx-auto px-margin md:px-margin-desktop flex items-center justify-between gap-space-md"><div class="flex items-center gap-space-sm"><span class="font-headline-sm text-headline-sm font-semibold tracking-tight text-primary">MSLookup</span><span class="hidden sm:inline-block font-label-sm text-label-sm uppercase tracking-wider text-outline px-space-xs py-0.5 rounded bg-surface-container-low">Conferência</span></div><div class="flex items-center justify-center"><div class="flex items-center gap-space-xs font-data-mono text-data-mono text-on-surface-variant bg-surface-container-low/70 px-space-md py-1 rounded"><span class="text-on-surface font-semibold">Item 143</span><span class="text-outline">de 831</span><span class="text-primary font-medium pl-space-xs">(17%)</span></div></div><nav class="flex items-center" data-active-classes="bg-surface-container-high text-on-surface font-semibold"><a class="inline-flex items-center gap-space-xs text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low px-space-md py-1.5 rounded transition-colors font-body-sm text-body-sm" data-path="lista-de-itens" href="#"><span class="material-symbols-outlined text-[18px]">list_alt</span><span>Ver lista de itens</span></a></nav></div></header><main class="w-full pt-14 flex-1"><div class="flex flex-col w-full relative">
+<!-- Fundo da Tela: Painel Principal de Conferência Regulátoria (Contexto de Fundo com overlay de foco) -->
+<div class="w-full max-w-7xl mx-auto px-margin md:px-margin-desktop py-space-lg select-none opacity-45 pointer-events-none filter blur-[1.5px] transition-all">
+<!-- Barra de Metadados e Navegação do Lote -->
+<div class="flex items-center justify-between bg-surface-container-lowest rounded-xl p-space-lg shadow-sm mb-space-lg">
+<div class="flex items-center gap-space-md">
+<span class="p-space-sm bg-surface-container rounded-lg text-primary">
+<span class="material-symbols-outlined text-[20px]">inventory_2</span>
+</span>
+<div>
+<div class="flex items-center gap-space-sm">
+<h2 class="font-headline-sm text-headline-sm text-on-surface">Pregão Eletrônico SRP nº 042/2024</h2>
+<span class="font-data-mono-dense text-data-mono-dense px-space-xs py-0.5 rounded bg-surface-container-high text-on-surface-variant">UASG 153052</span>
+</div>
+<p class="font-body-sm text-body-sm text-outline">Hospital de Clínicas de Porto Alegre · Aquisição de Insumos Hospitalares Gerais</p>
+</div>
+</div>
+<div class="flex items-center gap-space-lg">
+<div class="text-right">
+<span class="font-label-sm text-label-sm uppercase tracking-wider text-outline block">Progresso da Análise</span>
+<span class="font-data-mono text-data-mono font-semibold text-primary">143 / 831 auditados (17.2%)</span>
+</div>
+<div class="w-24 h-2 bg-surface-container rounded-full overflow-hidden">
+<div class="w-[17.2%] h-full bg-primary-container"></div>
+</div>
+</div>
+</div>
+<!-- Tabela Estruturada de Linhas de Registro Sanitário (Exibindo Item 143 com foco ao fundo) -->
+<div class="bg-surface-container-lowest rounded-xl overflow-hidden shadow-sm">
+<div class="bg-surface-container px-space-lg py-space-sm flex items-center justify-between text-outline font-label-md text-label-md">
+<div class="flex items-center gap-space-xl">
+<span class="w-16">Item</span>
+<span class="w-80">Descrição Licitada</span>
+<span class="w-48">Fabricante / Fornecedor</span>
+<span class="w-44">Enquadramento Inicial</span>
+<span class="w-36">Situação Sanitária</span>
+</div>
+<span>Ações</span>
+</div>
+<div class="divide-y-0">
+<!-- Item 142 -->
+<div class="px-space-lg py-space-sm flex items-center justify-between bg-surface-container-lowest font-body-sm text-body-sm">
+<div class="flex items-center gap-space-xl">
+<span class="w-16 font-data-mono text-data-mono text-outline">#142</span>
+<span class="w-80 truncate text-on-surface font-medium">Compressa de gaze hidrófila 7,5cm x 7,5cm estéril</span>
+<span class="w-48 truncate text-outline">Cremer S/A</span>
+<span class="font-data-mono-dense text-data-mono-dense text-on-surface-variant w-44">80245210083</span>
+<span class="w-36 inline-flex items-center gap-1 font-label-sm text-label-sm text-tertiary-container bg-tertiary-fixed/30 px-2 py-0.5 rounded">
+<span class="material-symbols-outlined text-[14px]">check_circle</span> Regular
+            </span>
+</div>
+<span class="material-symbols-outlined text-outline text-[18px]">verified</span>
+</div>
+<!-- Item 143 (Em foco na auditoria) -->
+<div class="px-space-lg py-space-md flex items-center justify-between bg-surface-container-high/60 font-body-sm text-body-sm">
+<div class="flex items-center gap-space-xl">
+<span class="w-16 font-data-mono text-data-mono font-bold text-primary">#143</span>
+<span class="w-80 font-medium text-primary">Seringa descartável de 10 ml, sem agulha, bico Luer Lock</span>
+<span class="w-48 truncate text-on-surface">Descarpack Descartáveis</span>
+<span class="font-data-mono-dense text-data-mono-dense text-error w-44">Consulta Não Localizada</span>
+<span class="w-36 inline-flex items-center gap-1 font-label-sm text-label-sm text-on-error-container bg-error-container px-2 py-0.5 rounded">
+<span class="material-symbols-outlined text-[14px]">error</span> Pendente Análise
+            </span>
+</div>
+<span class="font-label-sm text-label-sm text-primary font-semibold">Editando...</span>
+</div>
+<!-- Item 144 -->
+<div class="px-space-lg py-space-sm flex items-center justify-between bg-surface-container-lowest font-body-sm text-body-sm">
+<div class="flex items-center gap-space-xl">
+<span class="w-16 font-data-mono text-data-mono text-outline">#144</span>
+<span class="w-80 truncate text-on-surface font-medium">Cateter intravenoso periférico 20G com dispositivo</span>
+<span class="w-48 truncate text-outline">Becton Dickinson Ind.</span>
+<span class="font-data-mono-dense text-data-mono-dense text-on-surface-variant w-44">10033430489</span>
+<span class="w-36 inline-flex items-center gap-1 font-label-sm text-label-sm text-tertiary-container bg-tertiary-fixed/30 px-2 py-0.5 rounded">
+<span class="material-symbols-outlined text-[14px]">check_circle</span> Regular
+            </span>
+</div>
+<span class="material-symbols-outlined text-outline text-[18px]">verified</span>
+</div>
+</div>
+</div>
+</div>
+<!-- Camada Modal Overlay com backdrop refinado -->
+<div class="fixed inset-0 z-50 flex items-center justify-center p-space-md sm:p-space-lg bg-inverse-surface/40 backdrop-blur-sm">
+<!-- Container Principal do Modal de Definição Manual -->
+<div class="w-full max-w-[760px] bg-surface-container-lowest rounded-xl shadow-xl flex flex-col max-h-[92vh] overflow-hidden transform transition-all animate-in fade-in zoom-in-95 duration-200">
+<!-- Cabeçalho do Modal -->
+<div class="px-space-xl py-space-lg bg-surface-container-low flex items-start justify-between">
+<div class="space-y-1">
+<div class="flex items-center gap-space-sm">
+<span class="w-2 h-2 rounded-full bg-primary-container"></span>
+<h1 class="font-headline-md text-headline-md text-on-surface tracking-tight">Definição manual da situação sanitária</h1>
+</div>
+<div class="flex items-center gap-space-xs font-body-sm text-body-sm text-on-surface-variant">
+<span class="font-data-mono font-semibold text-primary bg-primary-fixed/50 px-1.5 py-0.5 rounded text-data-mono-dense">Item 143</span>
+<span>·</span>
+<span class="font-medium text-on-surface">Seringa descartável de 10 ml, sem agulha (Descarpack)</span>
+</div>
+</div>
+<button aria-label="Fechar janela" class="w-8 h-8 rounded-lg flex items-center justify-center text-outline hover:text-on-surface hover:bg-surface-container transition-colors" type="button">
+<span class="material-symbols-outlined text-[20px]">close</span>
+</button>
+</div>
+<!-- Corpo com rolagem fluida e seções organizadas -->
+<div class="p-space-xl overflow-y-auto space-y-space-xl flex-1">
+<!-- Bloco Seletor de Enquadramento Regulatório (Grid 6 opções) -->
+<div>
+<div class="flex items-center justify-between mb-space-sm">
+<label class="font-label-md text-label-md text-on-surface uppercase tracking-wider">Enquadramento Regulatório Anvisa</label>
+<span class="font-label-sm text-label-sm text-outline">Selecione uma modalidade aplicável</span>
+</div>
+<div class="grid grid-cols-2 sm:grid-cols-3 gap-space-sm">
+<!-- Opção 1: Registro Anvisa -->
+<button class="group flex items-center gap-space-sm p-space-sm rounded-lg bg-surface-container-low hover:bg-surface-container text-left transition-all text-on-surface-variant" type="button">
+<span class="w-3.5 h-3.5 rounded-full bg-surface-container-highest group-hover:bg-outline-variant flex items-center justify-center">
+<span class="w-1.5 h-1.5 rounded-full bg-transparent"></span>
+</span>
+<span class="font-body-sm text-body-sm font-medium">1. Registro Anvisa</span>
+</button>
+<!-- Opção 2: Notificação Anvisa -->
+<button class="group flex items-center gap-space-sm p-space-sm rounded-lg bg-surface-container-low hover:bg-surface-container text-left transition-all text-on-surface-variant" type="button">
+<span class="w-3.5 h-3.5 rounded-full bg-surface-container-highest group-hover:bg-outline-variant flex items-center justify-center">
+<span class="w-1.5 h-1.5 rounded-full bg-transparent"></span>
+</span>
+<span class="font-body-sm text-body-sm font-medium">2. Notificação Anvisa</span>
+</button>
+<!-- Opção 3: Isenção ou dispensa (SELECIONADO) -->
+<button class="flex items-center gap-space-sm p-space-sm rounded-lg bg-primary text-on-primary shadow-sm text-left transition-all" type="button">
+<span class="w-3.5 h-3.5 rounded-full bg-on-primary flex items-center justify-center">
+<span class="w-1.5 h-1.5 rounded-full bg-primary"></span>
+</span>
+<span class="font-body-sm text-body-sm font-semibold">3. Isenção ou dispensa</span>
+</button>
+<!-- Opção 4: Não aplicável -->
+<button class="group flex items-center gap-space-sm p-space-sm rounded-lg bg-surface-container-low hover:bg-surface-container text-left transition-all text-on-surface-variant" type="button">
+<span class="w-3.5 h-3.5 rounded-full bg-surface-container-highest group-hover:bg-outline-variant flex items-center justify-center">
+<span class="w-1.5 h-1.5 rounded-full bg-transparent"></span>
+</span>
+<span class="font-body-sm text-body-sm font-medium">4. Não aplicável</span>
+</button>
+<!-- Opção 5: Outra condição regulatória -->
+<button class="group flex items-center gap-space-sm p-space-sm rounded-lg bg-surface-container-low hover:bg-surface-container text-left transition-all text-on-surface-variant" type="button">
+<span class="w-3.5 h-3.5 rounded-full bg-surface-container-highest group-hover:bg-outline-variant flex items-center justify-center">
+<span class="w-1.5 h-1.5 rounded-full bg-transparent"></span>
+</span>
+<span class="font-body-sm text-body-sm font-medium">5. Outra condição</span>
+</button>
+<!-- Opção 6: Pendente -->
+<button class="group flex items-center gap-space-sm p-space-sm rounded-lg bg-surface-container-low hover:bg-surface-container text-left transition-all text-on-surface-variant" type="button">
+<span class="w-3.5 h-3.5 rounded-full bg-surface-container-highest group-hover:bg-outline-variant flex items-center justify-center">
+<span class="w-1.5 h-1.5 rounded-full bg-transparent"></span>
+</span>
+<span class="font-body-sm text-body-sm font-medium">6. Pendente</span>
+</button>
+</div>
+</div>
+<!-- Painel de Campos Contextuais para 'Isenção ou dispensa' -->
+<div class="space-y-space-md p-space-lg bg-surface-container-low/70 rounded-xl">
+<div class="flex items-center gap-space-xs font-label-md text-label-md text-primary">
+<span class="material-symbols-outlined text-[18px]">verified_user</span>
+<span>Critérios Normativos da Isenção / Dispensa Cadastral</span>
+</div>
+<!-- Campo 1: Fundamentação normativa / RDC ou Portaria -->
+<div class="space-y-1">
+<label class="font-label-sm text-label-sm uppercase tracking-wider text-on-surface-variant block font-semibold">
+              Fundamentação normativa / RDC ou Portaria
+            </label>
+<input class="w-full bg-surface-container-lowest text-on-surface font-body-sm text-body-sm px-space-md py-space-sm rounded-lg outline-none focus:bg-surface-container-lowest focus:shadow-md transition-all font-medium" placeholder="Ex.: RDC nº 751/2022, Art. 14 / Portaria Ministerial" type="text" value="RDC nº 751/2022, Art. 14 / Instrução Normativa nº 133"/>
+</div>
+<!-- Campo 2: Justificativa / Parecer técnico -->
+<div class="space-y-1">
+<label class="font-label-sm text-label-sm uppercase tracking-wider text-on-surface-variant block font-semibold">
+              Justificativa / Parecer técnico sanitário
+            </label>
+<textarea class="w-full bg-surface-container-lowest text-on-surface font-body-sm text-body-sm p-space-md rounded-lg outline-none focus:bg-surface-container-lowest focus:shadow-md transition-all resize-none leading-relaxed" placeholder="Descreva a fundamentação técnica para a dispensa..." rows="3">Dispositivo médico de Classe de Risco I, enquadrado nas regras de notificação consolidada e dispensa prévia de inspeção cadastral fabril conforme documentação do fabricante nº BR-2024-098.</textarea>
+</div>
+<!-- Campo 3: Link comprobatório ou documento de referência -->
+<div class="space-y-1">
+<label class="font-label-sm text-label-sm uppercase tracking-wider text-on-surface-variant block font-semibold">
+              Link comprobatório ou ato oficial no DOU
+            </label>
+<div class="relative flex items-center">
+<span class="material-symbols-outlined absolute left-space-md text-[18px] text-outline">link</span>
+<input class="w-full bg-surface-container-lowest text-primary font-data-mono-dense text-data-mono-dense pl-9 pr-space-md py-space-sm rounded-lg outline-none focus:bg-surface-container-lowest focus:shadow-md transition-all" placeholder="https://www.in.gov.br/diario-oficial/..." type="url" value="https://www.in.gov.br/web/dou/-/resolucao-rdc-n-751-de-15-de-setembro-de-2022-430154823"/>
+</div>
+</div>
+<!-- Campo 4: Texto personalizado para a planilha final de exportação -->
+<div class="space-y-1">
+<div class="flex items-center justify-between">
+<label class="font-label-sm text-label-sm uppercase tracking-wider text-on-surface-variant block font-semibold">
+                Texto para coluna de registro na planilha final
+              </label>
+<span class="font-data-mono-dense text-data-mono-dense text-outline">58 caracteres</span>
+</div>
+<textarea class="w-full bg-surface-container-lowest text-on-surface font-data-mono text-data-mono p-space-md rounded-lg outline-none focus:bg-surface-container-lowest focus:shadow-md transition-all resize-none font-medium leading-normal" id="sheet-custom-text" rows="2">ISENTO DE REGISTRO ANVISA nos termos da RDC nº 751/2022.</textarea>
+</div>
+</div>
+<!-- Bloco de Prévia da Planilha Exportada -->
+<div class="space-y-space-xs">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm uppercase tracking-wider text-on-surface-variant font-semibold flex items-center gap-1">
+<span class="material-symbols-outlined text-[16px] text-tertiary">table_view</span>
+              Prévia na planilha exportada (Visualização oficial)
+            </span>
+<span class="font-data-mono-dense text-data-mono-dense text-outline">Colunas: Licitado · Fabricante · Situação Anvisa</span>
+</div>
+<div class="bg-surface-container rounded-lg p-space-sm overflow-x-auto shadow-sm">
+<div class="min-w-[620px] bg-surface-container-lowest rounded overflow-hidden">
+<!-- Cabeçalho Excel -->
+<div class="grid grid-cols-12 bg-surface-container-high px-space-md py-1 font-data-mono-dense text-data-mono-dense text-outline uppercase font-semibold">
+<div class="col-span-1">Item</div>
+<div class="col-span-4">Descrição do Produto</div>
+<div class="col-span-3">Fabricante</div>
+<div class="col-span-4 text-primary">Reg. Anvisa / Fundamento</div>
+</div>
+<!-- Linha Excel Simulada -->
+<div class="grid grid-cols-12 px-space-md py-space-sm font-data-mono-dense text-data-mono-dense text-on-surface items-center bg-surface-container-lowest">
+<div class="col-span-1 text-outline font-semibold">143</div>
+<div class="col-span-4 truncate font-body-sm text-body-sm pr-2">Seringa desc. 10ml s/ agulha</div>
+<div class="col-span-3 truncate text-on-surface-variant">Descarpack</div>
+<div class="col-span-4 bg-tertiary-fixed/30 text-tertiary-container px-2 py-1 rounded font-semibold truncate flex items-center gap-1">
+<span class="material-symbols-outlined text-[14px]">shield</span>
+<span id="sheet-preview-value">ISENTO DE REGISTRO ANVISA (RDC 751/2022)</span>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<!-- Rodapé do Modal com Ações Rápidas -->
+<div class="px-space-xl py-space-md bg-surface-container-low flex items-center justify-between">
+<div class="flex items-center gap-space-xs font-label-sm text-label-sm text-outline">
+<span class="material-symbols-outlined text-[16px]">info</span>
+<span>A auditoria registrará carimbo de data e matrícula técnica</span>
+</div>
+<div class="flex items-center gap-space-md">
+<button class="px-space-lg py-space-sm rounded-lg font-body-sm text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors font-medium" type="button">
+            Cancelar
+          </button>
+<button class="inline-flex items-center gap-space-xs px-space-xl py-space-sm rounded-lg bg-primary-container text-on-primary font-body-sm text-body-sm font-semibold hover:bg-primary transition-all shadow-md active:scale-95" id="btn-apply-manual-decision" type="button">
+<span class="material-symbols-outlined text-[18px]">done_all</span>
+<span>Aplicar e salvar decisão</span>
+</button>
+</div>
+</div>
+</div>
+</div>
+<script>
+    // Micro-interatividade para sincronização imediata do campo de texto com a prévia da planilha
+    const customInput = document.getElementById('sheet-custom-text');
+    const previewTarget = document.getElementById('sheet-preview-value');
+    const applyButton = document.getElementById('btn-apply-manual-decision');
+
+    if (customInput && previewTarget) {
+      customInput.addEventListener('input', (e) => {
+        const val = e.target.value.trim();
+        previewTarget.textContent = val.length > 0 ? val : 'SEM ESPECIFICAÇÃO';
+      });
+    }
+
+    if (applyButton) {
+      applyButton.addEventListener('click', () => {
+        applyButton.classList.add('bg-tertiary-container');
+        applyButton.innerHTML = `
+          <span class="material-symbols-outlined text-[18px]">check</span>
+          <span>Decisão Salva no Lote!</span>
+        `;
+        setTimeout(() => {
+          applyButton.classList.remove('bg-tertiary-container');
+          applyButton.innerHTML = `
+            <span class="material-symbols-outlined text-[18px]">done_all</span>
+            <span>Aplicar e salvar decisão</span>
+          `;
+        }, 2200);
+      });
+    }
+  </script>
+</div></main><footer class="w-full border-t border-outline-variant/20 py-space-md mt-auto"><div class="max-w-[780px] mx-auto px-margin md:px-margin-desktop flex items-center justify-between text-on-surface-variant font-label-sm text-label-sm"><span>MSLookup · Auditoria e Regulação Sanitária</span><span class="font-data-mono text-data-mono-dense text-outline">v2.4 · Anvisa Mirror</span></div></footer></body></html>
