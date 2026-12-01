@@ -73,8 +73,10 @@
   - `drug_finder_service.py`, `medical_device_search_service.py`, `excel_proposal_service.py`, `conference_service.py`, `conference_search_service.py`
 - **Tasks (`src/tasks/`)**:
   - `downloader.py`, `anvisa_ingestion.py`, `validator.py`, `loader.py`, `medical_devices_ingestion.py`, `medical_devices_validator.py`, `medical_devices_loader.py`, `medical_device_models_loader.py`
+- **Utilitários (`src/utils/`)**:
+  - `device_search_tokens.py`, `normalizer.py`, `logging.py`
 - **API (`src/api/` e `src/main.py`)**:
-  - `drug_routes.py`, `medical_device_routes.py`, `conference_routes.py`, respectivos schemas e `error_handler.py`
+  - `drug_routes.py`, `drug_schemas.py`, `medical_device_routes.py`, `medical_device_schemas.py`, `conference_routes.py`, `conference_schemas.py`, `errors/error_handler.py`
 
 ---
 
@@ -106,6 +108,17 @@
 ---
 
 ## 5. Comandos de Ambiente e Operação
+
+> **Portabilidade e segurança:** bases brutas (`raw_data/`), bancos SQLite locais (`*.db`), planilhas comerciais, logs e arquivos `.env` não são versionados no Git (`.gitignore`). Em um novo computador, reconstrua o ambiente e baixe novamente os dados com os comandos abaixo.
+
+### 5.0 Clonar e posicionar na branch de desenvolvimento
+Requisito: Python `3.12` (`.python-version`) e Poetry instalados.
+```bash
+git clone https://github.com/MuriloCSeidenstucker/mslookup-ref.git
+cd mslookup-ref
+git checkout feat/medical-devices-conference
+```
+Opcionalmente, crie um `.env` local caso queira sobrescrever o padrão `DATABASE_URL=sqlite:///mslookup.db`.
 
 ### 5.1 Instalação das dependências
 ```bash
@@ -143,11 +156,12 @@ Swagger disponível em `http://localhost:5000/docs`.
 
 ## 6. Resultados de Testes, Formatação, Benchmarks e Pylint
 
-- **Suíte automatizada**: `pytest -vv` -> **73 passed in 1.76s** (57 testes originais preservados + 16 novos testes unitários e de integração; cobertura medida anteriormente em **90%** sobre `src/`).
-- **Formatação e imports**: `black --check src tests` e `isort --check src tests` aprovados (`78 files would be left unchanged`).
+- **Suíte automatizada**: `poetry run pytest -vv` -> **73 passed in 9.23s** (57 testes originais preservados + 16 novos testes unitários e de integração; 1 aviso local de permissão em `.pytest_cache`).
+- **Formatação e imports**: `poetry run black --check src tests` e `poetry run isort --check src tests` aprovados (`78 files would be left unchanged`).
+- **Verificação de whitespace/diff**: `git diff --check` aprovado sem ocorrências.
 - **Benchmark com base real (`TA_PRODUTO_SAUDE_SITE.csv`)**:
-  - Ingestão completa: `116.958` linhas / `101.471` registros distintos em `12,97 s` (`DT_ATUALIZACAO_DADO`: `11/30/2026 19:00:00`).
-  - Lote de `831` itens simulados (sem repetição de descrição): `10,90 s` (`13,11 ms/item`).
+  - Ingestão completa: `116.958` linhas / `101.471` registros distintos (`DT_ATUALIZACAO_DADO`: `11/30/2026 19:00:00`, contagens confirmadas em `ingestion_metadata`; duração reportada na carga: `12,97 s`).
+  - Lote de `831` itens simulados (sem repetição de descrição): `10,90 s` (`13,11 ms/item`, conforme relatório do backend).
 - **Avisos remanescentes do Pylint** (execução `pylint -rn -sn --rcfile=.pylintrc --load-plugins=pylint.extensions.docparams src tests`, mantidos sem refatoração nesta etapa):
   - `E1102 (not-callable)` em `func.now` / `func.count`: `src/infra/db/entities/conference_entity.py`, `src/infra/db/entities/medical_device_entity.py`, `src/repositories/conferences_repository.py`, `src/repositories/medical_devices_repository.py`.
   - Complexidade/tamanho de funções (`R0911`, `R0912`, `R0914`, `R0915`): `src/repositories/conferences_repository.py`, `src/repositories/medical_devices_repository.py`, `src/services/conference_search_service.py`, `src/services/conference_service.py`, `src/services/excel_proposal_service.py`, `src/tasks/medical_devices_loader.py`, `tests/integration/api/conference_routes_test.py`.
