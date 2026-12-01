@@ -1,0 +1,202 @@
+from typing import Optional
+
+from pydantic import BaseModel, Field
+
+from src.api.medical_device_schemas import DeviceManufacturerSchema
+
+
+class ConferenceSummaryCountsSchema(BaseModel):
+    total_items: int
+    quoted_items: int
+    quoted_decided: int
+    quoted_pending: int
+    official_verified: int
+    base_change_alerts: int
+    by_search_status: dict[str, int]
+    by_review_status: dict[str, int]
+    by_decision_type: dict[str, int]
+
+
+class ConferenceSchema(BaseModel):
+    id: str
+    name: str
+    source_filename: str
+    source_system: str
+    status: str
+    total_items: int
+    quoted_items: int
+    incomplete_items: int
+    search_total: int
+    search_processed: int
+    search_running: bool
+    last_base_updated_at: Optional[str] = None
+    imported_at: Optional[str] = None
+    updated_at: Optional[str] = None
+    summary: Optional[ConferenceSummaryCountsSchema] = None
+
+
+class ConferenceProgressSchema(BaseModel):
+    conference_id: str
+    status: str
+    search_running: bool
+    search_total: int
+    search_processed: int
+    search_pending: int
+    summary: ConferenceSummaryCountsSchema
+
+
+class ConferenceItemSchema(BaseModel):
+    id: str
+    conference_id: str
+    row_order: int
+    item_number: str
+    description: str
+    unit: Optional[str] = None
+    quantity: Optional[str] = None
+    offered_brand: Optional[str] = None
+    unit_price: Optional[str] = None
+    extra_manufacturer: Optional[str] = None
+    extra_model: Optional[str] = None
+    extra_commercial_code: Optional[str] = None
+    is_quoted: bool
+    has_incomplete_data: bool
+    selected_for_search: bool
+    search_status: str
+    search_terms_used: Optional[str] = None
+    search_error: Optional[str] = None
+    candidate_count: int
+    last_searched_at: Optional[str] = None
+    review_status: str
+    decision_type: str
+    decision_source: Optional[str] = None
+    selected_registration_number: Optional[str] = None
+    selected_process_number: Optional[str] = None
+    selected_candidate_id: Optional[str] = None
+    selected_commercial_name: Optional[str] = None
+    selected_technical_name: Optional[str] = None
+    selected_holder_name: Optional[str] = None
+    selected_manufacturer_name: Optional[str] = None
+    selected_model: Optional[str] = None
+    selected_validity: Optional[str] = None
+    manual_unverified: bool
+    normative_act: Optional[str] = None
+    normative_article: Optional[str] = None
+    justification: Optional[str] = None
+    supporting_link: Optional[str] = None
+    notes: Optional[str] = None
+    custom_export_text: Optional[str] = None
+    export_preview_text: str
+    official_verified: bool
+    official_verified_at: Optional[str] = None
+    base_change_alert: Optional[str] = None
+    decided_at: Optional[str] = None
+    updated_at: Optional[str] = None
+    next_pending_item_id: Optional[str] = None
+
+
+class ConferenceItemListResponseSchema(BaseModel):
+    total: int
+    page: int
+    page_size: int
+    count: int
+    items: list[ConferenceItemSchema]
+
+
+class CandidateSchema(BaseModel):
+    id: str
+    item_id: str
+    rank_order: int
+    registration_number: str
+    process_number: str
+    commercial_name: str
+    technical_name: str
+    risk_class: str
+    holder_cnpj: str
+    holder_name: str
+    manufacturers: list[DeviceManufacturerSchema]
+    models: list[str]
+    publication_date: Optional[str] = None
+    validity_raw: str
+    validity_date: Optional[str] = None
+    is_indeterminate_validity: bool
+    source_updated_at: str
+    match_evidences: list[str]
+    official_portal_url: str
+    official_detail_url: Optional[str] = None
+    official_url_verified: bool
+
+
+class CandidateListResponseSchema(BaseModel):
+    item_id: str
+    total_found: int
+    stored_candidates: int
+    page: int
+    page_size: int
+    count: int
+    candidates: list[CandidateSchema]
+
+
+class StartSearchRequestSchema(BaseModel):
+    item_ids: Optional[list[str]] = None
+    only_selected: bool = True
+    run_async: bool = True
+
+
+class StartSearchResponseSchema(BaseModel):
+    conference_id: str
+    search_total: int
+    search_running: bool
+
+
+class UpdateSearchSelectionRequestSchema(BaseModel):
+    item_ids: list[str] = Field(..., min_length=1)
+    selected_for_search: bool
+
+
+class UpdateSearchSelectionResponseSchema(BaseModel):
+    updated: int
+    selected_for_search: bool
+
+
+class ResearchItemRequestSchema(BaseModel):
+    q: Optional[str] = None
+    commercial_name: Optional[str] = None
+    technical_name: Optional[str] = None
+    registration_number: Optional[str] = None
+    holder: Optional[str] = None
+    holder_cnpj: Optional[str] = None
+    manufacturer: Optional[str] = None
+    brand: Optional[str] = None
+    model: Optional[str] = None
+
+
+class ItemDecisionRequestSchema(BaseModel):
+    decision_type: str
+    candidate_id: Optional[str] = None
+    registration_number: Optional[str] = None
+    model: Optional[str] = None
+    normative_act: Optional[str] = None
+    normative_article: Optional[str] = None
+    justification: Optional[str] = None
+    supporting_link: Optional[str] = None
+    notes: Optional[str] = None
+    custom_export_text: Optional[str] = None
+    official_verified: bool = False
+
+
+class ConferenceItemFilterQuerySchema(BaseModel):
+    search_status: Optional[str] = None
+    review_status: Optional[str] = None
+    decision_type: Optional[str] = None
+    only_quoted: Optional[bool] = None
+    only_selected_for_search: Optional[bool] = None
+    pending_only: Optional[bool] = None
+    selected_only: Optional[bool] = None
+    no_candidates_only: Optional[bool] = None
+    q: Optional[str] = None
+    page: int = Field(1, ge=1)
+    page_size: int = Field(50, ge=1, le=200)
+
+
+class MarkPendingRevisionRequestSchema(BaseModel):
+    notes: Optional[str] = None

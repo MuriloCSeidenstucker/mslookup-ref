@@ -2,13 +2,129 @@
 
 import logging
 
+from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from src.infra.db.entities.conference_entity import (
+    ConferenceEntity,
+    ConferenceItemCandidateEntity,
+    ConferenceItemEntity,
+)
 from src.infra.db.entities.drug_entity import DrugEntity
+from src.infra.db.entities.medical_device_entity import (
+    IngestionMetadataEntity,
+    MedicalDeviceEntity,
+    MedicalDeviceModelEntity,
+)
 from src.infra.db.settings.base import Base
 from src.infra.db.settings.connection import get_engine
 
 logger = logging.getLogger(__name__)
+
+
+def ensure_fts_triggers(conn) -> None:
+    conn.execute(
+        text(
+            """
+            CREATE TRIGGER IF NOT EXISTS medical_devices_ai AFTER INSERT ON medical_devices BEGIN
+                INSERT INTO medical_devices_fts(
+                    rowid,
+                    commercial_name_normalized,
+                    technical_name_normalized,
+                    holder_name_normalized,
+                    manufacturer_name_normalized
+                ) VALUES (
+                    new.id,
+                    new.commercial_name_normalized,
+                    new.technical_name_normalized,
+                    new.holder_name_normalized,
+                    new.manufacturer_name_normalized
+                );
+            END;
+            """
+        )
+    )
+    conn.execute(
+        text(
+            """
+            CREATE TRIGGER IF NOT EXISTS medical_devices_ad AFTER DELETE ON medical_devices BEGIN
+                INSERT INTO medical_devices_fts(
+                    medical_devices_fts,
+                    rowid,
+                    commercial_name_normalized,
+                    technical_name_normalized,
+                    holder_name_normalized,
+                    manufacturer_name_normalized
+                ) VALUES (
+                    'delete',
+                    old.id,
+                    old.commercial_name_normalized,
+                    old.technical_name_normalized,
+                    old.holder_name_normalized,
+                    old.manufacturer_name_normalized
+                );
+            END;
+            """
+        )
+    )
+    conn.execute(
+        text(
+            """
+            CREATE TRIGGER IF NOT EXISTS medical_devices_au AFTER UPDATE ON medical_devices BEGIN
+                INSERT INTO medical_devices_fts(
+                    medical_devices_fts,
+                    rowid,
+                    commercial_name_normalized,
+                    technical_name_normalized,
+                    holder_name_normalized,
+                    manufacturer_name_normalized
+                ) VALUES (
+                    'delete',
+                    old.id,
+                    old.commercial_name_normalized,
+                    old.technical_name_normalized,
+                    old.holder_name_normalized,
+                    old.manufacturer_name_normalized
+                );
+                INSERT INTO medical_devices_fts(
+                    rowid,
+                    commercial_name_normalized,
+                    technical_name_normalized,
+                    holder_name_normalized,
+                    manufacturer_name_normalized
+                ) VALUES (
+                    new.id,
+                    new.commercial_name_normalized,
+                    new.technical_name_normalized,
+                    new.holder_name_normalized,
+                    new.manufacturer_name_normalized
+                );
+            END;
+            """
+        )
+    )
+
+
+def ensure_fts_index(engine) -> None:
+    if engine.dialect.name != "sqlite":
+        return
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS medical_devices_fts USING fts5(
+                    commercial_name_normalized,
+                    technical_name_normalized,
+                    holder_name_normalized,
+                    manufacturer_name_normalized,
+                    content='medical_devices',
+                    content_rowid='id',
+                    tokenize='unicode61 remove_diacritics 0'
+                )
+                """
+            )
+        )
+        ensure_fts_triggers(conn)
 
 
 def create_tables() -> None:
@@ -16,6 +132,7 @@ def create_tables() -> None:
         engine = get_engine()
 
         Base.metadata.create_all(engine)
+        ensure_fts_index(engine)
         logger.debug("Database schema successfully created.")
 
     except SQLAlchemyError as exc:

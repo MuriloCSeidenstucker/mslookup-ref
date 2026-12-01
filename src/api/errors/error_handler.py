@@ -2,13 +2,18 @@ import logging
 
 from fastapi.responses import JSONResponse
 
-from src.core.errors.domain_errors import DrugNotFoundError, InvalidFilterError
+from src.core.errors.domain_errors import (
+    BadRequestDomainError,
+    DrugNotFoundError,
+    InvalidFilterError,
+    NotFoundDomainError,
+)
 
 logger = logging.getLogger(__name__)
 
 
 def handle_errors(error: Exception) -> JSONResponse:
-    if isinstance(error, DrugNotFoundError):
+    if isinstance(error, (DrugNotFoundError, NotFoundDomainError)):
         return JSONResponse(
             status_code=404,
             content={
@@ -21,7 +26,7 @@ def handle_errors(error: Exception) -> JSONResponse:
             },
         )
 
-    if isinstance(error, InvalidFilterError):
+    if isinstance(error, (InvalidFilterError, BadRequestDomainError)):
         return JSONResponse(
             status_code=400,
             content={

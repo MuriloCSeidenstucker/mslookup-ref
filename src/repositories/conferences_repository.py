@@ -1,0 +1,295 @@
+import json
+from typing import Optional
+
+from sqlalchemy import delete, func, or_, select
+from sqlalchemy.orm import Session
+
+from src.core.models.conferences import (
+    ItemReviewStatus,
+    ItemSearchStatus,
+    SanitaryDecisionType,
+)
+from src.infra.db.entities.conference_entity import (
+    ConferenceEntity,
+    ConferenceItemCandidateEntity,
+    ConferenceItemEntity,
+)
+from src.utils.normalizer import normalize_text
+
+
+class ConferencesRepository:
+    def __init__(self, session: Session):
+        self.session = session
+
+    def create_conference(
+        self,
+        conference: ConferenceEntity,
+        items: list[ConferenceItemEntity],
+    ) -> ConferenceEntity:
+        self.session.add(conference)
+        self.session.add_all(items)
+        self.session.commit()
+        return conference
+
+    def list_conferences(self) -> list[ConferenceEntity]:
+        return list(
+            self.session.execute(
+                select(ConferenceEntity).order_by(ConferenceEntity.imported_at.desc())
+            )
+            .scalars()
+            .all()
+        )
+
+    def get_conference(self, conference_id: str) -> Optional[ConferenceEntity]:
+        return self.session.get(ConferenceEntity, conference_id)
+
+    def get_item(
+        self, conference_id: str, item_id: str
+    ) -> Optional[ConferenceItemEntity]:
+        return (
+            self.session.execute(
+                select(ConferenceItemEntity).where(
+                    ConferenceItemEntity.conference_id == conference_id,
+                    ConferenceItemEntity.id == item_id,
+                )
+            )
+            .scalars()
+            .first()
+        )
+
+    def get_all_items(self, conference_id: str) -> list[ConferenceItemEntity]:
+        return list(
+            self.session.execute(
+                select(ConferenceItemEntity)
+                .where(ConferenceItemEntity.conference_id == conference_id)
+                .order_by(ConferenceItemEntity.row_order)
+            )
+            .scalars()
+            .all()
+        )
+
+    def list_items(
+        self,
+        conference_id: str,
+        *,
+        search_status: Optional[str] = None,
+        review_status: Optional[str] = None,
+        decision_type: Optional[str] = None,
+        only_quoted: Optional[bool] = None,
+        only_selected_for_search: Optional[bool] = None,
+        pending_only: Optional[bool] = None,
+        selected_only: Optional[bool] = None,
+        no_candidates_only: Optional[bool] = None,
+        query_text: Optional[str] = None,
+        page: int = 1,
+        page_size: int = 50,
+    ) -> tuple[int, list[ConferenceItemEntity]]:
+        filters = [ConferenceItemEntity.conference_id == conference_id]
+
+        if search_status:
+            filters.append(ConferenceItemEntity.search_status == search_status)
+        if review_status:
+            filters.append(ConferenceItemEntity.review_status == review_status)
+        if decision_type:
+            filters.append(ConferenceItemEntity.decision_type == decision_type)
+        if only_quoted is not None:
+            filters.append(ConferenceItemEntity.is_quoted.is_(only_quoted))
+        if only_selected_for_search is not None:
+            filters.append(
+                ConferenceItemEntity.selected_for_search.is_(only_selected_for_search)
+            )
+        if pending_only:
+            filters.append(
+                or_(
+                    ConferenceItemEntity.decision_type
+                    == SanitaryDecisionType.PENDING.value,
+                    ConferenceItemEntity.review_status
+                    == ItemReviewStatus.PENDING_REVISION.value,
+                )
+            )
+        if selected_only:
+            filters.append(
+                ConferenceItemEntity.decision_type != SanitaryDecisionType.PENDING.value
+            )
+        if no_candidates_only:
+            filters.append(
+                ConferenceItemEntity.search_status == ItemSearchStatus.NOT_FOUND.value
+            )
+        if query_text:
+            norm = normalize_text(query_text)
+            if norm:
+                filters.append(
+                    or_(
+                        func.lower(ConferenceItemEntity.description).like(f"%{norm}%"),
+                        func.lower(
+                            func.coalesce(ConferenceItemEntity.offered_brand, "")
+                        ).like(f"%{norm}%"),
+                        ConferenceItemEntity.item_number.like(f"%{norm}%"),
+                        func.coalesce(
+                            ConferenceItemEntity.selected_registration_number, ""
+                        ).like(f"%{norm}%"),
+                    )
+                )
+
+        total = (
+            self.session.execute(
+                select(func.count(ConferenceItemEntity.id)).where(*filters)
+            ).scalar()
+            or 0
+        )
+        offset = (page - 1) * page_size
+        items = list(
+            self.session.execute(
+                select(ConferenceItemEntity)
+                .where(*filters)
+                .order_by(ConferenceItemEntity.row_order)
+                .offset(offset)
+                .limit(page_size)
+            )
+            .scalars()
+            .all()
+        )
+        return total, items
+
+    def get_candidate(
+        self, item_id: str, candidate_id: str
+    ) -> Optional[ConferenceItemCandidateEntity]:
+        return (
+            self.session.execute(
+                select(ConferenceItemCandidateEntity).where(
+                    ConferenceItemCandidateEntity.item_id == item_id,
+                    ConferenceItemCandidateEntity.id == candidate_id,
+                )
+            )
+            .scalars()
+            .first()
+        )
+
+    def list_candidates(
+        self, item_id: str, page: int = 1, page_size: int = 20
+    ) -> tuple[int, list[ConferenceItemCandidateEntity]]:
+        total = (
+            self.session.execute(
+                select(func.count(ConferenceItemCandidateEntity.id)).where(
+                    ConferenceItemCandidateEntity.item_id == item_id
+                )
+            ).scalar()
+            or 0
+        )
+        offset = (page - 1) * page_size
+        rows = list(
+            self.session.execute(
+                select(ConferenceItemCandidateEntity)
+                .where(ConferenceItemCandidateEntity.item_id == item_id)
+                .order_by(ConferenceItemCandidateEntity.rank_order)
+                .offset(offset)
+                .limit(page_size)
+            )
+            .scalars()
+            .all()
+        )
+        return total, rows
+
+    def replace_item_candidates(
+        self,
+        item_id: str,
+        candidates: list[ConferenceItemCandidateEntity],
+    ) -> None:
+        self.session.execute(
+            delete(ConferenceItemCandidateEntity).where(
+                ConferenceItemCandidateEntity.item_id == item_id
+            )
+        )
+        if candidates:
+            self.session.add_all(candidates)
+
+    def get_summary_counts(self, conference_id: str) -> dict:
+        items = self.get_all_items(conference_id)
+        by_search: dict[str, int] = {}
+        by_review: dict[str, int] = {}
+        by_decision: dict[str, int] = {}
+        quoted_pending = 0
+        quoted_decided = 0
+        official_verified = 0
+        base_alerts = 0
+
+        for item in items:
+            by_search[item.search_status] = by_search.get(item.search_status, 0) + 1
+            by_review[item.review_status] = by_review.get(item.review_status, 0) + 1
+            by_decision[item.decision_type] = by_decision.get(item.decision_type, 0) + 1
+            if item.is_quoted:
+                if item.decision_type == SanitaryDecisionType.PENDING.value:
+                    quoted_pending += 1
+                else:
+                    quoted_decided += 1
+            if item.official_verified:
+                official_verified += 1
+            if item.base_change_alert:
+                base_alerts += 1
+
+        return {
+            "total_items": len(items),
+            "quoted_items": quoted_pending + quoted_decided,
+            "quoted_decided": quoted_decided,
+            "quoted_pending": quoted_pending,
+            "official_verified": official_verified,
+            "base_change_alerts": base_alerts,
+            "by_search_status": by_search,
+            "by_review_status": by_review,
+            "by_decision_type": by_decision,
+        }
+
+    def find_next_pending_item_id(
+        self, conference_id: str, after_row_order: int
+    ) -> Optional[str]:
+        next_after = self.session.execute(
+            select(ConferenceItemEntity.id)
+            .where(
+                ConferenceItemEntity.conference_id == conference_id,
+                ConferenceItemEntity.is_quoted.is_(True),
+                ConferenceItemEntity.decision_type
+                == SanitaryDecisionType.PENDING.value,
+                ConferenceItemEntity.row_order > after_row_order,
+            )
+            .order_by(ConferenceItemEntity.row_order)
+            .limit(1)
+        ).scalar()
+        if next_after:
+            return next_after
+        return self.session.execute(
+            select(ConferenceItemEntity.id)
+            .where(
+                ConferenceItemEntity.conference_id == conference_id,
+                ConferenceItemEntity.is_quoted.is_(True),
+                ConferenceItemEntity.decision_type
+                == SanitaryDecisionType.PENDING.value,
+            )
+            .order_by(ConferenceItemEntity.row_order)
+            .limit(1)
+        ).scalar()
+
+    @staticmethod
+    def serialize_candidate(candidate: ConferenceItemCandidateEntity) -> dict:
+        return {
+            "id": candidate.id,
+            "item_id": candidate.item_id,
+            "rank_order": candidate.rank_order,
+            "registration_number": candidate.registration_number,
+            "process_number": candidate.process_number,
+            "commercial_name": candidate.commercial_name,
+            "technical_name": candidate.technical_name,
+            "risk_class": candidate.risk_class,
+            "holder_cnpj": candidate.holder_cnpj,
+            "holder_name": candidate.holder_name,
+            "manufacturers": json.loads(candidate.manufacturers_json),
+            "models": json.loads(candidate.models_json),
+            "publication_date": candidate.publication_date,
+            "validity_raw": candidate.validity_raw,
+            "validity_date": candidate.validity_date,
+            "is_indeterminate_validity": candidate.is_indeterminate_validity,
+            "source_updated_at": candidate.source_updated_at,
+            "match_evidences": json.loads(candidate.match_evidences_json),
+            "official_portal_url": candidate.official_portal_url,
+            "official_detail_url": candidate.official_detail_url,
+            "official_url_verified": candidate.official_url_verified,
+        }

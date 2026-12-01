@@ -1,0 +1,268 @@
+from typing import Annotated, Optional
+
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
+from sqlalchemy.orm import Session
+
+from src.api.conference_schemas import (
+    CandidateListResponseSchema,
+    ConferenceItemFilterQuerySchema,
+    ConferenceItemListResponseSchema,
+    ConferenceItemSchema,
+    ConferenceProgressSchema,
+    ConferenceSchema,
+    ItemDecisionRequestSchema,
+    MarkPendingRevisionRequestSchema,
+    ResearchItemRequestSchema,
+    StartSearchRequestSchema,
+    StartSearchResponseSchema,
+    UpdateSearchSelectionRequestSchema,
+    UpdateSearchSelectionResponseSchema,
+)
+from src.infra.db.settings.connection import get_session
+from src.services.conference_search_service import ConferenceSearchService
+from src.services.conference_service import ConferenceService, DecisionPayload
+
+
+def get_conference_service(
+    session: Annotated[Session, Depends(get_session)],
+) -> ConferenceService:
+    return ConferenceService(session)
+
+
+def get_conference_search_service(
+    session: Annotated[Session, Depends(get_session)],
+) -> ConferenceSearchService:
+    return ConferenceSearchService(session)
+
+
+conferences_router = APIRouter(prefix="/conferences", tags=["conferences"])
+ConferenceServiceDep = Annotated[ConferenceService, Depends(get_conference_service)]
+ConferenceSearchServiceDep = Annotated[
+    ConferenceSearchService, Depends(get_conference_search_service)
+]
+
+
+@conferences_router.post("/import", response_model=ConferenceSchema, status_code=201)
+async def import_conference_excel(
+    service: ConferenceServiceDep,
+    file: UploadFile = File(...),
+    name: Optional[str] = Form(None),
+):
+    content = await file.read()
+    return service.import_proposal(
+        file_bytes=content,
+        filename=file.filename or "proposta.xlsx",
+        name=name,
+    )
+
+
+@conferences_router.get("/", response_model=list[ConferenceSchema])
+def list_conferences(service: ConferenceServiceDep):
+    return service.list_conferences()
+
+
+@conferences_router.get("/{conference_id}", response_model=ConferenceSchema)
+def get_conference(conference_id: str, service: ConferenceServiceDep):
+    return service.get_conference(conference_id)
+
+
+@conferences_router.get(
+    "/{conference_id}/progress", response_model=ConferenceProgressSchema
+)
+def get_conference_progress(conference_id: str, service: ConferenceServiceDep):
+    return service.get_progress(conference_id)
+
+
+@conferences_router.post(
+    "/{conference_id}/search", response_model=StartSearchResponseSchema
+)
+def start_conference_search(
+    conference_id: str,
+    service: ConferenceSearchServiceDep,
+    payload: Optional[StartSearchRequestSchema] = None,
+):
+    req = payload or StartSearchRequestSchema()
+    return service.start_batch_search(
+        conference_id,
+        item_ids=req.item_ids,
+        only_selected=req.only_selected,
+        run_async=req.run_async,
+    )
+
+
+@conferences_router.get(
+    "/{conference_id}/items", response_model=ConferenceItemListResponseSchema
+)
+def list_conference_items(
+    conference_id: str,
+    service: ConferenceServiceDep,
+    filters: ConferenceItemFilterQuerySchema = Depends(),
+):
+    return service.list_items(
+        conference_id,
+        search_status=filters.search_status,
+        review_status=filters.review_status,
+        decision_type=filters.decision_type,
+        only_quoted=filters.only_quoted,
+        only_selected_for_search=filters.only_selected_for_search,
+        pending_only=filters.pending_only,
+        selected_only=filters.selected_only,
+        no_candidates_only=filters.no_candidates_only,
+        query_text=filters.q,
+        page=filters.page,
+        page_size=filters.page_size,
+    )
+
+
+@conferences_router.patch(
+    "/{conference_id}/items/selection",
+    response_model=UpdateSearchSelectionResponseSchema,
+)
+def update_conference_items_selection(
+    conference_id: str,
+    payload: UpdateSearchSelectionRequestSchema,
+    service: ConferenceServiceDep,
+):
+    return service.update_search_selection(
+        conference_id,
+        item_ids=payload.item_ids,
+        selected_for_search=payload.selected_for_search,
+    )
+
+
+@conferences_router.get(
+    "/{conference_id}/items/{item_id}", response_model=ConferenceItemSchema
+)
+def get_conference_item(
+    conference_id: str,
+    item_id: str,
+    service: ConferenceServiceDep,
+):
+    return service.get_item(conference_id, item_id)
+
+
+@conferences_router.get(
+    "/{conference_id}/items/{item_id}/candidates",
+    response_model=CandidateListResponseSchema,
+)
+def list_conference_item_candidates(
+    conference_id: str,
+    item_id: str,
+    service: ConferenceServiceDep,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+):
+    return service.list_item_candidates(
+        conference_id, item_id, page=page, page_size=page_size
+    )
+
+
+@conferences_router.post(
+    "/{conference_id}/items/{item_id}/research",
+    response_model=ConferenceItemSchema,
+)
+def research_conference_item(
+    conference_id: str,
+    item_id: str,
+    service: ConferenceSearchServiceDep,
+    payload: Optional[ResearchItemRequestSchema] = None,
+):
+    req = payload or ResearchItemRequestSchema()
+    return service.research_item(
+        conference_id,
+        item_id,
+        query_text=req.q,
+        commercial_name=req.commercial_name,
+        technical_name=req.technical_name,
+        registration_number=req.registration_number,
+        holder=req.holder,
+        holder_cnpj=req.holder_cnpj,
+        manufacturer=req.manufacturer,
+        brand=req.brand,
+        model=req.model,
+    )
+
+
+@conferences_router.put(
+    "/{conference_id}/items/{item_id}/decision",
+    response_model=ConferenceItemSchema,
+)
+def set_conference_item_decision(
+    conference_id: str,
+    item_id: str,
+    payload: ItemDecisionRequestSchema,
+    service: ConferenceServiceDep,
+):
+    return service.set_item_decision(
+        conference_id,
+        item_id,
+        DecisionPayload(
+            decision_type=payload.decision_type,
+            candidate_id=payload.candidate_id,
+            registration_number=payload.registration_number,
+            model=payload.model,
+            normative_act=payload.normative_act,
+            normative_article=payload.normative_article,
+            justification=payload.justification,
+            supporting_link=payload.supporting_link,
+            notes=payload.notes,
+            custom_export_text=payload.custom_export_text,
+            official_verified=payload.official_verified,
+        ),
+    )
+
+
+@conferences_router.delete(
+    "/{conference_id}/items/{item_id}/decision",
+    response_model=ConferenceItemSchema,
+)
+def remove_conference_item_decision(
+    conference_id: str,
+    item_id: str,
+    service: ConferenceServiceDep,
+):
+    return service.remove_item_decision(conference_id, item_id)
+
+
+@conferences_router.post(
+    "/{conference_id}/items/{item_id}/mark-pending",
+    response_model=ConferenceItemSchema,
+)
+def mark_conference_item_pending(
+    conference_id: str,
+    item_id: str,
+    service: ConferenceServiceDep,
+    payload: Optional[MarkPendingRevisionRequestSchema] = None,
+):
+    return service.mark_item_pending_revision(
+        conference_id,
+        item_id,
+        notes=payload.notes if payload else None,
+    )
+
+
+@conferences_router.post("/{conference_id}/finalize", response_model=ConferenceSchema)
+def finalize_conference(
+    conference_id: str,
+    service: ConferenceServiceDep,
+):
+    return service.finalize_conference(conference_id)
+
+
+@conferences_router.get("/{conference_id}/export")
+def export_conference(
+    conference_id: str,
+    service: ConferenceServiceDep,
+    only_quoted: bool = False,
+    require_complete: bool = False,
+):
+    filename, content = service.export_conference(
+        conference_id,
+        only_quoted=only_quoted,
+        require_complete=require_complete,
+    )
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
