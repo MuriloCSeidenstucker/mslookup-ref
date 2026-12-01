@@ -41,7 +41,9 @@ class DrugFinderService:
                 {
                     "registration_number": drug.registration_number,
                     "product_name": drug.product_name,
-                    "active_ingredient": drug.active_ingredient,
+                    "active_ingredient": (
+                        (drug.active_ingredient or "").strip() or None
+                    ),
                     "registration_holder": drug.registration_holder,
                     "regulatory_category": drug.regulatory_category,
                     "expiration_date": (

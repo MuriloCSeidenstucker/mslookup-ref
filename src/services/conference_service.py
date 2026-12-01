@@ -225,6 +225,56 @@ class ConferenceService:
             "candidates": [self.__repo.serialize_candidate(r) for r in rows],
         }
 
+    @staticmethod
+    def _clean_optional_text(value: Optional[str]) -> Optional[str]:
+        return (value or "").strip() or None
+
+    @staticmethod
+    def _apply_decision_metadata(
+        item: ConferenceItemEntity,
+        dtype: SanitaryDecisionType,
+        payload: DecisionPayload,
+        now: datetime,
+    ) -> None:
+        notes = ConferenceService._clean_optional_text(payload.notes)
+        if dtype == SanitaryDecisionType.PENDING:
+            item.normative_act = None
+            item.normative_article = None
+            item.justification = None
+            item.supporting_link = None
+            item.custom_export_text = None
+            item.notes = notes
+            item.official_verified = False
+            item.official_verified_at = None
+            item.review_status = ItemReviewStatus.AWAITING_REVIEW.value
+            item.decided_at = None
+            return
+
+        item.normative_act = ConferenceService._clean_optional_text(
+            payload.normative_act
+        )
+        item.normative_article = ConferenceService._clean_optional_text(
+            payload.normative_article
+        )
+        item.justification = ConferenceService._clean_optional_text(
+            payload.justification
+        )
+        item.supporting_link = ConferenceService._clean_optional_text(
+            payload.supporting_link
+        )
+        item.notes = notes
+        item.custom_export_text = ConferenceService._clean_optional_text(
+            payload.custom_export_text
+        )
+        item.official_verified = payload.official_verified
+        item.official_verified_at = now if payload.official_verified else None
+        item.review_status = (
+            ItemReviewStatus.OFFICIAL_VERIFIED.value
+            if payload.official_verified
+            else ItemReviewStatus.DECISION_RECORDED.value
+        )
+        item.decided_at = now
+
     def set_item_decision(
         self,
         conference_id: str,
@@ -241,13 +291,7 @@ class ConferenceService:
             ) from exc
 
         now = datetime.now(timezone.utc)
-        normative_act = (payload.normative_act or "").strip() or None
-        normative_article = (payload.normative_article or "").strip() or None
-        justification = (payload.justification or "").strip() or None
-        supporting_link = (payload.supporting_link or "").strip() or None
-        notes = (payload.notes or "").strip() or None
-        custom_export_text = (payload.custom_export_text or "").strip() or None
-        model_val = (payload.model or "").strip() or None
+        model_val = self._clean_optional_text(payload.model)
 
         if dtype in (SanitaryDecisionType.REGISTERED, SanitaryDecisionType.NOTIFIED):
             self._apply_registered_or_notified(
@@ -260,7 +304,7 @@ class ConferenceService:
             SanitaryDecisionType.NOT_APPLICABLE,
             SanitaryDecisionType.OTHER,
         ):
-            if not justification:
+            if not self._clean_optional_text(payload.justification):
                 raise InvalidDecisionError(
                     "Justificativa textual é obrigatória para isenção, não aplicabilidade ou outra condição regulatória."
                 )
@@ -274,33 +318,7 @@ class ConferenceService:
             item.manual_unverified = False
 
         item.decision_type = dtype.value
-        if dtype == SanitaryDecisionType.PENDING:
-            item.normative_act = None
-            item.normative_article = None
-            item.justification = None
-            item.supporting_link = None
-            item.custom_export_text = None
-            item.notes = notes
-            item.official_verified = False
-            item.official_verified_at = None
-            item.review_status = ItemReviewStatus.AWAITING_REVIEW.value
-            item.decided_at = None
-        else:
-            item.normative_act = normative_act
-            item.normative_article = normative_article
-            item.justification = justification
-            item.supporting_link = supporting_link
-            item.notes = notes
-            item.custom_export_text = custom_export_text
-            item.official_verified = payload.official_verified
-            item.official_verified_at = now if payload.official_verified else None
-            item.review_status = (
-                ItemReviewStatus.OFFICIAL_VERIFIED.value
-                if payload.official_verified
-                else ItemReviewStatus.DECISION_RECORDED.value
-            )
-            item.decided_at = now
-
+        self._apply_decision_metadata(item, dtype, payload, now)
         item.base_change_alert = None
         item.updated_at = now
 

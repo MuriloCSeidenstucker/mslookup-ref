@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class DrugAttributesSchema(BaseModel):
@@ -6,8 +6,8 @@ class DrugAttributesSchema(BaseModel):
 
     registration_number: str = Field(
         ...,
-        min_length=9,
-        max_length=13,
+        min_length=1,
+        max_length=20,
         description="Número de registro oficial do medicamento na ANVISA",
         examples=["123456789"],
     )
@@ -21,10 +21,21 @@ class DrugAttributesSchema(BaseModel):
     active_ingredient: str | None = Field(
         ...,
         min_length=1,
-        max_length=200,
-        description="Princípio ativo do medicamento",
+        max_length=500,
+        description="Princípio ativo do medicamento (null quando ausente na base oficial)",
         examples=["AMOXICILINA TRI-hIDRATADA"],
     )
+
+    @field_validator("active_ingredient", mode="before")
+    @classmethod
+    def _normalize_empty_active_ingredient(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped or None
+        return value
+
     registration_holder: str = Field(
         ...,
         min_length=1,

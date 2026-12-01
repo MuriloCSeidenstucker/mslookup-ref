@@ -126,54 +126,44 @@ class ConferenceSearchService:
                 f"Item {item_id} não encontrado na conferência {conference_id}."
             )
 
-        has_custom = any(
-            [
-                query_text,
-                commercial_name,
-                technical_name,
-                registration_number,
-                holder,
-                holder_cnpj,
-                manufacturer,
-                brand,
-                model,
-            ]
+        criteria = DeviceSearchCriteria(
+            query_text=query_text,
+            commercial_name=commercial_name,
+            technical_name=technical_name,
+            registration_number=registration_number,
+            holder=holder,
+            holder_cnpj=holder_cnpj,
+            manufacturer=manufacturer,
+            brand=brand,
+            model=model,
+            page=1,
+            page_size=candidate_limit,
         )
 
-        if has_custom:
-            criteria = DeviceSearchCriteria(
-                query_text=query_text,
-                commercial_name=commercial_name,
-                technical_name=technical_name,
-                registration_number=registration_number,
-                holder=holder,
-                holder_cnpj=holder_cnpj,
-                manufacturer=manufacturer,
-                brand=brand,
-                model=model,
-                page=1,
-                page_size=candidate_limit,
-            )
+        if criteria.has_any_filter():
             page_result = self.__dev_repo.search(criteria)
-            total_found = page_result.total_registrations
-            groups = page_result.items
-            if total_found == 0:
-                status = ItemSearchStatus.NOT_FOUND.value
-            else:
-                status = ItemSearchStatus.CANDIDATES_AVAILABLE.value
-            terms_used = self._format_custom_terms(criteria)
+            search_result = (
+                (
+                    ItemSearchStatus.NOT_FOUND.value
+                    if page_result.total_registrations == 0
+                    else ItemSearchStatus.CANDIDATES_AVAILABLE.value
+                ),
+                self._format_custom_terms(criteria),
+                page_result.total_registrations,
+                page_result.items,
+            )
         else:
-            status, terms_used, total_found, groups = self._search_for_item_auto(
+            search_result = self._search_for_item_auto(
                 self.__dev_repo, item, candidate_limit
             )
 
         self._persist_item_search_result(
             conf_repo=self.__conf_repo,
             item=item,
-            search_status=status,
-            terms_used=terms_used,
-            total_found=total_found,
-            groups=groups,
+            search_status=search_result[0],
+            terms_used=search_result[1],
+            total_found=search_result[2],
+            groups=search_result[3],
         )
         self.__session.commit()
         return ConferenceService.serialize_item(item)
@@ -193,6 +183,45 @@ class ConferenceSearchService:
                 target_ids=target_ids,
                 candidate_limit=candidate_limit,
             )
+
+    @classmethod
+    def _process_batch_item(
+        cls,
+        *,
+        conf_repo: ConferencesRepository,
+        dev_repo: MedicalDevicesRepository,
+        item: ConferenceItemEntity,
+        cache: dict[tuple, tuple[str, str, int, list[MedicalDeviceGroup]]],
+        candidate_limit: int,
+    ) -> None:
+        item.search_status = ItemSearchStatus.SEARCHING.value
+        sig = (
+            normalize_text(item.description) or "",
+            normalize_text(item.offered_brand) or "",
+            normalize_text(item.extra_manufacturer) or "",
+            normalize_text(item.extra_model or item.extra_commercial_code) or "",
+        )
+        try:
+            if sig in cache:
+                status, terms_used, total_found, groups = cache[sig]
+            else:
+                status, terms_used, total_found, groups = cls._search_for_item_auto(
+                    dev_repo, item, candidate_limit
+                )
+                cache[sig] = (status, terms_used, total_found, groups)
+
+            cls._persist_item_search_result(
+                conf_repo=conf_repo,
+                item=item,
+                search_status=status,
+                terms_used=terms_used,
+                total_found=total_found,
+                groups=groups,
+            )
+        except Exception as exc:
+            item.search_status = ItemSearchStatus.SEARCH_ERROR.value
+            item.search_error = str(exc)
+            item.last_searched_at = datetime.now(timezone.utc)
 
     @classmethod
     def _execute_batch(
@@ -215,36 +244,13 @@ class ConferenceSearchService:
                 item = conf_repo.get_item(conference_id, item_id)
                 if not item:
                     continue
-                item.search_status = ItemSearchStatus.SEARCHING.value
-                sig = (
-                    normalize_text(item.description) or "",
-                    normalize_text(item.offered_brand) or "",
-                    normalize_text(item.extra_manufacturer) or "",
-                    normalize_text(item.extra_model or item.extra_commercial_code)
-                    or "",
+                cls._process_batch_item(
+                    conf_repo=conf_repo,
+                    dev_repo=dev_repo,
+                    item=item,
+                    cache=cache,
+                    candidate_limit=candidate_limit,
                 )
-                try:
-                    if sig in cache:
-                        status, terms_used, total_found, groups = cache[sig]
-                    else:
-                        status, terms_used, total_found, groups = (
-                            cls._search_for_item_auto(dev_repo, item, candidate_limit)
-                        )
-                        cache[sig] = (status, terms_used, total_found, groups)
-
-                    cls._persist_item_search_result(
-                        conf_repo=conf_repo,
-                        item=item,
-                        search_status=status,
-                        terms_used=terms_used,
-                        total_found=total_found,
-                        groups=groups,
-                    )
-                except Exception as exc:
-                    item.search_status = ItemSearchStatus.SEARCH_ERROR.value
-                    item.search_error = str(exc)
-                    item.last_searched_at = datetime.now(timezone.utc)
-
                 conference.search_processed = idx
                 if idx % 10 == 0 or idx == len(target_ids):
                     session.commit()
@@ -262,7 +268,102 @@ class ConferenceSearchService:
             raise
 
     @staticmethod
+    def _build_auto_search_attempts(
+        item: ConferenceItemEntity,
+        desc_tokens: list[str],
+        brand_tokens: list[str],
+        model_val: Optional[str],
+    ) -> list[tuple[str, list[str], Optional[str], Optional[str], Optional[str]]]:
+        attempts: list[
+            tuple[str, list[str], Optional[str], Optional[str], Optional[str]]
+        ] = [
+            (
+                "completo",
+                desc_tokens[:4],
+                item.offered_brand,
+                item.extra_manufacturer,
+                model_val,
+            )
+        ]
+        if model_val:
+            attempts.append(
+                (
+                    "sem_modelo",
+                    desc_tokens[:4],
+                    item.offered_brand,
+                    item.extra_manufacturer,
+                    None,
+                )
+            )
+        if len(desc_tokens[:4]) > 2:
+            attempts.append(
+                (
+                    "reduzido_2_tokens",
+                    desc_tokens[:2],
+                    item.offered_brand,
+                    item.extra_manufacturer,
+                    None,
+                )
+            )
+        if desc_tokens and brand_tokens:
+            attempts.append(
+                (
+                    "nucleo_com_marca",
+                    [desc_tokens[0]],
+                    item.offered_brand,
+                    item.extra_manufacturer,
+                    None,
+                )
+            )
+            attempts.append(
+                (
+                    "sem_marca_produto",
+                    desc_tokens[:4],
+                    None,
+                    item.extra_manufacturer,
+                    None,
+                )
+            )
+            if len(desc_tokens) > 1:
+                attempts.append(
+                    ("nucleo_sem_marca", [desc_tokens[0]], None, None, None)
+                )
+        elif len(desc_tokens) > 1:
+            attempts.append(
+                ("nucleo_1_token", [desc_tokens[0]], item.offered_brand, None, None)
+            )
+        return attempts
+
+    @staticmethod
+    def _run_search_attempts(
+        dev_repo: MedicalDevicesRepository,
+        attempts: list[
+            tuple[str, list[str], Optional[str], Optional[str], Optional[str]]
+        ],
+        candidate_limit: int,
+    ):
+        chosen = attempts[0]
+        page_res = None
+        for attempt in attempts:
+            chosen = attempt
+            page_res = dev_repo.search(
+                DeviceSearchCriteria(
+                    query_tokens_override=attempt[1],
+                    brand=attempt[2],
+                    manufacturer=attempt[3],
+                    model=attempt[4],
+                    page=1,
+                    page_size=candidate_limit,
+                )
+            )
+            if page_res.total_registrations > 0:
+                break
+        assert page_res is not None
+        return chosen[0], chosen[1], chosen[2], page_res
+
+    @classmethod
     def _search_for_item_auto(
+        cls,
         dev_repo: MedicalDevicesRepository,
         item: ConferenceItemEntity,
         candidate_limit: int,
@@ -279,108 +380,21 @@ class ConferenceSearchService:
                 [],
             )
 
-        mode = "completo"
-        used_tokens = desc_tokens[:4]
-        used_brand = item.offered_brand
-
-        page_res = dev_repo.search(
-            DeviceSearchCriteria(
-                query_tokens_override=used_tokens,
-                brand=used_brand,
-                manufacturer=item.extra_manufacturer,
-                model=model_val,
-                page=1,
-                page_size=candidate_limit,
-            )
+        attempts = cls._build_auto_search_attempts(
+            item, desc_tokens, brand_tokens, model_val
         )
-
-        if page_res.total_registrations == 0 and model_val:
-            mode = "sem_modelo"
-            page_res = dev_repo.search(
-                DeviceSearchCriteria(
-                    query_tokens_override=used_tokens,
-                    brand=used_brand,
-                    manufacturer=item.extra_manufacturer,
-                    page=1,
-                    page_size=candidate_limit,
-                )
-            )
-
-        if page_res.total_registrations == 0 and len(used_tokens) > 2:
-            mode = "reduzido_2_tokens"
-            used_tokens = desc_tokens[:2]
-            page_res = dev_repo.search(
-                DeviceSearchCriteria(
-                    query_tokens_override=used_tokens,
-                    brand=used_brand,
-                    manufacturer=item.extra_manufacturer,
-                    page=1,
-                    page_size=candidate_limit,
-                )
-            )
-
-        if page_res.total_registrations == 0 and desc_tokens and brand_tokens:
-            mode = "nucleo_com_marca"
-            used_tokens = [desc_tokens[0]]
-            page_res = dev_repo.search(
-                DeviceSearchCriteria(
-                    query_tokens_override=used_tokens,
-                    brand=used_brand,
-                    manufacturer=item.extra_manufacturer,
-                    page=1,
-                    page_size=candidate_limit,
-                )
-            )
-
-        if page_res.total_registrations == 0 and brand_tokens and desc_tokens:
-            mode = "sem_marca_produto"
-            used_tokens = desc_tokens[:4]
-            used_brand = None
-            page_res = dev_repo.search(
-                DeviceSearchCriteria(
-                    query_tokens_override=used_tokens,
-                    manufacturer=item.extra_manufacturer,
-                    page=1,
-                    page_size=candidate_limit,
-                )
-            )
-            if page_res.total_registrations == 0 and len(desc_tokens) > 1:
-                mode = "nucleo_sem_marca"
-                used_tokens = [desc_tokens[0]]
-                page_res = dev_repo.search(
-                    DeviceSearchCriteria(
-                        query_tokens_override=used_tokens,
-                        page=1,
-                        page_size=candidate_limit,
-                    )
-                )
-
-        if (
-            page_res.total_registrations == 0
-            and len(desc_tokens) > 1
-            and mode == "completo"
-        ):
-            mode = "nucleo_1_token"
-            used_tokens = [desc_tokens[0]]
-            page_res = dev_repo.search(
-                DeviceSearchCriteria(
-                    query_tokens_override=used_tokens,
-                    brand=used_brand,
-                    page=1,
-                    page_size=candidate_limit,
-                )
-            )
-
-        if page_res.total_registrations == 0:
-            status = ItemSearchStatus.NOT_FOUND.value
-        elif mode in {
+        mode, used_tokens, used_brand, page_res = cls._run_search_attempts(
+            dev_repo, attempts, candidate_limit
+        )
+        weak_modes = {
             "sem_marca_produto",
             "nucleo_sem_marca",
             "nucleo_1_token",
             "reduzido_2_tokens",
-        }:
-            status = ItemSearchStatus.INSUFFICIENT_MATCH.value
-        elif len(desc_tokens) <= 1 and not brand_tokens:
+        }
+        if page_res.total_registrations == 0:
+            status = ItemSearchStatus.NOT_FOUND.value
+        elif mode in weak_modes or (len(desc_tokens) <= 1 and not brand_tokens):
             status = ItemSearchStatus.INSUFFICIENT_MATCH.value
         else:
             status = ItemSearchStatus.CANDIDATES_AVAILABLE.value

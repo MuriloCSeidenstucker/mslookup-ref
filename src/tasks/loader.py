@@ -55,7 +55,7 @@ def load_csv(csv_path: Path) -> None:
                 registration_holder = (
                     row.get("EMPRESA_DETENTORA_REGISTRO") or ""
                 ).strip()
-                active_ingredient = row.get("PRINCIPIO_ATIVO")
+                active_ingredient = (row.get("PRINCIPIO_ATIVO") or "").strip() or None
                 status = (row.get("SITUACAO_REGISTRO") or "").strip()
 
                 product_name_normalized = normalize_text(product_name)

@@ -88,15 +88,11 @@ def _format_item_number(raw_val: Any) -> Optional[str]:
     if isinstance(raw_val, int):
         return str(raw_val)
     if isinstance(raw_val, float):
-        if raw_val.is_integer():
-            return str(int(raw_val))
-        return str(raw_val)
+        return str(int(raw_val)) if raw_val.is_integer() else str(raw_val)
     text = str(raw_val).strip()
     if not text:
         return None
-    if re.fullmatch(r"\d+\.0+", text):
-        return text.split(".", maxsplit=1)[0]
-    return text
+    return text.split(".", maxsplit=1)[0] if re.fullmatch(r"\d+\.0+", text) else text
 
 
 def _detect_source_system(sheet_title: str, headers: list[str]) -> str:
@@ -240,52 +236,46 @@ def parse_proposal_excel(file_bytes: bytes) -> ParsedProposalWorkbook:
     )
 
 
+def _build_reg_export_text(item: ConferenceItemEntity, label: str) -> str:
+    base = f"{label} nº {item.selected_registration_number or ''}".strip()
+    if item.selected_model:
+        base += f" | Modelo: {item.selected_model}"
+    if item.manual_unverified:
+        base += " (informação manual pendente de verificação na base)"
+    return base
+
+
 def build_anvisa_export_text(item: ConferenceItemEntity) -> str:
     if item.custom_export_text and item.custom_export_text.strip():
         return item.custom_export_text.strip()
 
     dtype = item.decision_type
     if dtype == SanitaryDecisionType.REGISTERED.value:
-        base = f"Registro ANVISA nº {item.selected_registration_number or ''}".strip()
-        if item.selected_model:
-            base += f" | Modelo: {item.selected_model}"
-        if item.manual_unverified:
-            base += " (informação manual pendente de verificação na base)"
-        return base
+        return _build_reg_export_text(item, "Registro ANVISA")
     if dtype == SanitaryDecisionType.NOTIFIED.value:
-        base = (
-            f"Notificação ANVISA nº {item.selected_registration_number or ''}".strip()
-        )
-        if item.selected_model:
-            base += f" | Modelo: {item.selected_model}"
-        if item.manual_unverified:
-            base += " (informação manual pendente de verificação na base)"
-        return base
-    if dtype == SanitaryDecisionType.EXEMPT.value:
-        parts = ["Produto isento/dispensado de regularização sanitária"]
+        return _build_reg_export_text(item, "Notificação ANVISA")
+    if dtype in (
+        SanitaryDecisionType.EXEMPT.value,
+        SanitaryDecisionType.NOT_APPLICABLE.value,
+        SanitaryDecisionType.OTHER.value,
+    ):
+        prefixes = {
+            SanitaryDecisionType.EXEMPT.value: "Produto isento/dispensado de regularização sanitária",
+            SanitaryDecisionType.NOT_APPLICABLE.value: "Regularização como dispositivo médico não aplicável",
+            SanitaryDecisionType.OTHER.value: "Outra condição regulatória",
+        }
+        parts = [prefixes[dtype]]
         if item.normative_act:
-            act = item.normative_act
-            if item.normative_article:
-                act += f" ({item.normative_article})"
+            act = (
+                f"{item.normative_act} ({item.normative_article})"
+                if dtype == SanitaryDecisionType.EXEMPT.value and item.normative_article
+                else item.normative_act
+            )
             parts.append(act)
         if item.justification:
             parts.append(item.justification)
         return " - ".join(parts)
-    if dtype == SanitaryDecisionType.NOT_APPLICABLE.value:
-        parts = ["Regularização como dispositivo médico não aplicável"]
-        if item.justification:
-            parts.append(item.justification)
-        return " - ".join(parts)
-    if dtype == SanitaryDecisionType.OTHER.value:
-        parts = ["Outra condição regulatória"]
-        if item.normative_act:
-            parts.append(item.normative_act)
-        if item.justification:
-            parts.append(item.justification)
-        return " - ".join(parts)
-    if not item.is_quoted:
-        return "Item não cotado"
-    return "Pendente de conferência sanitária"
+    return "Pendente de conferência sanitária" if item.is_quoted else "Item não cotado"
 
 
 def _build_normative_foundation(item: ConferenceItemEntity) -> str:
@@ -314,120 +304,86 @@ def _build_conference_status_label(item: ConferenceItemEntity) -> str:
     return "Concluído (pendente de confirmação oficial)"
 
 
-def export_conference_excel(
+_EXPORT_HEADERS = [
+    "Item",
+    "Descrição do Objeto",
+    "Unidade",
+    "Quantidade",
+    "Marca Ofertada",
+    "Valor Unitário",
+    "Informação Anvisa",
+    "Tipo de Enquadramento",
+    "Número de Regularização",
+    "Modelo Confirmado",
+    "Nome Comercial",
+    "Detentor",
+    "Fabricante",
+    "Fundamentação Normativa",
+    "Justificativa",
+    "Link Oficial / Comprobatório",
+    "Observações",
+    "Situação da Conferência",
+]
+
+_EXPORT_WIDTHS = [
+    10,
+    48,
+    12,
+    14,
+    24,
+    16,
+    46,
+    24,
+    22,
+    24,
+    36,
+    34,
+    34,
+    30,
+    38,
+    42,
+    32,
+    34,
+]
+
+
+def _build_export_row_values(item: ConferenceItemEntity) -> list[str]:
+    return [
+        sanitize_excel_text(item.item_number),
+        sanitize_excel_text(item.description),
+        sanitize_excel_text(item.unit),
+        sanitize_excel_text(item.quantity),
+        sanitize_excel_text(item.offered_brand),
+        sanitize_excel_text(item.unit_price),
+        sanitize_excel_text(build_anvisa_export_text(item)),
+        sanitize_excel_text(
+            DECISION_LABELS_PT.get(item.decision_type, item.decision_type)
+        ),
+        sanitize_excel_text(item.selected_registration_number or ""),
+        sanitize_excel_text(item.selected_model),
+        sanitize_excel_text(item.selected_commercial_name),
+        sanitize_excel_text(item.selected_holder_name or ""),
+        sanitize_excel_text(item.selected_manufacturer_name or ""),
+        sanitize_excel_text(_build_normative_foundation(item)),
+        sanitize_excel_text(item.justification),
+        sanitize_excel_text(_build_export_link(item)),
+        sanitize_excel_text(item.notes),
+        sanitize_excel_text(_build_conference_status_label(item)),
+    ]
+
+
+def _write_summary_sheet(
+    wb: Workbook,
     conference: ConferenceEntity,
     items: list[ConferenceItemEntity],
-) -> bytes:
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Proposta_Conferida"
-
-    header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
-    header_fill = PatternFill(
-        start_color="1F497D", end_color="1F497D", fill_type="solid"
-    )
-    thin_border = Border(
-        left=Side(style="thin", color="D9D9D9"),
-        right=Side(style="thin", color="D9D9D9"),
-        top=Side(style="thin", color="D9D9D9"),
-        bottom=Side(style="thin", color="D9D9D9"),
-    )
-
-    headers = [
-        "Item",
-        "Descrição do Objeto",
-        "Unidade",
-        "Quantidade",
-        "Marca Ofertada",
-        "Valor Unitário",
-        "Informação Anvisa",
-        "Tipo de Enquadramento",
-        "Número de Regularização",
-        "Modelo Confirmado",
-        "Nome Comercial",
-        "Detentor",
-        "Fabricante",
-        "Fundamentação Normativa",
-        "Justificativa",
-        "Link Oficial / Comprobatório",
-        "Observações",
-        "Situação da Conferência",
-    ]
-
-    for col_idx, header in enumerate(headers, start=1):
-        cell = ws.cell(row=1, column=col_idx, value=header)
-        cell.font = header_font
-        cell.fill = header_fill
-        cell.alignment = Alignment(horizontal="center", vertical="center")
-        cell.border = thin_border
-
-    for row_idx, item in enumerate(items, start=2):
-        holder_mfg = item.selected_holder_name or ""
-        mfg_name = item.selected_manufacturer_name or ""
-        reg_num = item.selected_registration_number or ""
-
-        row_values = [
-            sanitize_excel_text(item.item_number),
-            sanitize_excel_text(item.description),
-            sanitize_excel_text(item.unit),
-            sanitize_excel_text(item.quantity),
-            sanitize_excel_text(item.offered_brand),
-            sanitize_excel_text(item.unit_price),
-            sanitize_excel_text(build_anvisa_export_text(item)),
-            sanitize_excel_text(
-                DECISION_LABELS_PT.get(item.decision_type, item.decision_type)
-            ),
-            sanitize_excel_text(reg_num),
-            sanitize_excel_text(item.selected_model),
-            sanitize_excel_text(item.selected_commercial_name),
-            sanitize_excel_text(holder_mfg),
-            sanitize_excel_text(mfg_name),
-            sanitize_excel_text(_build_normative_foundation(item)),
-            sanitize_excel_text(item.justification),
-            sanitize_excel_text(_build_export_link(item)),
-            sanitize_excel_text(item.notes),
-            sanitize_excel_text(_build_conference_status_label(item)),
-        ]
-
-        for col_idx, val in enumerate(row_values, start=1):
-            c = ws.cell(row=row_idx, column=col_idx, value=val)
-            c.data_type = "s"
-            c.border = thin_border
-            c.alignment = Alignment(vertical="center")
-
-    widths = [
-        10,
-        48,
-        12,
-        14,
-        24,
-        16,
-        46,
-        24,
-        22,
-        24,
-        36,
-        34,
-        34,
-        30,
-        38,
-        42,
-        32,
-        34,
-    ]
-    for idx, width in enumerate(widths, start=1):
-        ws.column_dimensions[get_column_letter(idx)].width = width
-    ws.freeze_panes = "A2"
-
+    header_style: tuple[Font, PatternFill],
+) -> None:
     ws_summary = wb.create_sheet(title="Resumo_Conferencia")
     quoted = [i for i in items if i.is_quoted]
-    decided_quoted = [
-        i for i in quoted if i.decision_type != SanitaryDecisionType.PENDING.value
-    ]
-    pending_quoted = [
-        i for i in quoted if i.decision_type == SanitaryDecisionType.PENDING.value
-    ]
-    is_complete = len(pending_quoted) == 0 and conference.status == "COMPLETED"
+    pending_count = sum(
+        1 for i in quoted if i.decision_type == SanitaryDecisionType.PENDING.value
+    )
+    is_complete = pending_count == 0 and conference.status == "COMPLETED"
     summary_rows = [
         ("Campo", "Valor"),
         ("Conferência", sanitize_excel_text(conference.name)),
@@ -435,8 +391,8 @@ def export_conference_excel(
         ("Sistema de origem", sanitize_excel_text(conference.source_system)),
         ("Total de itens na proposta", str(len(items))),
         ("Itens cotados", str(len(quoted))),
-        ("Itens cotados com decisão", str(len(decided_quoted))),
-        ("Itens cotados pendentes", str(len(pending_quoted))),
+        ("Itens cotados com decisão", str(len(quoted) - pending_count)),
+        ("Itens cotados pendentes", str(pending_count)),
         (
             "Status da exportação",
             (
@@ -459,12 +415,49 @@ def export_conference_excel(
         c2 = ws_summary.cell(row=r_idx, column=2, value=v)
         c2.data_type = "s"
         if r_idx == 1:
-            c1.font = header_font
-            c1.fill = header_fill
-            c2.font = header_font
-            c2.fill = header_fill
+            c1.font, c1.fill = header_style
+            c2.font, c2.fill = header_style
     ws_summary.column_dimensions["A"].width = 36
     ws_summary.column_dimensions["B"].width = 76
+
+
+def export_conference_excel(
+    conference: ConferenceEntity,
+    items: list[ConferenceItemEntity],
+) -> bytes:
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Proposta_Conferida"
+
+    header_style = (
+        Font(name="Calibri", size=11, bold=True, color="FFFFFF"),
+        PatternFill(start_color="1F497D", end_color="1F497D", fill_type="solid"),
+    )
+    thin_border = Border(
+        left=Side(style="thin", color="D9D9D9"),
+        right=Side(style="thin", color="D9D9D9"),
+        top=Side(style="thin", color="D9D9D9"),
+        bottom=Side(style="thin", color="D9D9D9"),
+    )
+
+    for col_idx, header in enumerate(_EXPORT_HEADERS, start=1):
+        cell = ws.cell(row=1, column=col_idx, value=header)
+        cell.font, cell.fill = header_style
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+        cell.border = thin_border
+
+    for row_idx, item in enumerate(items, start=2):
+        for col_idx, val in enumerate(_build_export_row_values(item), start=1):
+            c = ws.cell(row=row_idx, column=col_idx, value=val)
+            c.data_type = "s"
+            c.border = thin_border
+            c.alignment = Alignment(vertical="center")
+
+    for idx, width in enumerate(_EXPORT_WIDTHS, start=1):
+        ws.column_dimensions[get_column_letter(idx)].width = width
+    ws.freeze_panes = "A2"
+
+    _write_summary_sheet(wb, conference, items, header_style)
 
     out = io.BytesIO()
     wb.save(out)

@@ -49,3 +49,29 @@ def test_find_drugs_not_found(mocker: MockerFixture):
         service.find(product_name="Amoxicilina   ")
 
     assert "Nenhum registro ANVISA encontrado." in str(exc.value)
+
+
+def test_find_drugs_normalizes_blank_active_ingredient_to_none(mocker: MockerFixture):
+    mock_repository = mocker.MagicMock()
+    mock_repository.find_drugs.return_value = [
+        Drug(
+            registration_number="104070015",
+            product_name="DIPIRONA SODICA",
+            product_name_normalized="dipirona sodica",
+            active_ingredient="   ",
+            active_ingredient_normalized=None,
+            regulatory_category="Genérico",
+            regulatory_category_normalized="generico",
+            registration_holder="LABORATORIO A",
+            registration_holder_normalized="laboratorio a",
+            registration_status="ATIVO",
+            registration_expiration_date=None,
+            is_registration_valid=True,
+        )
+    ]
+
+    service = DrugFinderService(mock_repository)
+    response = service.find(product_name="DIPIRONA")
+
+    assert response["count"] == 1
+    assert response["data"][0]["active_ingredient"] is None

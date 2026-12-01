@@ -107,6 +107,20 @@ def _row_to_dict(item: MedicalDeviceRow) -> dict:
     }
 
 
+def _detect_snapshot_changes(snap: dict, head: MedicalDeviceEntity) -> list[str]:
+    changes: list[str] = []
+    if snap.get("validity_raw") and snap.get("validity_raw") != head.validity_raw:
+        changes.append(f"validade ({snap.get('validity_raw')} -> {head.validity_raw})")
+    if (
+        snap.get("commercial_name")
+        and snap.get("commercial_name") != head.commercial_name
+    ):
+        changes.append("nome comercial alterado")
+    if snap.get("holder_name") and snap.get("holder_name") != head.holder_name:
+        changes.append("detentor alterado")
+    return changes
+
+
 def _reconcile_conference_items(session: Session) -> int:
     items = (
         session.execute(
@@ -159,22 +173,7 @@ def _reconcile_conference_items(session: Session) -> int:
                 snap = json.loads(item.selected_snapshot_json)
             except json.JSONDecodeError:
                 snap = {}
-            head = current[0]
-            changes: list[str] = []
-            if (
-                snap.get("validity_raw")
-                and snap.get("validity_raw") != head.validity_raw
-            ):
-                changes.append(
-                    f"validade ({snap.get('validity_raw')} -> {head.validity_raw})"
-                )
-            if (
-                snap.get("commercial_name")
-                and snap.get("commercial_name") != head.commercial_name
-            ):
-                changes.append("nome comercial alterado")
-            if snap.get("holder_name") and snap.get("holder_name") != head.holder_name:
-                changes.append("detentor alterado")
+            changes = _detect_snapshot_changes(snap, current[0])
             if changes:
                 item.base_change_alert = f"Alterações detectadas na base ANVISA para {reg}: {', '.join(changes)}."
                 item.review_status = ItemReviewStatus.PENDING_REVISION.value

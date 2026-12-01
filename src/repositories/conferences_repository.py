@@ -68,8 +68,8 @@ class ConferencesRepository:
             .all()
         )
 
-    def list_items(
-        self,
+    @staticmethod
+    def _build_item_filters(
         conference_id: str,
         *,
         search_status: Optional[str] = None,
@@ -81,17 +81,16 @@ class ConferencesRepository:
         selected_only: Optional[bool] = None,
         no_candidates_only: Optional[bool] = None,
         query_text: Optional[str] = None,
-        page: int = 1,
-        page_size: int = 50,
-    ) -> tuple[int, list[ConferenceItemEntity]]:
-        filters = [ConferenceItemEntity.conference_id == conference_id]
-
-        if search_status:
-            filters.append(ConferenceItemEntity.search_status == search_status)
-        if review_status:
-            filters.append(ConferenceItemEntity.review_status == review_status)
-        if decision_type:
-            filters.append(ConferenceItemEntity.decision_type == decision_type)
+    ) -> list:
+        filters: list = [ConferenceItemEntity.conference_id == conference_id]
+        exact_pairs = (
+            (ConferenceItemEntity.search_status, search_status),
+            (ConferenceItemEntity.review_status, review_status),
+            (ConferenceItemEntity.decision_type, decision_type),
+        )
+        for col, val in exact_pairs:
+            if val:
+                filters.append(col == val)
         if only_quoted is not None:
             filters.append(ConferenceItemEntity.is_quoted.is_(only_quoted))
         if only_selected_for_search is not None:
@@ -130,20 +129,50 @@ class ConferencesRepository:
                         ).like(f"%{norm}%"),
                     )
                 )
+        return filters
 
+    def list_items(
+        self,
+        conference_id: str,
+        *,
+        search_status: Optional[str] = None,
+        review_status: Optional[str] = None,
+        decision_type: Optional[str] = None,
+        only_quoted: Optional[bool] = None,
+        only_selected_for_search: Optional[bool] = None,
+        pending_only: Optional[bool] = None,
+        selected_only: Optional[bool] = None,
+        no_candidates_only: Optional[bool] = None,
+        query_text: Optional[str] = None,
+        page: int = 1,
+        page_size: int = 50,
+    ) -> tuple[int, list[ConferenceItemEntity]]:
+        filters = self._build_item_filters(
+            conference_id,
+            search_status=search_status,
+            review_status=review_status,
+            decision_type=decision_type,
+            only_quoted=only_quoted,
+            only_selected_for_search=only_selected_for_search,
+            pending_only=pending_only,
+            selected_only=selected_only,
+            no_candidates_only=no_candidates_only,
+            query_text=query_text,
+        )
         total = (
             self.session.execute(
-                select(func.count(ConferenceItemEntity.id)).where(*filters)
+                select(
+                    func.count(ConferenceItemEntity.id)  # pylint: disable=not-callable
+                ).where(*filters)
             ).scalar()
             or 0
         )
-        offset = (page - 1) * page_size
         items = list(
             self.session.execute(
                 select(ConferenceItemEntity)
                 .where(*filters)
                 .order_by(ConferenceItemEntity.row_order)
-                .offset(offset)
+                .offset((page - 1) * page_size)
                 .limit(page_size)
             )
             .scalars()
@@ -170,9 +199,11 @@ class ConferencesRepository:
     ) -> tuple[int, list[ConferenceItemCandidateEntity]]:
         total = (
             self.session.execute(
-                select(func.count(ConferenceItemCandidateEntity.id)).where(
-                    ConferenceItemCandidateEntity.item_id == item_id
-                )
+                select(
+                    func.count(  # pylint: disable=not-callable
+                        ConferenceItemCandidateEntity.id
+                    )
+                ).where(ConferenceItemCandidateEntity.item_id == item_id)
             ).scalar()
             or 0
         )

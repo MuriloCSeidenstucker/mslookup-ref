@@ -1,3 +1,5 @@
+# pylint: disable=E1102:not-callable
+
 from datetime import date, datetime
 
 from sqlalchemy import Boolean, Date, DateTime, Index, Integer, String, func

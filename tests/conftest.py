@@ -2,12 +2,13 @@
 
 import os
 
-os.environ["DATABASE_URL"] = "sqlite:///:memory:"
-
 import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+os.environ["DATABASE_URL"] = "sqlite:///:memory:"
+
+# pylint: disable=wrong-import-position
 from src.infra.db.entities.conference_entity import (
     ConferenceEntity,
     ConferenceItemCandidateEntity,
@@ -22,6 +23,8 @@ from src.infra.db.entities.medical_device_entity import (
 from src.infra.db.settings.base import Base
 from src.infra.db.settings.connection import get_engine
 from src.infra.db.settings.create_tables import ensure_fts_index
+
+# pylint: enable=wrong-import-position
 
 
 @pytest.fixture(scope="session", autouse=True)

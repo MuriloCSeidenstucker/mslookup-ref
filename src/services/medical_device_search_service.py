@@ -28,38 +28,25 @@ class MedicalDeviceSearchService:
         page: int = 1,
         page_size: int = 20,
     ) -> dict:
-        if not any(
-            [
-                query_text,
-                commercial_name,
-                technical_name,
-                registration_number,
-                holder,
-                holder_cnpj,
-                manufacturer,
-                brand,
-                model,
-            ]
-        ):
+        criteria = DeviceSearchCriteria(
+            query_text=query_text,
+            commercial_name=commercial_name,
+            technical_name=technical_name,
+            registration_number=registration_number,
+            holder=holder,
+            holder_cnpj=holder_cnpj,
+            manufacturer=manufacturer,
+            brand=brand,
+            model=model,
+            page=page,
+            page_size=page_size,
+        )
+        if not criteria.has_any_filter():
             raise InvalidFilterError(
                 "Informe ao menos um critério de pesquisa para dispositivos médicos."
             )
 
-        page_result = self.__repository.search(
-            DeviceSearchCriteria(
-                query_text=query_text,
-                commercial_name=commercial_name,
-                technical_name=technical_name,
-                registration_number=registration_number,
-                holder=holder,
-                holder_cnpj=holder_cnpj,
-                manufacturer=manufacturer,
-                brand=brand,
-                model=model,
-                page=page,
-                page_size=page_size,
-            )
-        )
+        page_result = self.__repository.search(criteria)
         return {
             "total_registrations": page_result.total_registrations,
             "total_rows": page_result.total_rows,

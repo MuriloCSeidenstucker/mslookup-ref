@@ -39,6 +39,21 @@ class DeviceSearchCriteria:
     page: int = 1
     page_size: int = 20
 
+    def has_any_filter(self) -> bool:
+        return any(
+            [
+                self.query_text,
+                self.commercial_name,
+                self.technical_name,
+                self.registration_number,
+                self.holder,
+                self.holder_cnpj,
+                self.manufacturer,
+                self.brand,
+                self.model,
+            ]
+        )
+
 
 @dataclass
 class DeviceSearchPage:
@@ -118,7 +133,11 @@ class MedicalDevicesRepository:
             self._fts_available_cache = False
             return False
         table_count = (
-            self.session.execute(select(func.count(MedicalDeviceEntity.id))).scalar()
+            self.session.execute(
+                select(
+                    func.count(MedicalDeviceEntity.id)  # pylint: disable=not-callable
+                )
+            ).scalar()
             or 0
         )
         self._fts_available_cache = fts_count == table_count
@@ -135,6 +154,58 @@ class MedicalDevicesRepository:
             return None
         return " AND ".join(clean_terms)
 
+    def _append_query_filters(
+        self, filters: list, criteria: DeviceSearchCriteria
+    ) -> None:
+        q_tokens = (
+            criteria.query_tokens_override
+            if criteria.query_tokens_override is not None
+            else extract_general_tokens(criteria.query_text)
+        )
+        if not q_tokens:
+            return
+        if self._can_use_fts():
+            match_expr = self._fts_match_expr(q_tokens)
+            if match_expr is not None:
+                fts_subq = (
+                    select(column("rowid"))
+                    .select_from(text("medical_devices_fts"))
+                    .where(
+                        text("medical_devices_fts MATCH :fts_q").bindparams(
+                            fts_q=match_expr
+                        )
+                    )
+                )
+                filters.append(MedicalDeviceEntity.id.in_(fts_subq))
+            return
+        for tok in q_tokens:
+            stem = stem_pt_token(tok)
+            filters.append(
+                or_(
+                    MedicalDeviceEntity.commercial_name_normalized.like(f"%{stem}%"),
+                    MedicalDeviceEntity.technical_name_normalized.like(f"%{stem}%"),
+                )
+            )
+
+    def _append_model_filters(self, filters: list, model_text: str) -> None:
+        model_tokens = extract_general_tokens(model_text)
+        model_regs = self._find_registrations_by_model_tokens(model_tokens)
+        comm_clauses = [
+            MedicalDeviceEntity.commercial_name_normalized.like(f"%{tok}%")
+            for tok in model_tokens
+        ]
+        if model_regs and comm_clauses:
+            filters.append(
+                or_(
+                    MedicalDeviceEntity.registration_number.in_(model_regs),
+                    and_(*comm_clauses),
+                )
+            )
+        elif model_regs:
+            filters.append(MedicalDeviceEntity.registration_number.in_(model_regs))
+        else:
+            filters.extend(comm_clauses)
+
     def _build_filters(self, criteria: DeviceSearchCriteria) -> list:
         filters: list = []
 
@@ -148,66 +219,25 @@ class MedicalDevicesRepository:
             if cnpj_digits:
                 filters.append(MedicalDeviceEntity.holder_cnpj == cnpj_digits)
 
-        if criteria.commercial_name:
-            for tok in extract_general_tokens(criteria.commercial_name):
-                stem = stem_pt_token(tok)
-                filters.append(
-                    MedicalDeviceEntity.commercial_name_normalized.like(f"%{stem}%")
-                )
-
-        if criteria.technical_name:
-            for tok in extract_general_tokens(criteria.technical_name):
-                stem = stem_pt_token(tok)
-                filters.append(
-                    MedicalDeviceEntity.technical_name_normalized.like(f"%{stem}%")
-                )
-
-        if criteria.holder:
-            for tok in extract_general_tokens(criteria.holder):
-                filters.append(
-                    MedicalDeviceEntity.holder_name_normalized.like(f"%{tok}%")
-                )
-
-        if criteria.manufacturer:
-            for tok in extract_general_tokens(criteria.manufacturer):
-                filters.append(
-                    func.coalesce(
-                        MedicalDeviceEntity.manufacturer_name_normalized, ""
-                    ).like(f"%{tok}%")
-                )
-
-        q_tokens = (
-            criteria.query_tokens_override
-            if criteria.query_tokens_override is not None
-            else extract_general_tokens(criteria.query_text)
+        stemmed_fields = (
+            (criteria.commercial_name, MedicalDeviceEntity.commercial_name_normalized),
+            (criteria.technical_name, MedicalDeviceEntity.technical_name_normalized),
         )
-        if q_tokens:
-            if self._can_use_fts():
-                match_expr = self._fts_match_expr(q_tokens)
-                if match_expr is not None:
-                    fts_subq = (
-                        select(column("rowid"))
-                        .select_from(text("medical_devices_fts"))
-                        .where(
-                            text("medical_devices_fts MATCH :fts_q").bindparams(
-                                fts_q=match_expr
-                            )
-                        )
-                    )
-                    filters.append(MedicalDeviceEntity.id.in_(fts_subq))
-            else:
-                for tok in q_tokens:
-                    stem = stem_pt_token(tok)
-                    filters.append(
-                        or_(
-                            MedicalDeviceEntity.commercial_name_normalized.like(
-                                f"%{stem}%"
-                            ),
-                            MedicalDeviceEntity.technical_name_normalized.like(
-                                f"%{stem}%"
-                            ),
-                        )
-                    )
+        for text_val, col in stemmed_fields:
+            for tok in extract_general_tokens(text_val):
+                filters.append(col.like(f"%{stem_pt_token(tok)}%"))
+
+        for tok in extract_general_tokens(criteria.holder):
+            filters.append(MedicalDeviceEntity.holder_name_normalized.like(f"%{tok}%"))
+
+        for tok in extract_general_tokens(criteria.manufacturer):
+            filters.append(
+                func.coalesce(
+                    MedicalDeviceEntity.manufacturer_name_normalized, ""
+                ).like(f"%{tok}%")
+            )
+
+        self._append_query_filters(filters, criteria)
 
         if criteria.brand:
             for tok in extract_brand_tokens(criteria.brand):
@@ -222,23 +252,7 @@ class MedicalDevicesRepository:
                 )
 
         if criteria.model:
-            model_tokens = extract_general_tokens(criteria.model)
-            model_regs = self._find_registrations_by_model_tokens(model_tokens)
-            comm_clauses = [
-                MedicalDeviceEntity.commercial_name_normalized.like(f"%{tok}%")
-                for tok in model_tokens
-            ]
-            if model_regs and comm_clauses:
-                filters.append(
-                    or_(
-                        MedicalDeviceEntity.registration_number.in_(model_regs),
-                        and_(*comm_clauses),
-                    )
-                )
-            elif model_regs:
-                filters.append(MedicalDeviceEntity.registration_number.in_(model_regs))
-            else:
-                filters.extend(comm_clauses)
+            self._append_model_filters(filters, criteria.model)
 
         return filters
 
@@ -275,62 +289,9 @@ class MedicalDevicesRepository:
                 lst.append(desc)
         return grouped
 
-    def search(self, criteria: DeviceSearchCriteria) -> DeviceSearchPage:
-        filters = self._build_filters(criteria)
-        if not filters:
-            return DeviceSearchPage(
-                total_registrations=0,
-                total_rows=0,
-                page=criteria.page,
-                page_size=criteria.page_size,
-                items=[],
-            )
-
-        total_rows = (
-            self.session.execute(
-                select(func.count(MedicalDeviceEntity.id)).where(*filters)
-            ).scalar()
-            or 0
-        )
-        total_regs = (
-            self.session.execute(
-                select(
-                    func.count(func.distinct(MedicalDeviceEntity.registration_number))
-                ).where(*filters)
-            ).scalar()
-            or 0
-        )
-        if total_regs == 0:
-            return DeviceSearchPage(
-                total_registrations=0,
-                total_rows=0,
-                page=criteria.page,
-                page_size=criteria.page_size,
-                items=[],
-            )
-
-        offset = (criteria.page - 1) * criteria.page_size
-        reg_stmt = (
-            select(MedicalDeviceEntity.registration_number)
-            .where(*filters)
-            .group_by(MedicalDeviceEntity.registration_number)
-            .order_by(
-                func.min(MedicalDeviceEntity.commercial_name_normalized),
-                MedicalDeviceEntity.registration_number,
-            )
-            .offset(offset)
-            .limit(criteria.page_size)
-        )
-        page_regs = list(self.session.execute(reg_stmt).scalars().all())
-        if not page_regs:
-            return DeviceSearchPage(
-                total_registrations=total_regs,
-                total_rows=total_rows,
-                page=criteria.page,
-                page_size=criteria.page_size,
-                items=[],
-            )
-
+    def _fetch_page_rows(
+        self, page_regs: list[str]
+    ) -> dict[str, list[MedicalDeviceEntity]]:
         rows = (
             self.session.execute(
                 select(MedicalDeviceEntity)
@@ -345,16 +306,84 @@ class MedicalDevicesRepository:
         grouped_rows: dict[str, list[MedicalDeviceEntity]] = {}
         for row in rows:
             grouped_rows.setdefault(row.registration_number, []).append(row)
+        return grouped_rows
 
+    def search(self, criteria: DeviceSearchCriteria) -> DeviceSearchPage:
+        filters = self._build_filters(criteria)
+        if not filters:
+            return DeviceSearchPage(
+                total_registrations=0,
+                total_rows=0,
+                page=criteria.page,
+                page_size=criteria.page_size,
+                items=[],
+            )
+
+        total_rows = (
+            self.session.execute(
+                select(
+                    func.count(MedicalDeviceEntity.id)  # pylint: disable=not-callable
+                ).where(*filters)
+            ).scalar()
+            or 0
+        )
+        total_regs = (
+            self.session.execute(
+                select(
+                    func.count(  # pylint: disable=not-callable
+                        func.distinct(MedicalDeviceEntity.registration_number)
+                    )
+                ).where(*filters)
+            ).scalar()
+            or 0
+        )
+        if total_regs == 0:
+            return DeviceSearchPage(
+                total_registrations=0,
+                total_rows=0,
+                page=criteria.page,
+                page_size=criteria.page_size,
+                items=[],
+            )
+
+        offset = (criteria.page - 1) * criteria.page_size
+        page_regs = list(
+            self.session.execute(
+                select(MedicalDeviceEntity.registration_number)
+                .where(*filters)
+                .group_by(MedicalDeviceEntity.registration_number)
+                .order_by(
+                    func.min(MedicalDeviceEntity.commercial_name_normalized),
+                    MedicalDeviceEntity.registration_number,
+                )
+                .offset(offset)
+                .limit(criteria.page_size)
+            )
+            .scalars()
+            .all()
+        )
+        if not page_regs:
+            return DeviceSearchPage(
+                total_registrations=total_regs,
+                total_rows=total_rows,
+                page=criteria.page,
+                page_size=criteria.page_size,
+                items=[],
+            )
+
+        grouped_rows = self._fetch_page_rows(page_regs)
         models_map = self._load_models_for_registrations(set(page_regs))
-        items = []
-        for reg in page_regs:
-            reg_rows = grouped_rows.get(reg, [])
-            if not reg_rows:
-                continue
-            reg_models = models_map.get(reg, [])
-            evidences = self._build_evidences(reg_rows, reg_models, criteria)
-            items.append(self._rows_to_group(reg_rows, reg_models, evidences))
+        items = [
+            self._rows_to_group(
+                grouped_rows[reg],
+                models_map.get(reg, []),
+                self._build_evidences(
+                    grouped_rows[reg], models_map.get(reg, []), criteria
+                ),
+            )
+            for reg in page_regs
+            if grouped_rows.get(reg)
+        ]
 
         items.sort(
             key=lambda g: self._rank_group(g, criteria),
@@ -391,7 +420,29 @@ class MedicalDevicesRepository:
         return (tier, comm_norm, group.registration_number)
 
     @staticmethod
+    def _brand_evidence(
+        brand: Optional[str], rows: list[MedicalDeviceEntity]
+    ) -> Optional[str]:
+        b_tokens = extract_brand_tokens(brand) if brand else []
+        if not b_tokens:
+            return None
+        head = rows[0]
+        places: list[str] = []
+        if all(t in head.commercial_name_normalized for t in b_tokens):
+            places.append("nome_comercial")
+        if all(t in head.holder_name_normalized for t in b_tokens):
+            places.append("detentor")
+        if any(
+            r.manufacturer_name_normalized
+            and all(t in r.manufacturer_name_normalized for t in b_tokens)
+            for r in rows
+        ):
+            places.append("fabricante")
+        return ("marca_em:" + "+".join(places)) if places else None
+
+    @classmethod
     def _build_evidences(
+        cls,
         rows: list[MedicalDeviceEntity],
         models: list[str],
         criteria: DeviceSearchCriteria,
@@ -399,15 +450,18 @@ class MedicalDevicesRepository:
         head = rows[0]
         evidences: list[str] = []
 
-        if criteria.registration_number:
-            reg_digits = normalize_digits(criteria.registration_number)
-            if reg_digits and reg_digits == head.registration_number:
-                evidences.append("numero_regularizacao_exato")
+        if (
+            criteria.registration_number
+            and normalize_digits(criteria.registration_number)
+            == head.registration_number
+        ):
+            evidences.append("numero_regularizacao_exato")
 
-        if criteria.holder_cnpj:
-            cnpj_digits = normalize_digits(criteria.holder_cnpj)
-            if cnpj_digits and cnpj_digits == head.holder_cnpj:
-                evidences.append("cnpj_detentor_exato")
+        if (
+            criteria.holder_cnpj
+            and normalize_digits(criteria.holder_cnpj) == head.holder_cnpj
+        ):
+            evidences.append("cnpj_detentor_exato")
 
         phrase = normalize_text(
             criteria.query_text
@@ -415,11 +469,10 @@ class MedicalDevicesRepository:
             or criteria.technical_name
             or ""
         )
-        if phrase:
-            if phrase in head.commercial_name_normalized:
-                evidences.append("frase_exata_nome_comercial")
-            if phrase in head.technical_name_normalized:
-                evidences.append("frase_exata_nome_tecnico")
+        if phrase and phrase in head.commercial_name_normalized:
+            evidences.append("frase_exata_nome_comercial")
+        if phrase and phrase in head.technical_name_normalized:
+            evidences.append("frase_exata_nome_tecnico")
 
         q_tokens = (
             criteria.query_tokens_override
@@ -429,26 +482,12 @@ class MedicalDevicesRepository:
         if q_tokens and not any(e.startswith("frase_exata") for e in evidences):
             evidences.append(f"tokens_produto({','.join(q_tokens)})")
 
-        if criteria.brand:
-            b_tokens = extract_brand_tokens(criteria.brand)
-            if b_tokens:
-                places: list[str] = []
-                if all(t in head.commercial_name_normalized for t in b_tokens):
-                    places.append("nome_comercial")
-                if all(t in head.holder_name_normalized for t in b_tokens):
-                    places.append("detentor")
-                if any(
-                    r.manufacturer_name_normalized
-                    and all(t in r.manufacturer_name_normalized for t in b_tokens)
-                    for r in rows
-                ):
-                    places.append("fabricante")
-                if places:
-                    evidences.append("marca_em:" + "+".join(places))
+        brand_ev = cls._brand_evidence(criteria.brand, rows)
+        if brand_ev:
+            evidences.append(brand_ev)
 
         if criteria.manufacturer:
             evidences.append("fabricante_correspondente")
-
         if criteria.holder:
             evidences.append("detentor_correspondente")
 
