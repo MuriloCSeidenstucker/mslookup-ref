@@ -1,0 +1,26 @@
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { ConferenceWorkspacePage } from "./pages/ConferenceWorkspacePage";
+import { HomePage } from "./pages/HomePage";
+import { LookupPage } from "./pages/LookupPage";
+import { NewConferencePage } from "./pages/NewConferencePage";
+import { ReviewExportPage } from "./pages/ReviewExportPage";
+
+export function App() {
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route path="/" element={<HomePage />} />
+        <Route path="/conferences/new" element={<NewConferencePage />} />
+        <Route path="/conferences/:conferenceId" element={<ConferenceWorkspacePage />} />
+        <Route
+          path="/conferences/:conferenceId/review"
+          element={<ReviewExportPage />}
+        />
+        <Route path="/lookup" element={<LookupPage />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </BrowserRouter>
+  );
+}
+
+export default App;

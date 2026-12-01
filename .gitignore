@@ -221,3 +221,13 @@ raw_data/
 
 # Agents files
 .antigravitycli/
+
+# Frontend & E2E
+node_modules/
+playwright-report/
+test-results/
+frontend/.env.local
+frontend/e2e/.tmp/
+*.tsbuildinfo
+mslookup.db-shm
+mslookup.db-wal

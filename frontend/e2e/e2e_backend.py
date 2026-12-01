@@ -1,0 +1,246 @@
+import os
+import shutil
+import sys
+from pathlib import Path
+
+from openpyxl import Workbook
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+TMP_DIR = Path(__file__).resolve().parent / ".tmp"
+E2E_DB_PATH = TMP_DIR / "e2e_test.db"
+
+
+def _prepare_env_and_app():
+    if TMP_DIR.exists():
+        shutil.rmtree(TMP_DIR, ignore_errors=True)
+    TMP_DIR.mkdir(parents=True, exist_ok=True)
+
+    os.environ["DATABASE_URL"] = f"sqlite:///{E2E_DB_PATH.as_posix()}"
+    os.environ["CORS_ALLOWED_ORIGINS"] = "http://127.0.0.1:5174,http://localhost:5174"
+
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+
+    import uvicorn
+    from sqlalchemy.orm import Session
+
+    from src.infra.db.entities.drug_entity import DrugEntity
+    from src.infra.db.entities.medical_device_entity import (
+        IngestionMetadataEntity,
+        MedicalDeviceEntity,
+    )
+    from src.infra.db.settings.connection import get_engine
+    from src.infra.db.settings.create_tables import create_tables
+    from src.main import app
+
+    return (
+        uvicorn,
+        Session,
+        DrugEntity,
+        IngestionMetadataEntity,
+        MedicalDeviceEntity,
+        get_engine,
+        create_tables,
+        app,
+    )
+
+
+def _seed_database(
+    Session,
+    DrugEntity,
+    IngestionMetadataEntity,
+    MedicalDeviceEntity,
+    get_engine,
+    create_tables,
+) -> None:
+    create_tables()
+    engine = get_engine()
+    with Session(engine) as db:
+        devices = [
+            MedicalDeviceEntity(
+                registration_number="80000000001",
+                process_number="25351000001202601",
+                technical_name="Seringas Hipodermicas",
+                technical_name_normalized="seringas hipodermicas",
+                risk_class="II",
+                commercial_name="SERINGA DESCARTAVEL 10ML DESCARPACK",
+                commercial_name_normalized="seringa descartavel 10ml descarpack",
+                holder_cnpj="01057428000133",
+                holder_name="DESCARPACK ARTIGOS HOSPITALARES LTDA",
+                holder_name_normalized="descarpack artigos hospitalares ltda",
+                manufacturer_name="DESCARPACK INDUSTRIA E COMERCIO",
+                manufacturer_name_normalized="descarpack industria e comercio",
+                manufacturer_country="BRASIL",
+                publication_date=None,
+                validity_raw="VIGENTE",
+                validity_date=None,
+                is_indeterminate_validity=True,
+                source_updated_at="11/30/2026 19:00:00",
+            ),
+            MedicalDeviceEntity(
+                registration_number="10237610014",
+                process_number="250000179809554",
+                technical_name="Pincas",
+                technical_name_normalized="pincas",
+                risk_class="I",
+                commercial_name="PINCA ANATOMICA KOLPLAST",
+                commercial_name_normalized="pinca anatomica kolplast",
+                holder_cnpj="12345678000199",
+                holder_name="KOLPLAST CI LTDA",
+                holder_name_normalized="kolplast ci ltda",
+                manufacturer_name="KOLPLAST CI LTDA",
+                manufacturer_name_normalized="kolplast ci ltda",
+                manufacturer_country="BRASIL",
+                publication_date=None,
+                validity_raw="VIGENTE",
+                validity_date=None,
+                is_indeterminate_validity=True,
+                source_updated_at="11/30/2026 19:00:00",
+            ),
+        ]
+
+        for idx in range(1, 26):
+            reg = f"900000000{idx:02d}"
+            devices.append(
+                MedicalDeviceEntity(
+                    registration_number=reg,
+                    process_number=f"253510000{idx:02d}202699",
+                    technical_name="Cateteres Intravenosos Perifericos",
+                    technical_name_normalized="cateteres intravenosos perifericos",
+                    risk_class="II",
+                    commercial_name=f"CATETER PERIFERICO MEDPLUS MODELO {idx:02d}",
+                    commercial_name_normalized=f"cateter periferico medplus modelo {idx:02d}",
+                    holder_cnpj="22333444000155",
+                    holder_name="MEDPLUS HOSPITALAR LTDA",
+                    holder_name_normalized="medplus hospitalar ltda",
+                    manufacturer_name="MEDPLUS FABRICANTE",
+                    manufacturer_name_normalized="medplus fabricante",
+                    manufacturer_country="ALEMANHA",
+                    publication_date=None,
+                    validity_raw="VIGENTE",
+                    validity_date=None,
+                    is_indeterminate_validity=True,
+                    source_updated_at="11/30/2026 19:00:00",
+                )
+            )
+
+        db.add_all(devices)
+        db.add(
+            IngestionMetadataEntity(
+                dataset_key="medical_devices",
+                source_url="https://dados.anvisa.gov.br/dados/TA_PRODUTO_SAUDE_SITE.csv",
+                source_updated_at="11/30/2026 19:00:00",
+                row_count=len(devices),
+                distinct_registrations=len(devices),
+            )
+        )
+        db.add_all(
+            [
+                DrugEntity(
+                    registration_number="104070015",
+                    product_name="DIPIRONA SODICA",
+                    product_name_normalized="dipirona sodica",
+                    active_ingredient="",
+                    active_ingredient_normalized=None,
+                    regulatory_category="Similar",
+                    regulatory_category_normalized="similar",
+                    registration_holder="INSTITUTO EXEMPLO",
+                    registration_holder_normalized="instituto exemplo",
+                    registration_status="ATIVO",
+                    registration_expiration_date=None,
+                    is_registration_valid=True,
+                ),
+                DrugEntity(
+                    registration_number="126750312",
+                    product_name="PARACETAMOL COMPRIMIDO",
+                    product_name_normalized="paracetamol comprimido",
+                    active_ingredient="paracetamol",
+                    active_ingredient_normalized="paracetamol",
+                    regulatory_category="Genérico",
+                    regulatory_category_normalized="generico",
+                    registration_holder="NOVA QUIMICA",
+                    registration_holder_normalized="nova quimica",
+                    registration_status="ATIVO",
+                    registration_expiration_date=None,
+                    is_registration_valid=True,
+                ),
+            ]
+        )
+        db.commit()
+
+
+def _create_fixture_workbooks() -> None:
+    headers = [
+        "Item",
+        "Descrição do Objeto",
+        "Unidade",
+        "Quantidade",
+        "Marca (cp1252, máx 50)",
+        "Valor Unitário (R$ - 2 decimais)",
+    ]
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Proposta_DigitaGRP"
+    ws.append(headers)
+    long_desc = (
+        "Cateter periférico estéril de uso único calibre 20G com dispositivo de segurança "
+        "retrátil para punção venosa periférica em terapia intravenosa contínua — "
+        + "especificação complementar detalhada para validação de rolagem natural em tela. "
+        * 3
+    )
+    rows = [
+        [1, "Seringa descartável 10ml sem agulha", "UN", "100", "Descarpack", "1.50"],
+        [2, "Fita microporosa hipoalergênica 25mm x 10m", "RL", "50", "Nexcare", "8.20"],
+        [3, long_desc, "UN", "200", "MedPlus", "4.75"],
+        [4, "Termômetro clínico digital infravermelho", "UN", "10", "MarcaLocal", "95.00"],
+        [5, "Compressa de gaze estéril", "PCT", "300", "", "12.00"],
+        [6, "Item reserva sem cotação comercial", "UN", "5", "", ""],
+    ]
+    for r in rows:
+        ws.append(r)
+    wb.save(TMP_DIR / "proposta_e2e.xlsx")
+
+    wb_many = Workbook()
+    ws_many = wb_many.active
+    ws_many.title = "Proposta_SICP"
+    ws_many.append(headers)
+    for idx in range(1, 221):
+        ws_many.append(
+            [
+                idx,
+                f"Seringa descartável item {idx:03d}" if idx <= 5 else f"Insumo hospitalar lote {idx:03d}",
+                "UN",
+                "10",
+                "Descarpack" if idx % 2 == 0 else "",
+                "2.00" if idx <= 210 else "",
+            ]
+        )
+    wb_many.save(TMP_DIR / "proposta_220_itens.xlsx")
+
+
+def main() -> None:
+    (
+        uvicorn,
+        Session,
+        DrugEntity,
+        IngestionMetadataEntity,
+        MedicalDeviceEntity,
+        get_engine,
+        create_tables,
+        app,
+    ) = _prepare_env_and_app()
+    _seed_database(
+        Session,
+        DrugEntity,
+        IngestionMetadataEntity,
+        MedicalDeviceEntity,
+        get_engine,
+        create_tables,
+    )
+    _create_fixture_workbooks()
+    uvicorn.run(app, host="127.0.0.1", port=5011, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()

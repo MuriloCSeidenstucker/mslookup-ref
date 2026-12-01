@@ -1,0 +1,195 @@
+import { apiDownloadFile, apiJson, apiRequest } from "./client";
+import type {
+  CandidateListResponse,
+  Conference,
+  ConferenceItem,
+  ConferenceItemListResponse,
+  ConferenceProgress,
+  ItemDecisionRequest,
+  ResearchItemRequest,
+} from "./types";
+
+export interface ListItemsFilters {
+  search_status?: string;
+  review_status?: string;
+  decision_type?: string;
+  only_quoted?: boolean;
+  only_selected_for_search?: boolean;
+  pending_only?: boolean;
+  selected_only?: boolean;
+  no_candidates_only?: boolean;
+  q?: string;
+  page?: number;
+  page_size?: number;
+}
+
+export function listConferences(): Promise<Conference[]> {
+  return apiRequest<Conference[]>("/conferences/");
+}
+
+export function getConference(conferenceId: string): Promise<Conference> {
+  return apiRequest<Conference>(`/conferences/${encodeURIComponent(conferenceId)}`);
+}
+
+export function getConferenceProgress(conferenceId: string): Promise<ConferenceProgress> {
+  return apiRequest<ConferenceProgress>(
+    `/conferences/${encodeURIComponent(conferenceId)}/progress`,
+  );
+}
+
+export function importConferenceExcel(file: File, name?: string): Promise<Conference> {
+  const form = new FormData();
+  form.append("file", file);
+  if (name && name.trim()) {
+    form.append("name", name.trim());
+  }
+  return apiRequest<Conference>("/conferences/import", {
+    method: "POST",
+    body: form,
+  });
+}
+
+export function startConferenceSearch(
+  conferenceId: string,
+  options: { item_ids?: string[] | null; only_selected?: boolean; run_async?: boolean } = {},
+): Promise<{ conference_id: string; search_total: number; search_running: boolean }> {
+  return apiJson(`/conferences/${encodeURIComponent(conferenceId)}/search`, "POST", {
+    item_ids: options.item_ids ?? null,
+    only_selected: options.only_selected ?? true,
+    run_async: options.run_async ?? true,
+  });
+}
+
+export function listConferenceItems(
+  conferenceId: string,
+  filters: ListItemsFilters = {},
+): Promise<ConferenceItemListResponse> {
+  const params = new URLSearchParams();
+  Object.entries(filters).forEach(([key, val]) => {
+    if (val !== undefined && val !== null && val !== "") {
+      params.set(key, String(val));
+    }
+  });
+  const qs = params.toString();
+  return apiRequest<ConferenceItemListResponse>(
+    `/conferences/${encodeURIComponent(conferenceId)}/items${qs ? `?${qs}` : ""}`,
+  );
+}
+
+export async function listAllConferenceItems(conferenceId: string): Promise<ConferenceItem[]> {
+  const pageSize = 200;
+  let page = 1;
+  const collected: ConferenceItem[] = [];
+  while (true) {
+    const res = await listConferenceItems(conferenceId, { page, page_size: pageSize });
+    collected.push(...res.items);
+    if (collected.length >= res.total || res.items.length === 0) {
+      break;
+    }
+    page += 1;
+  }
+  return collected;
+}
+
+export function updateItemsSearchSelection(
+  conferenceId: string,
+  itemIds: string[],
+  selectedForSearch: boolean,
+): Promise<{ updated: number; selected_for_search: boolean }> {
+  return apiJson(
+    `/conferences/${encodeURIComponent(conferenceId)}/items/selection`,
+    "PATCH",
+    {
+      item_ids: itemIds,
+      selected_for_search: selectedForSearch,
+    },
+  );
+}
+
+export function getConferenceItem(
+  conferenceId: string,
+  itemId: string,
+): Promise<ConferenceItem> {
+  return apiRequest<ConferenceItem>(
+    `/conferences/${encodeURIComponent(conferenceId)}/items/${encodeURIComponent(itemId)}`,
+  );
+}
+
+export function listItemCandidates(
+  conferenceId: string,
+  itemId: string,
+  page = 1,
+  pageSize = 20,
+): Promise<CandidateListResponse> {
+  return apiRequest<CandidateListResponse>(
+    `/conferences/${encodeURIComponent(conferenceId)}/items/${encodeURIComponent(itemId)}/candidates?page=${page}&page_size=${pageSize}`,
+  );
+}
+
+export function researchConferenceItem(
+  conferenceId: string,
+  itemId: string,
+  payload: ResearchItemRequest = {},
+): Promise<ConferenceItem> {
+  return apiJson<ConferenceItem>(
+    `/conferences/${encodeURIComponent(conferenceId)}/items/${encodeURIComponent(itemId)}/research`,
+    "POST",
+    payload,
+  );
+}
+
+export function saveItemDecision(
+  conferenceId: string,
+  itemId: string,
+  payload: ItemDecisionRequest,
+): Promise<ConferenceItem> {
+  return apiJson<ConferenceItem>(
+    `/conferences/${encodeURIComponent(conferenceId)}/items/${encodeURIComponent(itemId)}/decision`,
+    "PUT",
+    payload,
+  );
+}
+
+export function clearItemDecision(
+  conferenceId: string,
+  itemId: string,
+): Promise<ConferenceItem> {
+  return apiJson<ConferenceItem>(
+    `/conferences/${encodeURIComponent(conferenceId)}/items/${encodeURIComponent(itemId)}/decision`,
+    "DELETE",
+  );
+}
+
+export function markItemPendingRevision(
+  conferenceId: string,
+  itemId: string,
+  notes?: string,
+): Promise<ConferenceItem> {
+  return apiJson<ConferenceItem>(
+    `/conferences/${encodeURIComponent(conferenceId)}/items/${encodeURIComponent(itemId)}/mark-pending`,
+    "POST",
+    notes ? { notes } : {},
+  );
+}
+
+export function finalizeConference(conferenceId: string): Promise<Conference> {
+  return apiJson<Conference>(
+    `/conferences/${encodeURIComponent(conferenceId)}/finalize`,
+    "POST",
+  );
+}
+
+export function exportConferenceExcel(
+  conferenceId: string,
+  options: { only_quoted?: boolean; require_complete?: boolean; conferenceName?: string } = {},
+): Promise<{ blob: Blob; filename: string }> {
+  const params = new URLSearchParams();
+  if (options.only_quoted) params.set("only_quoted", "true");
+  if (options.require_complete) params.set("require_complete", "true");
+  const qs = params.toString();
+  const safeBase = (options.conferenceName || "conferencia").replace(/\s+/g, "_").slice(0, 40);
+  return apiDownloadFile(
+    `/conferences/${encodeURIComponent(conferenceId)}/export${qs ? `?${qs}` : ""}`,
+    `Conferencia_${safeBase}.xlsx`,
+  );
+}
