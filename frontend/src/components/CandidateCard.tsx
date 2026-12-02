@@ -6,16 +6,26 @@ import { formatCnpj, formatEvidenceLabel } from "../utils/sanitary";
 interface CandidateCardProps {
   candidate: Candidate;
   isSelected: boolean;
-  onSelect: (candidate: Candidate) => void;
+  saving?: boolean;
+  defaultDecisionType?: "REGISTERED" | "NOTIFIED";
+  onSelectAndAdvance: (
+    candidate: Candidate,
+    decisionType: "REGISTERED" | "NOTIFIED",
+  ) => void;
 }
 
 export function CandidateCard({
   candidate,
   isSelected,
-  onSelect,
+  saving = false,
+  defaultDecisionType = "REGISTERED",
+  onSelectAndAdvance,
 }: CandidateCardProps) {
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [decisionType, setDecisionType] = useState<"REGISTERED" | "NOTIFIED">(
+    defaultDecisionType,
+  );
 
   const primaryEntityLabel = candidate.holder_name
     ? `Detentor: ${candidate.holder_name}`
@@ -40,8 +50,8 @@ export function CandidateCard({
       data-testid={`candidate-card-${candidate.registration_number}`}
       className={`overflow-hidden rounded-xl border transition-all ${
         isSelected
-          ? "border-primary bg-surface-lowest shadow-sm ring-1 ring-primary/20"
-          : "border-outline-variant/40 bg-surface-lowest hover:border-outline-variant"
+          ? "border-primary bg-surface-lowest shadow-xs ring-1 ring-primary/20"
+          : "border-outline-variant bg-surface-lowest shadow-xs hover:border-outline"
       }`}
     >
       <div className="flex items-start justify-between gap-3 p-5">
@@ -64,7 +74,7 @@ export function CandidateCard({
               </h3>
               {isSelected && (
                 <span className="rounded bg-tertiary-fixed px-2 py-0.5 text-[11px] font-semibold text-tertiary">
-                  Registro selecionado
+                  Selecionado
                 </span>
               )}
             </div>
@@ -95,7 +105,7 @@ export function CandidateCard({
               : `Expandir detalhes de ${candidate.commercial_name}`
           }
           onClick={() => setExpanded((prev) => !prev)}
-          className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[12px] font-medium text-on-surface-variant transition-colors hover:bg-surface-low hover:text-on-surface"
+          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-outline-variant/60 px-2.5 py-1.5 text-[12px] font-medium text-on-surface-variant transition-colors hover:bg-surface-low hover:text-on-surface"
         >
           <span>{expanded ? "Recolher" : "Detalhes"}</span>
           {expanded ? (
@@ -107,9 +117,9 @@ export function CandidateCard({
       </div>
 
       {expanded && (
-        <div className="space-y-4 border-t border-surface-high bg-surface-low/50 px-5 py-4">
+        <div className="space-y-4 border-t border-outline-variant bg-surface-low px-5 py-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="rounded-lg bg-surface-lowest p-3">
+            <div className="rounded-lg border border-outline-variant/60 bg-surface-lowest p-3">
               <span className="block text-[11px] font-semibold tracking-wider text-outline uppercase">
                 Nome técnico
               </span>
@@ -118,7 +128,7 @@ export function CandidateCard({
               </span>
             </div>
 
-            <div className="rounded-lg bg-surface-lowest p-3">
+            <div className="rounded-lg border border-outline-variant/60 bg-surface-lowest p-3">
               <span className="block text-[11px] font-semibold tracking-wider text-outline uppercase">
                 Classe de risco e validade
               </span>
@@ -128,7 +138,7 @@ export function CandidateCard({
               </span>
             </div>
 
-            <div className="rounded-lg bg-surface-lowest p-3">
+            <div className="rounded-lg border border-outline-variant/60 bg-surface-lowest p-3">
               <span className="block text-[11px] font-semibold tracking-wider text-outline uppercase">
                 Detentor e CNPJ
               </span>
@@ -140,7 +150,7 @@ export function CandidateCard({
               </span>
             </div>
 
-            <div className="rounded-lg bg-surface-lowest p-3">
+            <div className="rounded-lg border border-outline-variant/60 bg-surface-lowest p-3">
               <span className="block text-[11px] font-semibold tracking-wider text-outline uppercase">
                 Origem e atualização da base
               </span>
@@ -154,7 +164,7 @@ export function CandidateCard({
           </div>
 
           {candidate.manufacturers.length > 0 && (
-            <div className="rounded-lg bg-surface-lowest p-3">
+            <div className="rounded-lg border border-outline-variant/60 bg-surface-lowest p-3">
               <span className="block text-[11px] font-semibold tracking-wider text-outline uppercase">
                 Fabricantes e países
               </span>
@@ -170,7 +180,7 @@ export function CandidateCard({
           )}
 
           {candidate.models.length > 0 && (
-            <div className="rounded-lg bg-surface-lowest p-3">
+            <div className="rounded-lg border border-outline-variant/60 bg-surface-lowest p-3">
               <span className="block text-[11px] font-semibold tracking-wider text-outline uppercase">
                 Modelos cadastrados
               </span>
@@ -189,7 +199,7 @@ export function CandidateCard({
                 {candidate.match_evidences.map((ev) => (
                   <span
                     key={ev}
-                    className="rounded border border-outline-variant/50 bg-surface-lowest px-2 py-0.5 text-[12px] text-on-surface-variant"
+                    className="rounded border border-outline-variant bg-surface-lowest px-2 py-0.5 text-[12px] text-on-surface-variant"
                   >
                     {formatEvidenceLabel(ev)}
                   </span>
@@ -209,17 +219,17 @@ export function CandidateCard({
               >
                 portal oficial de consultas da Anvisa
               </a>{" "}
-              com o número copiado. Abrir o link não marca o item como verificado.
+              com o número copiado.
             </p>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-outline-variant/70 pt-3">
             <div className="flex flex-wrap items-center gap-2">
               <a
                 href={anvisaUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant bg-surface-lowest px-3 py-1.5 text-[13px] font-medium text-secondary transition-colors hover:bg-surface-low hover:text-primary"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant bg-surface-lowest px-3 py-1.5 text-[13px] font-medium text-secondary transition-colors hover:bg-surface-container hover:text-primary"
               >
                 <span>Consultar na Anvisa</span>
                 <ExternalLink className="h-3.5 w-3.5" />
@@ -228,25 +238,51 @@ export function CandidateCard({
               <button
                 type="button"
                 onClick={handleCopyNumber}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant bg-surface-lowest px-3 py-1.5 text-[13px] font-medium text-on-surface-variant transition-colors hover:bg-surface-low hover:text-on-surface"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant bg-surface-lowest px-3 py-1.5 text-[13px] font-medium text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface"
               >
                 {copied ? <Check className="h-3.5 w-3.5 text-tertiary" /> : <Copy className="h-3.5 w-3.5" />}
                 <span>{copied ? "Número copiado" : "Copiar número"}</span>
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => onSelect(candidate)}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-[13px] font-semibold transition-colors ${
-                isSelected
-                  ? "bg-tertiary text-white"
-                  : "bg-primary text-white hover:bg-primary-container"
-              }`}
-            >
-              <Check className="h-4 w-4" />
-              <span>{isSelected ? "Registro selecionado" : "Selecionar registro"}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                role="group"
+                aria-label="Tipo de regularização"
+                className="inline-flex rounded-lg border border-outline-variant bg-surface-lowest p-0.5"
+              >
+                {(
+                  [
+                    { value: "REGISTERED", label: "Registro" },
+                    { value: "NOTIFIED", label: "Notificação" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    disabled={saving}
+                    onClick={() => setDecisionType(opt.value)}
+                    className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                      decisionType === opt.value
+                        ? "bg-primary text-white"
+                        : "text-on-surface-variant hover:text-on-surface"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => onSelectAndAdvance(candidate, decisionType)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-1.5 text-[13px] font-semibold text-white transition-colors hover:bg-primary-container disabled:opacity-50"
+              >
+                <Check className="h-4 w-4" />
+                <span>{saving ? "Salvando..." : "Selecionar e avançar"}</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

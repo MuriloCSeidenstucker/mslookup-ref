@@ -11,11 +11,12 @@ from src.core.errors.domain_errors import (
     ConferenceNotFoundError,
     InvalidFilterError,
 )
-from src.core.models.conferences import ConferenceStatus, ItemSearchStatus
-from src.core.models.medical_devices import MedicalDeviceGroup
+from src.core.models.conferences import ConferenceStatus, ItemSearchStatus, SearchOrigin
+from src.core.models.medical_devices import IngestionSummary, MedicalDeviceGroup
 from src.infra.db.entities.conference_entity import (
     ConferenceItemCandidateEntity,
     ConferenceItemEntity,
+    ConferenceSearchEventEntity,
 )
 from src.infra.db.settings.connection import get_engine
 from src.repositories.conferences_repository import ConferencesRepository
@@ -28,6 +29,8 @@ from src.utils.device_search_tokens import extract_brand_tokens, extract_product
 from src.utils.normalizer import normalize_text
 
 DEFAULT_STORED_CANDIDATES_LIMIT = 50
+AUTO_SEARCH_ALGORITHM_VERSION = "medical_devices_waterfall_v1"
+COMPLEMENTARY_SEARCH_ALGORITHM_VERSION = "medical_devices_criteria_v1"
 
 
 class ConferenceSearchService:
@@ -142,28 +145,61 @@ class ConferenceSearchService:
 
         if criteria.has_any_filter():
             page_result = self.__dev_repo.search(criteria)
-            search_result = (
-                (
-                    ItemSearchStatus.NOT_FOUND.value
-                    if page_result.total_registrations == 0
-                    else ItemSearchStatus.CANDIDATES_AVAILABLE.value
-                ),
-                self._format_custom_terms(criteria),
-                page_result.total_registrations,
-                page_result.items,
+            search_origin = SearchOrigin.COMPLEMENTARY_SEARCH.value
+            algorithm_version = COMPLEMENTARY_SEARCH_ALGORITHM_VERSION
+            original_criteria = {
+                "description": item.description,
+                "offered_brand": item.offered_brand,
+                "extra_manufacturer": item.extra_manufacturer,
+                "extra_model": item.extra_model,
+                "extra_commercial_code": item.extra_commercial_code,
+            }
+            complementary_criteria: Optional[dict] = {
+                "query_text": query_text,
+                "commercial_name": commercial_name,
+                "technical_name": technical_name,
+                "registration_number": registration_number,
+                "holder": holder,
+                "holder_cnpj": holder_cnpj,
+                "manufacturer": manufacturer,
+                "brand": brand,
+                "model": model,
+                "candidate_limit": candidate_limit,
+            }
+            search_status = (
+                ItemSearchStatus.NOT_FOUND.value
+                if page_result.total_registrations == 0
+                else ItemSearchStatus.CANDIDATES_AVAILABLE.value
             )
+            terms_used = self._format_custom_terms(criteria)
+            total_found = page_result.total_registrations
+            groups = page_result.items
         else:
-            search_result = self._search_for_item_auto(
-                self.__dev_repo, item, candidate_limit
-            )
+            search_origin = SearchOrigin.ITEM_AUTO_RESEARCH.value
+            algorithm_version = AUTO_SEARCH_ALGORITHM_VERSION
+            (
+                search_status,
+                terms_used,
+                total_found,
+                groups,
+                original_criteria,
+            ) = self._search_for_item_auto(self.__dev_repo, item, candidate_limit)
+            complementary_criteria = None
 
+        base_meta = self.__dev_repo.get_metadata("medical_devices")
         self._persist_item_search_result(
             conf_repo=self.__conf_repo,
             item=item,
-            search_status=search_result[0],
-            terms_used=search_result[1],
-            total_found=search_result[2],
-            groups=search_result[3],
+            search_status=search_status,
+            terms_used=terms_used,
+            total_found=total_found,
+            groups=groups,
+            search_origin=search_origin,
+            algorithm_version=algorithm_version,
+            original_criteria=original_criteria,
+            complementary_criteria=complementary_criteria,
+            base_meta=base_meta,
+            conference_base_updated_at=conference.last_base_updated_at,
         )
         self.__session.commit()
         return ConferenceService.serialize_item(item)
@@ -191,8 +227,10 @@ class ConferenceSearchService:
         conf_repo: ConferencesRepository,
         dev_repo: MedicalDevicesRepository,
         item: ConferenceItemEntity,
-        cache: dict[tuple, tuple[str, str, int, list[MedicalDeviceGroup]]],
+        cache: dict[tuple, tuple[str, str, int, list[MedicalDeviceGroup], dict]],
         candidate_limit: int,
+        base_meta: Optional[IngestionSummary],
+        conference_base_updated_at: Optional[str],
     ) -> None:
         item.search_status = ItemSearchStatus.SEARCHING.value
         sig = (
@@ -203,12 +241,22 @@ class ConferenceSearchService:
         )
         try:
             if sig in cache:
-                status, terms_used, total_found, groups = cache[sig]
+                status, terms_used, total_found, groups, original_criteria = cache[sig]
             else:
-                status, terms_used, total_found, groups = cls._search_for_item_auto(
-                    dev_repo, item, candidate_limit
+                (
+                    status,
+                    terms_used,
+                    total_found,
+                    groups,
+                    original_criteria,
+                ) = cls._search_for_item_auto(dev_repo, item, candidate_limit)
+                cache[sig] = (
+                    status,
+                    terms_used,
+                    total_found,
+                    groups,
+                    original_criteria,
                 )
-                cache[sig] = (status, terms_used, total_found, groups)
 
             cls._persist_item_search_result(
                 conf_repo=conf_repo,
@@ -217,11 +265,58 @@ class ConferenceSearchService:
                 terms_used=terms_used,
                 total_found=total_found,
                 groups=groups,
+                search_origin=SearchOrigin.BATCH_AUTO.value,
+                algorithm_version=AUTO_SEARCH_ALGORITHM_VERSION,
+                original_criteria=original_criteria,
+                complementary_criteria=None,
+                base_meta=base_meta,
+                conference_base_updated_at=conference_base_updated_at,
             )
         except Exception as exc:
+            now = datetime.now(timezone.utc)
             item.search_status = ItemSearchStatus.SEARCH_ERROR.value
             item.search_error = str(exc)
-            item.last_searched_at = datetime.now(timezone.utc)
+            item.last_searched_at = now
+            err_event = ConferenceSearchEventEntity(
+                id=str(uuid4()),
+                conference_id=item.conference_id,
+                item_id=item.id,
+                search_origin=SearchOrigin.BATCH_AUTO.value,
+                algorithm_version=AUTO_SEARCH_ALGORITHM_VERSION,
+                search_status=ItemSearchStatus.SEARCH_ERROR.value,
+                item_description_snapshot=item.description,
+                item_brand_snapshot=item.offered_brand,
+                item_manufacturer_snapshot=item.extra_manufacturer,
+                item_model_snapshot=item.extra_model or item.extra_commercial_code,
+                original_criteria_json=json.dumps(
+                    {
+                        "description": item.description,
+                        "offered_brand": item.offered_brand,
+                        "extra_manufacturer": item.extra_manufacturer,
+                        "extra_model": item.extra_model,
+                        "extra_commercial_code": item.extra_commercial_code,
+                    },
+                    ensure_ascii=False,
+                ),
+                complementary_criteria_json=None,
+                search_terms_used=item.search_terms_used,
+                base_dataset_key="medical_devices" if base_meta else None,
+                base_source_updated_at=(
+                    base_meta.source_updated_at
+                    if base_meta
+                    else conference_base_updated_at
+                ),
+                base_last_ingested_at=(
+                    base_meta.last_ingested_at.isoformat() if base_meta else None
+                ),
+                total_found=0,
+                stored_candidates_count=0,
+                results_json="[]",
+                search_error=str(exc),
+                searched_at=now,
+            )
+            conf_repo.add_search_event(err_event)
+            item.last_search_event_id = err_event.id
 
     @classmethod
     def _execute_batch(
@@ -238,7 +333,8 @@ class ConferenceSearchService:
         if not conference:
             return
 
-        cache: dict[tuple, tuple[str, str, int, list[MedicalDeviceGroup]]] = {}
+        base_meta = dev_repo.get_metadata("medical_devices")
+        cache: dict[tuple, tuple[str, str, int, list[MedicalDeviceGroup], dict]] = {}
         try:
             for idx, item_id in enumerate(target_ids, start=1):
                 item = conf_repo.get_item(conference_id, item_id)
@@ -250,6 +346,8 @@ class ConferenceSearchService:
                     item=item,
                     cache=cache,
                     candidate_limit=candidate_limit,
+                    base_meta=base_meta,
+                    conference_base_updated_at=conference.last_base_updated_at,
                 )
                 conference.search_processed = idx
                 if idx % 10 == 0 or idx == len(target_ids):
@@ -367,7 +465,7 @@ class ConferenceSearchService:
         dev_repo: MedicalDevicesRepository,
         item: ConferenceItemEntity,
         candidate_limit: int,
-    ) -> tuple[str, str, int, list[MedicalDeviceGroup]]:
+    ) -> tuple[str, str, int, list[MedicalDeviceGroup], dict]:
         desc_tokens = extract_product_tokens(item.description)
         brand_tokens = extract_brand_tokens(item.offered_brand)
         model_val = item.extra_model or item.extra_commercial_code
@@ -378,6 +476,17 @@ class ConferenceSearchService:
                 "sem_termos_validos",
                 0,
                 [],
+                {
+                    "desc_tokens_all": [],
+                    "used_tokens": [],
+                    "brand_tokens": [],
+                    "used_brand": None,
+                    "extra_manufacturer": item.extra_manufacturer,
+                    "extra_model": item.extra_model,
+                    "extra_commercial_code": item.extra_commercial_code,
+                    "attempt_mode": "sem_termos_validos",
+                    "candidate_limit": candidate_limit,
+                },
             )
 
         attempts = cls._build_auto_search_attempts(
@@ -405,10 +514,85 @@ class ConferenceSearchService:
         if mode != "completo":
             terms_str += f"; modo={mode}"
 
-        return status, terms_str, page_res.total_registrations, page_res.items
+        original_criteria = {
+            "desc_tokens_all": desc_tokens,
+            "used_tokens": used_tokens,
+            "brand_tokens": brand_tokens,
+            "used_brand": used_brand,
+            "extra_manufacturer": item.extra_manufacturer,
+            "extra_model": item.extra_model,
+            "extra_commercial_code": item.extra_commercial_code,
+            "attempt_mode": mode,
+            "candidate_limit": candidate_limit,
+        }
+        return (
+            status,
+            terms_str,
+            page_res.total_registrations,
+            page_res.items,
+            original_criteria,
+        )
 
     @staticmethod
+    def _candidate_snapshot_from_entity(c: ConferenceItemCandidateEntity) -> dict:
+        return {
+            "candidate_id": c.id,
+            "rank_order": c.rank_order,
+            "registration_number": c.registration_number,
+            "process_number": c.process_number,
+            "commercial_name": c.commercial_name,
+            "technical_name": c.technical_name,
+            "risk_class": c.risk_class,
+            "holder_cnpj": c.holder_cnpj,
+            "holder_name": c.holder_name,
+            "validity_raw": c.validity_raw,
+            "source_updated_at": c.source_updated_at,
+            "match_evidences": json.loads(c.match_evidences_json),
+        }
+
+    @classmethod
+    def _snapshot_legacy_search_if_needed(
+        cls,
+        *,
+        conf_repo: ConferencesRepository,
+        item: ConferenceItemEntity,
+        conference_base_updated_at: Optional[str],
+    ) -> None:
+        if item.last_searched_at is None or item.last_search_event_id is not None:
+            return
+        existing = conf_repo.get_all_item_candidates(item.id)
+        results_payload = [cls._candidate_snapshot_from_entity(c) for c in existing]
+        legacy_event = ConferenceSearchEventEntity(
+            id=str(uuid4()),
+            conference_id=item.conference_id,
+            item_id=item.id,
+            search_origin=SearchOrigin.PRE_HISTORY_SNAPSHOT.value,
+            algorithm_version="legacy_snapshot_v0",
+            search_status=item.search_status,
+            item_description_snapshot=item.description,
+            item_brand_snapshot=item.offered_brand,
+            item_manufacturer_snapshot=item.extra_manufacturer,
+            item_model_snapshot=item.extra_model or item.extra_commercial_code,
+            original_criteria_json=json.dumps(
+                {"search_terms_used": item.search_terms_used},
+                ensure_ascii=False,
+            ),
+            complementary_criteria_json=None,
+            search_terms_used=item.search_terms_used,
+            base_dataset_key="medical_devices" if conference_base_updated_at else None,
+            base_source_updated_at=conference_base_updated_at,
+            base_last_ingested_at=None,
+            total_found=item.candidate_count,
+            stored_candidates_count=len(existing),
+            results_json=json.dumps(results_payload, ensure_ascii=False),
+            search_error=item.search_error,
+            searched_at=item.last_searched_at,
+        )
+        conf_repo.add_search_event(legacy_event)
+
+    @classmethod
     def _persist_item_search_result(
+        cls,
         *,
         conf_repo: ConferencesRepository,
         item: ConferenceItemEntity,
@@ -416,12 +600,25 @@ class ConferenceSearchService:
         terms_used: str,
         total_found: int,
         groups: list[MedicalDeviceGroup],
+        search_origin: str,
+        algorithm_version: str,
+        original_criteria: dict,
+        complementary_criteria: Optional[dict],
+        base_meta: Optional[IngestionSummary],
+        conference_base_updated_at: Optional[str],
     ) -> None:
+        cls._snapshot_legacy_search_if_needed(
+            conf_repo=conf_repo,
+            item=item,
+            conference_base_updated_at=conference_base_updated_at,
+        )
+
+        now = datetime.now(timezone.utc)
         item.search_status = search_status
         item.search_terms_used = terms_used
         item.search_error = None
         item.candidate_count = total_found
-        item.last_searched_at = datetime.now(timezone.utc)
+        item.last_searched_at = now
 
         candidates: list[ConferenceItemCandidateEntity] = []
         for idx, grp in enumerate(groups, start=1):
@@ -462,6 +659,40 @@ class ConferenceSearchService:
                 )
             )
 
+        results_payload = [cls._candidate_snapshot_from_entity(c) for c in candidates]
+        search_event = ConferenceSearchEventEntity(
+            id=str(uuid4()),
+            conference_id=item.conference_id,
+            item_id=item.id,
+            search_origin=search_origin,
+            algorithm_version=algorithm_version,
+            search_status=search_status,
+            item_description_snapshot=item.description,
+            item_brand_snapshot=item.offered_brand,
+            item_manufacturer_snapshot=item.extra_manufacturer,
+            item_model_snapshot=item.extra_model or item.extra_commercial_code,
+            original_criteria_json=json.dumps(original_criteria, ensure_ascii=False),
+            complementary_criteria_json=(
+                json.dumps(complementary_criteria, ensure_ascii=False)
+                if complementary_criteria is not None
+                else None
+            ),
+            search_terms_used=terms_used,
+            base_dataset_key="medical_devices" if base_meta else None,
+            base_source_updated_at=(
+                base_meta.source_updated_at if base_meta else conference_base_updated_at
+            ),
+            base_last_ingested_at=(
+                base_meta.last_ingested_at.isoformat() if base_meta else None
+            ),
+            total_found=total_found,
+            stored_candidates_count=len(candidates),
+            results_json=json.dumps(results_payload, ensure_ascii=False),
+            search_error=None,
+            searched_at=now,
+        )
+        conf_repo.add_search_event(search_event)
+        item.last_search_event_id = search_event.id
         conf_repo.replace_item_candidates(item.id, candidates)
 
     @staticmethod

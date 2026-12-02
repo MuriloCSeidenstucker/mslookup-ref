@@ -1,4 +1,6 @@
 import json
+import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
@@ -7,6 +9,7 @@ from uuid import uuid4
 from sqlalchemy.orm import Session
 
 from src.core.errors.domain_errors import (
+    BadRequestDomainError,
     ConferenceCandidateNotFoundError,
     ConferenceFinalizationError,
     ConferenceItemNotFoundError,
@@ -15,14 +18,20 @@ from src.core.errors.domain_errors import (
 )
 from src.core.models.conferences import (
     ConferenceStatus,
+    DecisionEventAction,
+    DecisionOrigin,
     DecisionSource,
     ItemReviewStatus,
     ItemSearchStatus,
     SanitaryDecisionType,
+    SearchOrigin,
 )
 from src.infra.db.entities.conference_entity import (
+    ConferenceDecisionEventEntity,
     ConferenceEntity,
+    ConferenceItemCandidateEntity,
     ConferenceItemEntity,
+    ConferenceSearchEventEntity,
 )
 from src.repositories.conferences_repository import ConferencesRepository
 from src.repositories.medical_devices_repository import MedicalDevicesRepository
@@ -40,6 +49,8 @@ class DecisionPayload:
     candidate_id: Optional[str] = None
     registration_number: Optional[str] = None
     model: Optional[str] = None
+    manufacturer_name: Optional[str] = None
+    holder_name: Optional[str] = None
     normative_act: Optional[str] = None
     normative_article: Optional[str] = None
     justification: Optional[str] = None
@@ -126,6 +137,30 @@ class ConferenceService:
         data["summary"] = summary
         return data
 
+    def rename_conference(self, conference_id: str, name: str) -> dict:
+        conference = self.__require_conference(conference_id)
+        clean_name = (name or "").strip()
+        if not clean_name:
+            raise BadRequestDomainError("Informe um nome válido para a conferência.")
+        conference.name = clean_name
+        conference.updated_at = datetime.now(timezone.utc)
+        self.__session.commit()
+        return self.get_conference(conference_id)
+
+    def delete_conference(self, conference_id: str) -> dict:
+        conference = self.__require_conference(conference_id)
+        if conference.search_running:
+            raise BadRequestDomainError(
+                "Não é possível excluir uma conferência enquanto a pesquisa em lote está em andamento."
+            )
+        try:
+            self.__repo.delete_conference(conference_id)
+            self.__session.commit()
+        except Exception:
+            self.__session.rollback()
+            raise
+        return {"deleted": True, "id": conference_id}
+
     def get_progress(self, conference_id: str) -> dict:
         conference = self.__require_conference(conference_id)
         summary = self.__repo.get_summary_counts(conference_id)
@@ -153,6 +188,7 @@ class ConferenceService:
         pending_only: Optional[bool] = None,
         selected_only: Optional[bool] = None,
         no_candidates_only: Optional[bool] = None,
+        incomplete_only: Optional[bool] = None,
         query_text: Optional[str] = None,
         page: int = 1,
         page_size: int = 50,
@@ -168,6 +204,7 @@ class ConferenceService:
             pending_only=pending_only,
             selected_only=selected_only,
             no_candidates_only=no_candidates_only,
+            incomplete_only=incomplete_only,
             query_text=query_text,
             page=page,
             page_size=page_size,
@@ -291,25 +328,43 @@ class ConferenceService:
             ) from exc
 
         now = datetime.now(timezone.utc)
+        self._snapshot_existing_decision_if_needed(
+            item=item,
+            conference_base_updated_at=conference.last_base_updated_at,
+            fallback_now=now,
+        )
+
         model_val = self._clean_optional_text(payload.model)
+        mfg_override = self._clean_optional_text(payload.manufacturer_name)
+        holder_override = self._clean_optional_text(payload.holder_name)
+        chosen_candidate: Optional[ConferenceItemCandidateEntity] = None
 
         if dtype in (SanitaryDecisionType.REGISTERED, SanitaryDecisionType.NOTIFIED):
-            self._apply_registered_or_notified(
+            chosen_candidate = self._apply_registered_or_notified(
                 item=item,
                 payload=payload,
                 model_val=model_val,
             )
+            if mfg_override is not None:
+                item.selected_manufacturer_name = mfg_override
+            if holder_override is not None:
+                item.selected_holder_name = holder_override
         elif dtype in (
             SanitaryDecisionType.EXEMPT,
             SanitaryDecisionType.NOT_APPLICABLE,
             SanitaryDecisionType.OTHER,
         ):
-            if not self._clean_optional_text(payload.justification):
+            if dtype == SanitaryDecisionType.OTHER and not (
+                self._clean_optional_text(payload.custom_export_text)
+                or self._clean_optional_text(payload.justification)
+            ):
                 raise InvalidDecisionError(
-                    "Justificativa textual é obrigatória para isenção, não aplicabilidade ou outra condição regulatória."
+                    "Informe o texto destinado ao relatório para outra condição regulatória."
                 )
             self._clear_selection_fields(item)
             item.selected_model = model_val
+            item.selected_manufacturer_name = mfg_override
+            item.selected_holder_name = holder_override
             item.decision_source = DecisionSource.MANUAL_ENTRY.value
             item.manual_unverified = False
         else:
@@ -332,6 +387,19 @@ class ConferenceService:
             and dtype != SanitaryDecisionType.PENDING
         ):
             conference.status = ConferenceStatus.IN_REVIEW.value
+
+        action_type = (
+            DecisionEventAction.CLEAR_DECISION.value
+            if dtype == SanitaryDecisionType.PENDING
+            else DecisionEventAction.SET_DECISION.value
+        )
+        self._record_decision_event(
+            item=item,
+            action_type=action_type,
+            chosen_candidate=chosen_candidate,
+            conference_base_updated_at=conference.last_base_updated_at,
+            now=now,
+        )
 
         self.__session.commit()
 
@@ -356,11 +424,29 @@ class ConferenceService:
     ) -> dict:
         conference = self.__require_conference(conference_id)
         item = self.__require_item(conference_id, item_id)
+        now = datetime.now(timezone.utc)
+        self._snapshot_existing_decision_if_needed(
+            item=item,
+            conference_base_updated_at=conference.last_base_updated_at,
+            fallback_now=now,
+        )
         item.review_status = ItemReviewStatus.PENDING_REVISION.value
         if notes is not None:
             item.notes = notes.strip() or None
         if conference.status == ConferenceStatus.COMPLETED.value:
             conference.status = ConferenceStatus.IN_REVIEW.value
+        chosen_candidate = (
+            self.__repo.get_candidate(item.id, item.selected_candidate_id)
+            if item.selected_candidate_id
+            else None
+        )
+        self._record_decision_event(
+            item=item,
+            action_type=DecisionEventAction.MARK_PENDING_REVISION.value,
+            chosen_candidate=chosen_candidate,
+            conference_base_updated_at=conference.last_base_updated_at,
+            now=now,
+        )
         self.__session.commit()
         result = self.serialize_item(item)
         result["next_pending_item_id"] = self.__repo.find_next_pending_item_id(
@@ -368,13 +454,25 @@ class ConferenceService:
         )
         return result
 
+    def get_item_history(self, conference_id: str, item_id: str) -> dict:
+        self.__require_conference(conference_id)
+        item = self.__require_item(conference_id, item_id)
+        searches = self.__repo.list_search_events(item.id)
+        decisions = self.__repo.list_decision_events(item.id)
+        return {
+            "conference_id": conference_id,
+            "item_id": item.id,
+            "search_events": [self.serialize_search_event(e) for e in searches],
+            "decision_events": [self.serialize_decision_event(e) for e in decisions],
+        }
+
     def finalize_conference(self, conference_id: str) -> dict:
         conference = self.__require_conference(conference_id)
         items = self.__repo.get_all_items(conference_id)
         pending_numbers = self._validate_completion(items)
         if pending_numbers:
             raise ConferenceFinalizationError(
-                f"Existem itens cotados pendentes de decisão válida: {', '.join(pending_numbers[:20])}"
+                f"Existem {len(pending_numbers)} itens cotados pendentes de decisão válida."
             )
         conference.status = ConferenceStatus.COMPLETED.value
         self.__session.commit()
@@ -387,17 +485,19 @@ class ConferenceService:
         only_quoted: bool = False,
         require_complete: bool = False,
     ) -> tuple[str, bytes]:
+        _ = require_complete
         conference = self.__require_conference(conference_id)
         items = self.__repo.get_all_items(conference_id)
-        if require_complete:
-            pending_numbers = self._validate_completion(items)
-            if pending_numbers:
-                raise ConferenceFinalizationError(
-                    f"Não é possível finalizar exportação com itens cotados pendentes: {', '.join(pending_numbers[:20])}"
-                )
         export_items = [i for i in items if i.is_quoted] if only_quoted else items
         xlsx_bytes = export_conference_excel(conference, export_items)
-        safe_base = conference.name.replace(" ", "_")[:40] or "conferencia"
+        ascii_name = (
+            unicodedata.normalize("NFKD", conference.name)
+            .encode("ascii", "ignore")
+            .decode("ascii")
+        )
+        safe_base = (
+            re.sub(r"[^A-Za-z0-9_-]+", "_", ascii_name).strip("_")[:48] or "conferencia"
+        )
         return f"Conferencia_{safe_base}.xlsx", xlsx_bytes
 
     @staticmethod
@@ -417,11 +517,10 @@ class ConferenceService:
                 and not item.selected_registration_number
             ):
                 pending.append(item.item_number)
-            elif item.decision_type in (
-                SanitaryDecisionType.EXEMPT.value,
-                SanitaryDecisionType.NOT_APPLICABLE.value,
-                SanitaryDecisionType.OTHER.value,
-            ) and not (item.justification and item.justification.strip()):
+            elif item.decision_type == SanitaryDecisionType.OTHER.value and not (
+                (item.custom_export_text and item.custom_export_text.strip())
+                or (item.justification and item.justification.strip())
+            ):
                 pending.append(item.item_number)
         return pending
 
@@ -431,7 +530,7 @@ class ConferenceService:
         item: ConferenceItemEntity,
         payload: DecisionPayload,
         model_val: Optional[str],
-    ) -> None:
+    ) -> Optional[ConferenceItemCandidateEntity]:
         if payload.candidate_id:
             candidate = self.__repo.get_candidate(item.id, payload.candidate_id)
             if not candidate:
@@ -461,7 +560,7 @@ class ConferenceService:
             )
             item.decision_source = DecisionSource.CANDIDATE_SELECTION.value
             item.manual_unverified = False
-            return
+            return candidate
 
         reg_digits = normalize_digits(payload.registration_number)
         if not reg_digits:
@@ -509,6 +608,7 @@ class ConferenceService:
             item.selected_validity = None
             item.selected_snapshot_json = None
             item.manual_unverified = True
+        return None
 
     @staticmethod
     def _clear_selection_fields(item: ConferenceItemEntity) -> None:
@@ -522,6 +622,282 @@ class ConferenceService:
         item.selected_model = None
         item.selected_validity = None
         item.selected_snapshot_json = None
+
+    def _current_base_source_updated_at(
+        self, conference_base_updated_at: Optional[str]
+    ) -> Optional[str]:
+        meta = self.__devices_repo.get_metadata("medical_devices")
+        return meta.source_updated_at if meta else conference_base_updated_at
+
+    def _snapshot_existing_decision_if_needed(
+        self,
+        *,
+        item: ConferenceItemEntity,
+        conference_base_updated_at: Optional[str],
+        fallback_now: datetime,
+    ) -> None:
+        if self.__repo.get_latest_decision_event(item.id) is not None:
+            return
+        has_state = (
+            item.decision_type != SanitaryDecisionType.PENDING.value
+            or item.review_status == ItemReviewStatus.PENDING_REVISION.value
+            or item.notes is not None
+        )
+        if not has_state:
+            return
+        candidate = (
+            self.__repo.get_candidate(item.id, item.selected_candidate_id)
+            if item.selected_candidate_id
+            else None
+        )
+        candidate_chosen = (
+            item.decision_source == DecisionSource.CANDIDATE_SELECTION.value
+        )
+        non_numbered = item.decision_type in (
+            SanitaryDecisionType.EXEMPT.value,
+            SanitaryDecisionType.NOT_APPLICABLE.value,
+            SanitaryDecisionType.OTHER.value,
+        )
+        manual_reg = (
+            item.decision_source == DecisionSource.MANUAL_ENTRY.value
+            and item.decision_type
+            in (
+                SanitaryDecisionType.REGISTERED.value,
+                SanitaryDecisionType.NOTIFIED.value,
+            )
+        )
+        snap = ConferenceDecisionEventEntity(
+            id=str(uuid4()),
+            conference_id=item.conference_id,
+            item_id=item.id,
+            event_sequence=1,
+            action_type=DecisionEventAction.SNAPSHOT_EXISTING.value,
+            supersedes_event_id=None,
+            is_correction=False,
+            item_description_snapshot=item.description,
+            item_brand_snapshot=item.offered_brand,
+            item_model_snapshot=item.extra_model or item.extra_commercial_code,
+            search_event_id=item.last_search_event_id,
+            search_origin=(
+                SearchOrigin.PRE_HISTORY_SNAPSHOT.value
+                if item.last_searched_at
+                else None
+            ),
+            decision_origin=DecisionOrigin.PRE_HISTORY_SNAPSHOT.value,
+            candidate_found=item.candidate_count > 0,
+            candidate_chosen=candidate_chosen,
+            manual_registration=manual_reg,
+            non_numbered_framing=non_numbered,
+            decision_type=item.decision_type,
+            decision_source=item.decision_source,
+            review_status=item.review_status,
+            selected_candidate_id=item.selected_candidate_id,
+            selected_candidate_rank=candidate.rank_order if candidate else None,
+            selected_registration_number=item.selected_registration_number,
+            selected_process_number=item.selected_process_number,
+            selected_commercial_name=item.selected_commercial_name,
+            selected_technical_name=item.selected_technical_name,
+            selected_holder_name=item.selected_holder_name,
+            selected_manufacturer_name=item.selected_manufacturer_name,
+            selected_model=item.selected_model,
+            match_evidences_json=candidate.match_evidences_json if candidate else None,
+            manual_unverified=item.manual_unverified,
+            normative_act=item.normative_act,
+            normative_article=item.normative_article,
+            justification=item.justification,
+            supporting_link=item.supporting_link,
+            notes=item.notes,
+            custom_export_text=item.custom_export_text,
+            official_verified=item.official_verified,
+            official_verified_at=item.official_verified_at,
+            base_source_updated_at=conference_base_updated_at,
+            created_at=item.decided_at or item.updated_at or fallback_now,
+        )
+        self.__repo.add_decision_event(snap)
+        self.__session.flush()
+
+    def _record_decision_event(
+        self,
+        *,
+        item: ConferenceItemEntity,
+        action_type: str,
+        chosen_candidate: Optional[ConferenceItemCandidateEntity],
+        conference_base_updated_at: Optional[str],
+        now: datetime,
+    ) -> None:
+        prev = self.__repo.get_latest_decision_event(item.id)
+        search_event = self.__repo.get_search_event(item.last_search_event_id)
+        search_origin = search_event.search_origin if search_event else None
+
+        non_numbered = item.decision_type in (
+            SanitaryDecisionType.EXEMPT.value,
+            SanitaryDecisionType.NOT_APPLICABLE.value,
+            SanitaryDecisionType.OTHER.value,
+        )
+        candidate_chosen = (
+            item.decision_source == DecisionSource.CANDIDATE_SELECTION.value
+            and chosen_candidate is not None
+        )
+        manual_reg = (
+            item.decision_source == DecisionSource.MANUAL_ENTRY.value
+            and item.decision_type
+            in (
+                SanitaryDecisionType.REGISTERED.value,
+                SanitaryDecisionType.NOTIFIED.value,
+            )
+        )
+
+        if action_type == DecisionEventAction.CLEAR_DECISION.value:
+            decision_origin = DecisionOrigin.CLEAR_TO_PENDING.value
+        elif action_type == DecisionEventAction.MARK_PENDING_REVISION.value:
+            decision_origin = DecisionOrigin.MARK_REVISION.value
+        elif candidate_chosen:
+            decision_origin = (
+                DecisionOrigin.COMPLEMENTARY_CANDIDATE.value
+                if search_origin == SearchOrigin.COMPLEMENTARY_SEARCH.value
+                else DecisionOrigin.AUTO_CANDIDATE.value
+            )
+        elif non_numbered:
+            decision_origin = DecisionOrigin.MANUAL_NON_NUMBERED.value
+        else:
+            decision_origin = DecisionOrigin.MANUAL_REGISTRATION.value
+
+        event = ConferenceDecisionEventEntity(
+            id=str(uuid4()),
+            conference_id=item.conference_id,
+            item_id=item.id,
+            event_sequence=(prev.event_sequence + 1) if prev else 1,
+            action_type=action_type,
+            supersedes_event_id=prev.id if prev else None,
+            is_correction=bool(
+                prev and prev.decision_type != SanitaryDecisionType.PENDING.value
+            ),
+            item_description_snapshot=item.description,
+            item_brand_snapshot=item.offered_brand,
+            item_model_snapshot=item.extra_model or item.extra_commercial_code,
+            search_event_id=item.last_search_event_id,
+            search_origin=search_origin,
+            decision_origin=decision_origin,
+            candidate_found=item.candidate_count > 0,
+            candidate_chosen=candidate_chosen,
+            manual_registration=manual_reg,
+            non_numbered_framing=non_numbered,
+            decision_type=item.decision_type,
+            decision_source=item.decision_source,
+            review_status=item.review_status,
+            selected_candidate_id=item.selected_candidate_id,
+            selected_candidate_rank=(
+                chosen_candidate.rank_order if chosen_candidate else None
+            ),
+            selected_registration_number=item.selected_registration_number,
+            selected_process_number=item.selected_process_number,
+            selected_commercial_name=item.selected_commercial_name,
+            selected_technical_name=item.selected_technical_name,
+            selected_holder_name=item.selected_holder_name,
+            selected_manufacturer_name=item.selected_manufacturer_name,
+            selected_model=item.selected_model,
+            match_evidences_json=(
+                chosen_candidate.match_evidences_json if chosen_candidate else None
+            ),
+            manual_unverified=item.manual_unverified,
+            normative_act=item.normative_act,
+            normative_article=item.normative_article,
+            justification=item.justification,
+            supporting_link=item.supporting_link,
+            notes=item.notes,
+            custom_export_text=item.custom_export_text,
+            official_verified=item.official_verified,
+            official_verified_at=item.official_verified_at,
+            base_source_updated_at=self._current_base_source_updated_at(
+                conference_base_updated_at
+            ),
+            created_at=now,
+        )
+        self.__repo.add_decision_event(event)
+
+    @staticmethod
+    def serialize_search_event(event: ConferenceSearchEventEntity) -> dict:
+        return {
+            "id": event.id,
+            "conference_id": event.conference_id,
+            "item_id": event.item_id,
+            "search_origin": event.search_origin,
+            "algorithm_version": event.algorithm_version,
+            "search_status": event.search_status,
+            "item_description_snapshot": event.item_description_snapshot,
+            "item_brand_snapshot": event.item_brand_snapshot,
+            "item_manufacturer_snapshot": event.item_manufacturer_snapshot,
+            "item_model_snapshot": event.item_model_snapshot,
+            "original_criteria": json.loads(event.original_criteria_json),
+            "complementary_criteria": (
+                json.loads(event.complementary_criteria_json)
+                if event.complementary_criteria_json
+                else None
+            ),
+            "search_terms_used": event.search_terms_used,
+            "base_dataset_key": event.base_dataset_key,
+            "base_source_updated_at": event.base_source_updated_at,
+            "base_last_ingested_at": event.base_last_ingested_at,
+            "total_found": event.total_found,
+            "stored_candidates_count": event.stored_candidates_count,
+            "results": json.loads(event.results_json),
+            "search_error": event.search_error,
+            "searched_at": event.searched_at.isoformat() if event.searched_at else None,
+        }
+
+    @staticmethod
+    def serialize_decision_event(event: ConferenceDecisionEventEntity) -> dict:
+        return {
+            "id": event.id,
+            "conference_id": event.conference_id,
+            "item_id": event.item_id,
+            "event_sequence": event.event_sequence,
+            "action_type": event.action_type,
+            "supersedes_event_id": event.supersedes_event_id,
+            "is_correction": event.is_correction,
+            "item_description_snapshot": event.item_description_snapshot,
+            "item_brand_snapshot": event.item_brand_snapshot,
+            "item_model_snapshot": event.item_model_snapshot,
+            "search_event_id": event.search_event_id,
+            "search_origin": event.search_origin,
+            "decision_origin": event.decision_origin,
+            "candidate_found": event.candidate_found,
+            "candidate_chosen": event.candidate_chosen,
+            "manual_registration": event.manual_registration,
+            "non_numbered_framing": event.non_numbered_framing,
+            "decision_type": event.decision_type,
+            "decision_source": event.decision_source,
+            "review_status": event.review_status,
+            "selected_candidate_id": event.selected_candidate_id,
+            "selected_candidate_rank": event.selected_candidate_rank,
+            "selected_registration_number": event.selected_registration_number,
+            "selected_process_number": event.selected_process_number,
+            "selected_commercial_name": event.selected_commercial_name,
+            "selected_technical_name": event.selected_technical_name,
+            "selected_holder_name": event.selected_holder_name,
+            "selected_manufacturer_name": event.selected_manufacturer_name,
+            "selected_model": event.selected_model,
+            "match_evidences": (
+                json.loads(event.match_evidences_json)
+                if event.match_evidences_json
+                else None
+            ),
+            "manual_unverified": event.manual_unverified,
+            "normative_act": event.normative_act,
+            "normative_article": event.normative_article,
+            "justification": event.justification,
+            "supporting_link": event.supporting_link,
+            "notes": event.notes,
+            "custom_export_text": event.custom_export_text,
+            "official_verified": event.official_verified,
+            "official_verified_at": (
+                event.official_verified_at.isoformat()
+                if event.official_verified_at
+                else None
+            ),
+            "base_source_updated_at": event.base_source_updated_at,
+            "created_at": event.created_at.isoformat() if event.created_at else None,
+        }
 
     def __require_conference(self, conference_id: str) -> ConferenceEntity:
         conference = self.__repo.get_conference(conference_id)

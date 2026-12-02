@@ -4,33 +4,43 @@ import { listConferenceItems } from "../api/conferences";
 import type { ConferenceItem } from "../api/types";
 import { DECISION_TYPE_LABELS, SEARCH_STATUS_LABELS } from "../utils/sanitary";
 
+export type ItemListFilterKey =
+  | "all"
+  | "pending"
+  | "decided"
+  | "no_candidates"
+  | "quoted"
+  | "pending_revision"
+  | "incomplete";
+
 interface ItemListModalProps {
   open: boolean;
   conferenceId: string;
   currentItemId?: string;
+  initialFilter?: ItemListFilterKey;
   onClose: () => void;
   onSelectItem: (itemId: string) => void;
 }
 
-type FilterKey = "all" | "pending" | "decided" | "no_candidates" | "quoted" | "pending_revision";
-
-const FILTER_OPTIONS: { key: FilterKey; label: string }[] = [
+const FILTER_OPTIONS: { key: ItemListFilterKey; label: string }[] = [
   { key: "all", label: "Todos" },
   { key: "pending", label: "Pendentes" },
   { key: "decided", label: "Concluídos" },
   { key: "no_candidates", label: "Sem candidatos" },
   { key: "quoted", label: "Apenas cotados" },
   { key: "pending_revision", label: "Pendente de revisão" },
+  { key: "incomplete", label: "Dados incompletos" },
 ];
 
 export function ItemListModal({
   open,
   conferenceId,
   currentItemId,
+  initialFilter = "all",
   onClose,
   onSelectItem,
 }: ItemListModalProps) {
-  const [filter, setFilter] = useState<FilterKey>("all");
+  const [filter, setFilter] = useState<ItemListFilterKey>(initialFilter);
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
   const [items, setItems] = useState<ConferenceItem[]>([]);
@@ -39,6 +49,13 @@ export function ItemListModal({
   const [error, setError] = useState<string | null>(null);
 
   const pageSize = 25;
+
+  useEffect(() => {
+    if (open) {
+      setFilter(initialFilter);
+      setPage(1);
+    }
+  }, [open, initialFilter]);
 
   useEffect(() => {
     if (!open) return;
@@ -53,6 +70,7 @@ export function ItemListModal({
           no_candidates_only: filter === "no_candidates" ? true : undefined,
           only_quoted: filter === "quoted" ? true : undefined,
           review_status: filter === "pending_revision" ? "PENDING_REVISION" : undefined,
+          incomplete_only: filter === "incomplete" ? true : undefined,
           q: query.trim() || undefined,
           page,
           page_size: pageSize,

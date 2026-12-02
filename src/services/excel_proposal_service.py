@@ -254,27 +254,21 @@ def build_anvisa_export_text(item: ConferenceItemEntity) -> str:
         return _build_reg_export_text(item, "Registro ANVISA")
     if dtype == SanitaryDecisionType.NOTIFIED.value:
         return _build_reg_export_text(item, "Notificação ANVISA")
-    if dtype in (
-        SanitaryDecisionType.EXEMPT.value,
-        SanitaryDecisionType.NOT_APPLICABLE.value,
-        SanitaryDecisionType.OTHER.value,
-    ):
-        prefixes = {
-            SanitaryDecisionType.EXEMPT.value: "Produto isento/dispensado de regularização sanitária",
-            SanitaryDecisionType.NOT_APPLICABLE.value: "Regularização como dispositivo médico não aplicável",
-            SanitaryDecisionType.OTHER.value: "Outra condição regulatória",
-        }
-        parts = [prefixes[dtype]]
-        if item.normative_act:
-            act = (
-                f"{item.normative_act} ({item.normative_article})"
-                if dtype == SanitaryDecisionType.EXEMPT.value and item.normative_article
-                else item.normative_act
-            )
-            parts.append(act)
-        if item.justification:
-            parts.append(item.justification)
-        return " - ".join(parts)
+    if dtype == SanitaryDecisionType.EXEMPT.value:
+        if item.normative_act and item.normative_act.strip():
+            act = item.normative_act.strip()
+            if item.normative_article and item.normative_article.strip():
+                act = f"{act} ({item.normative_article.strip()})"
+            return f"ISENTO — {act}"
+        return "ISENTO"
+    if dtype == SanitaryDecisionType.NOT_APPLICABLE.value:
+        return "NÃO APLICÁVEL"
+    if dtype == SanitaryDecisionType.OTHER.value:
+        if item.justification and item.justification.strip():
+            return item.justification.strip()
+        if item.normative_act and item.normative_act.strip():
+            return item.normative_act.strip()
+        return ""
     return "Pendente de conferência sanitária" if item.is_quoted else "Item não cotado"
 
 
@@ -380,6 +374,7 @@ def _write_summary_sheet(
 ) -> None:
     ws_summary = wb.create_sheet(title="Resumo_Conferencia")
     quoted = [i for i in items if i.is_quoted]
+    unquoted_count = len(items) - len(quoted)
     pending_count = sum(
         1 for i in quoted if i.decision_type == SanitaryDecisionType.PENDING.value
     )
@@ -393,12 +388,17 @@ def _write_summary_sheet(
         ("Itens cotados", str(len(quoted))),
         ("Itens cotados com decisão", str(len(quoted) - pending_count)),
         ("Itens cotados pendentes", str(pending_count)),
+        ("Itens não cotados", str(unquoted_count)),
         (
             "Status da exportação",
             (
                 "Conferência finalizada"
                 if is_complete
-                else "Exportação parcial - proposta incompleta (pendências identificadas)"
+                else (
+                    "Relatório completo (todos os itens cotados com decisão)"
+                    if pending_count == 0
+                    else f"Exportação parcial — {pending_count} itens cotados pendentes"
+                )
             ),
         ),
         (

@@ -98,6 +98,7 @@ class ConferenceItemEntity(Base):
         DateTime(timezone=True), nullable=True
     )
     base_change_alert: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_search_event_id: Mapped[str | None] = mapped_column(String, nullable=True)
     decided_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
@@ -139,6 +140,112 @@ class ConferenceItemCandidateEntity(Base):
     )
 
 
+class ConferenceSearchEventEntity(Base):
+    __tablename__ = "conference_search_events"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    conference_id: Mapped[str] = mapped_column(
+        String, ForeignKey("conferences.id", ondelete="CASCADE"), nullable=False
+    )
+    item_id: Mapped[str] = mapped_column(
+        String, ForeignKey("conference_items.id", ondelete="CASCADE"), nullable=False
+    )
+    search_origin: Mapped[str] = mapped_column(String, nullable=False)
+    algorithm_version: Mapped[str] = mapped_column(String, nullable=False)
+    search_status: Mapped[str] = mapped_column(String, nullable=False)
+    item_description_snapshot: Mapped[str] = mapped_column(Text, nullable=False)
+    item_brand_snapshot: Mapped[str | None] = mapped_column(String, nullable=True)
+    item_manufacturer_snapshot: Mapped[str | None] = mapped_column(
+        String, nullable=True
+    )
+    item_model_snapshot: Mapped[str | None] = mapped_column(String, nullable=True)
+    original_criteria_json: Mapped[str] = mapped_column(Text, nullable=False)
+    complementary_criteria_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    search_terms_used: Mapped[str | None] = mapped_column(Text, nullable=True)
+    base_dataset_key: Mapped[str | None] = mapped_column(String, nullable=True)
+    base_source_updated_at: Mapped[str | None] = mapped_column(String, nullable=True)
+    base_last_ingested_at: Mapped[str | None] = mapped_column(String, nullable=True)
+    total_found: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    stored_candidates_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0
+    )
+    results_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    search_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    searched_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class ConferenceDecisionEventEntity(Base):
+    __tablename__ = "conference_decision_events"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    conference_id: Mapped[str] = mapped_column(
+        String, ForeignKey("conferences.id", ondelete="CASCADE"), nullable=False
+    )
+    item_id: Mapped[str] = mapped_column(
+        String, ForeignKey("conference_items.id", ondelete="CASCADE"), nullable=False
+    )
+    event_sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    action_type: Mapped[str] = mapped_column(String, nullable=False)
+    supersedes_event_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    is_correction: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    item_description_snapshot: Mapped[str] = mapped_column(Text, nullable=False)
+    item_brand_snapshot: Mapped[str | None] = mapped_column(String, nullable=True)
+    item_model_snapshot: Mapped[str | None] = mapped_column(String, nullable=True)
+    search_event_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    search_origin: Mapped[str | None] = mapped_column(String, nullable=True)
+    decision_origin: Mapped[str] = mapped_column(String, nullable=False)
+    candidate_found: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
+    candidate_chosen: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
+    manual_registration: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
+    non_numbered_framing: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
+    decision_type: Mapped[str] = mapped_column(String, nullable=False)
+    decision_source: Mapped[str | None] = mapped_column(String, nullable=True)
+    review_status: Mapped[str] = mapped_column(String, nullable=False)
+    selected_candidate_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    selected_candidate_rank: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    selected_registration_number: Mapped[str | None] = mapped_column(
+        String, nullable=True
+    )
+    selected_process_number: Mapped[str | None] = mapped_column(String, nullable=True)
+    selected_commercial_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    selected_technical_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    selected_holder_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    selected_manufacturer_name: Mapped[str | None] = mapped_column(
+        String, nullable=True
+    )
+    selected_model: Mapped[str | None] = mapped_column(String, nullable=True)
+    match_evidences_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    manual_unverified: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
+    normative_act: Mapped[str | None] = mapped_column(String, nullable=True)
+    normative_article: Mapped[str | None] = mapped_column(String, nullable=True)
+    justification: Mapped[str | None] = mapped_column(Text, nullable=True)
+    supporting_link: Mapped[str | None] = mapped_column(Text, nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    custom_export_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    official_verified: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
+    official_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    base_source_updated_at: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 Index("ix_ci_conference_id", ConferenceItemEntity.conference_id)
 Index("ix_ci_search_status", ConferenceItemEntity.search_status)
 Index("ix_ci_review_status", ConferenceItemEntity.review_status)
@@ -149,4 +256,24 @@ Index(
     "ix_cic_rank",
     ConferenceItemCandidateEntity.item_id,
     ConferenceItemCandidateEntity.rank_order,
+)
+Index(
+    "ix_cse_conf_item",
+    ConferenceSearchEventEntity.conference_id,
+    ConferenceSearchEventEntity.item_id,
+)
+Index(
+    "ix_cse_item_searched_at",
+    ConferenceSearchEventEntity.item_id,
+    ConferenceSearchEventEntity.searched_at,
+)
+Index(
+    "ix_cde_conf_item",
+    ConferenceDecisionEventEntity.conference_id,
+    ConferenceDecisionEventEntity.item_id,
+)
+Index(
+    "ix_cde_item_seq",
+    ConferenceDecisionEventEntity.item_id,
+    ConferenceDecisionEventEntity.event_sequence,
 )

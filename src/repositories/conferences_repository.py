@@ -10,9 +10,11 @@ from src.core.models.conferences import (
     SanitaryDecisionType,
 )
 from src.infra.db.entities.conference_entity import (
+    ConferenceDecisionEventEntity,
     ConferenceEntity,
     ConferenceItemCandidateEntity,
     ConferenceItemEntity,
+    ConferenceSearchEventEntity,
 )
 from src.utils.normalizer import normalize_text
 
@@ -42,6 +44,34 @@ class ConferencesRepository:
 
     def get_conference(self, conference_id: str) -> Optional[ConferenceEntity]:
         return self.session.get(ConferenceEntity, conference_id)
+
+    def delete_conference(self, conference_id: str) -> None:
+        item_ids_subq = select(ConferenceItemEntity.id).where(
+            ConferenceItemEntity.conference_id == conference_id
+        )
+        self.session.execute(
+            delete(ConferenceDecisionEventEntity).where(
+                ConferenceDecisionEventEntity.conference_id == conference_id
+            )
+        )
+        self.session.execute(
+            delete(ConferenceSearchEventEntity).where(
+                ConferenceSearchEventEntity.conference_id == conference_id
+            )
+        )
+        self.session.execute(
+            delete(ConferenceItemCandidateEntity).where(
+                ConferenceItemCandidateEntity.item_id.in_(item_ids_subq)
+            )
+        )
+        self.session.execute(
+            delete(ConferenceItemEntity).where(
+                ConferenceItemEntity.conference_id == conference_id
+            )
+        )
+        self.session.execute(
+            delete(ConferenceEntity).where(ConferenceEntity.id == conference_id)
+        )
 
     def get_item(
         self, conference_id: str, item_id: str
@@ -80,6 +110,7 @@ class ConferencesRepository:
         pending_only: Optional[bool] = None,
         selected_only: Optional[bool] = None,
         no_candidates_only: Optional[bool] = None,
+        incomplete_only: Optional[bool] = None,
         query_text: Optional[str] = None,
     ) -> list:
         filters: list = [ConferenceItemEntity.conference_id == conference_id]
@@ -114,6 +145,8 @@ class ConferencesRepository:
             filters.append(
                 ConferenceItemEntity.search_status == ItemSearchStatus.NOT_FOUND.value
             )
+        if incomplete_only:
+            filters.append(ConferenceItemEntity.has_incomplete_data.is_(True))
         if query_text:
             norm = normalize_text(query_text)
             if norm:
@@ -143,6 +176,7 @@ class ConferencesRepository:
         pending_only: Optional[bool] = None,
         selected_only: Optional[bool] = None,
         no_candidates_only: Optional[bool] = None,
+        incomplete_only: Optional[bool] = None,
         query_text: Optional[str] = None,
         page: int = 1,
         page_size: int = 50,
@@ -157,6 +191,7 @@ class ConferencesRepository:
             pending_only=pending_only,
             selected_only=selected_only,
             no_candidates_only=no_candidates_only,
+            incomplete_only=incomplete_only,
             query_text=query_text,
         )
         total = (
@@ -234,13 +269,77 @@ class ConferencesRepository:
         if candidates:
             self.session.add_all(candidates)
 
+    def get_all_item_candidates(
+        self, item_id: str
+    ) -> list[ConferenceItemCandidateEntity]:
+        return list(
+            self.session.execute(
+                select(ConferenceItemCandidateEntity)
+                .where(ConferenceItemCandidateEntity.item_id == item_id)
+                .order_by(ConferenceItemCandidateEntity.rank_order)
+            )
+            .scalars()
+            .all()
+        )
+
+    def add_search_event(self, event: ConferenceSearchEventEntity) -> None:
+        self.session.add(event)
+
+    def get_search_event(
+        self, event_id: Optional[str]
+    ) -> Optional[ConferenceSearchEventEntity]:
+        if not event_id:
+            return None
+        return self.session.get(ConferenceSearchEventEntity, event_id)
+
+    def list_search_events(self, item_id: str) -> list[ConferenceSearchEventEntity]:
+        return list(
+            self.session.execute(
+                select(ConferenceSearchEventEntity)
+                .where(ConferenceSearchEventEntity.item_id == item_id)
+                .order_by(ConferenceSearchEventEntity.searched_at.asc())
+            )
+            .scalars()
+            .all()
+        )
+
+    def add_decision_event(self, event: ConferenceDecisionEventEntity) -> None:
+        self.session.add(event)
+
+    def get_latest_decision_event(
+        self, item_id: str
+    ) -> Optional[ConferenceDecisionEventEntity]:
+        return (
+            self.session.execute(
+                select(ConferenceDecisionEventEntity)
+                .where(ConferenceDecisionEventEntity.item_id == item_id)
+                .order_by(ConferenceDecisionEventEntity.event_sequence.desc())
+                .limit(1)
+            )
+            .scalars()
+            .first()
+        )
+
+    def list_decision_events(self, item_id: str) -> list[ConferenceDecisionEventEntity]:
+        return list(
+            self.session.execute(
+                select(ConferenceDecisionEventEntity)
+                .where(ConferenceDecisionEventEntity.item_id == item_id)
+                .order_by(ConferenceDecisionEventEntity.event_sequence.asc())
+            )
+            .scalars()
+            .all()
+        )
+
     def get_summary_counts(self, conference_id: str) -> dict:
         items = self.get_all_items(conference_id)
         by_search: dict[str, int] = {}
         by_review: dict[str, int] = {}
         by_decision: dict[str, int] = {}
+        by_decision_quoted: dict[str, int] = {}
         quoted_pending = 0
         quoted_decided = 0
+        unquoted_items = 0
         official_verified = 0
         base_alerts = 0
 
@@ -249,10 +348,15 @@ class ConferencesRepository:
             by_review[item.review_status] = by_review.get(item.review_status, 0) + 1
             by_decision[item.decision_type] = by_decision.get(item.decision_type, 0) + 1
             if item.is_quoted:
+                by_decision_quoted[item.decision_type] = (
+                    by_decision_quoted.get(item.decision_type, 0) + 1
+                )
                 if item.decision_type == SanitaryDecisionType.PENDING.value:
                     quoted_pending += 1
                 else:
                     quoted_decided += 1
+            else:
+                unquoted_items += 1
             if item.official_verified:
                 official_verified += 1
             if item.base_change_alert:
@@ -263,11 +367,13 @@ class ConferencesRepository:
             "quoted_items": quoted_pending + quoted_decided,
             "quoted_decided": quoted_decided,
             "quoted_pending": quoted_pending,
+            "unquoted_items": unquoted_items,
             "official_verified": official_verified,
             "base_change_alerts": base_alerts,
             "by_search_status": by_search,
             "by_review_status": by_review,
             "by_decision_type": by_decision,
+            "by_decision_type_quoted": by_decision_quoted,
         }
 
     def find_next_pending_item_id(

@@ -6,9 +6,11 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from src.infra.db.entities.conference_entity import (
+    ConferenceDecisionEventEntity,
     ConferenceEntity,
     ConferenceItemCandidateEntity,
     ConferenceItemEntity,
+    ConferenceSearchEventEntity,
 )
 from src.infra.db.entities.drug_entity import DrugEntity
 from src.infra.db.entities.medical_device_entity import (
@@ -127,12 +129,31 @@ def ensure_fts_index(engine) -> None:
         ensure_fts_triggers(conn)
 
 
+def ensure_conference_history_schema(engine) -> None:
+    if engine.dialect.name != "sqlite":
+        return
+    with engine.begin() as conn:
+        cols = {
+            row[1]
+            for row in conn.execute(
+                text("PRAGMA table_info(conference_items)")
+            ).fetchall()
+        }
+        if cols and "last_search_event_id" not in cols:
+            conn.execute(
+                text(
+                    "ALTER TABLE conference_items ADD COLUMN last_search_event_id VARCHAR"
+                )
+            )
+
+
 def create_tables() -> None:
     try:
         engine = get_engine()
 
         Base.metadata.create_all(engine)
         ensure_fts_index(engine)
+        ensure_conference_history_schema(engine)
         logger.debug("Database schema successfully created.")
 
     except SQLAlchemyError as exc:

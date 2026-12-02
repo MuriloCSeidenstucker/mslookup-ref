@@ -42,11 +42,11 @@ export function ComplementarySearchBox({
   }
 
   return (
-    <div className="rounded-xl border border-outline-variant/40 bg-surface-lowest">
+    <div className="rounded-xl border border-outline-variant bg-surface-lowest shadow-xs">
       <button
         type="button"
         onClick={() => setExpanded((prev) => !prev)}
-        className="flex w-full items-center justify-between px-4 py-3 text-left text-[13px] font-medium text-on-surface-variant transition-colors hover:bg-surface-low/50 hover:text-on-surface"
+        className="flex w-full items-center justify-between px-4 py-3 text-left text-[13px] font-medium text-on-surface-variant transition-colors hover:bg-surface-low hover:text-on-surface"
       >
         <span className="inline-flex items-center gap-2">
           <Search className="h-4 w-4 text-primary" />
@@ -58,7 +58,7 @@ export function ComplementarySearchBox({
       {expanded && (
         <form
           onSubmit={handleSubmit}
-          className="space-y-3 border-t border-surface-high px-4 py-4"
+          className="space-y-3 border-t border-outline-variant px-4 py-4"
         >
           <p className="text-[12px] text-on-surface-variant">
             Informe termos alternativos, marca, fabricante, modelo ou número de registro. Uma nova pesquisa atualiza os candidatos sem apagar decisões já salvas.

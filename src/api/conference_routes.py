@@ -10,11 +10,13 @@ from src.api.conference_schemas import (
     ConferenceItemSchema,
     ConferenceProgressSchema,
     ConferenceSchema,
+    DeleteConferenceResponseSchema,
     ItemDecisionRequestSchema,
     MarkPendingRevisionRequestSchema,
     ResearchItemRequestSchema,
     StartSearchRequestSchema,
     StartSearchResponseSchema,
+    UpdateConferenceRequestSchema,
     UpdateSearchSelectionRequestSchema,
     UpdateSearchSelectionResponseSchema,
 )
@@ -66,6 +68,22 @@ def get_conference(conference_id: str, service: ConferenceServiceDep):
     return service.get_conference(conference_id)
 
 
+@conferences_router.patch("/{conference_id}", response_model=ConferenceSchema)
+def rename_conference(
+    conference_id: str,
+    payload: UpdateConferenceRequestSchema,
+    service: ConferenceServiceDep,
+):
+    return service.rename_conference(conference_id, payload.name)
+
+
+@conferences_router.delete(
+    "/{conference_id}", response_model=DeleteConferenceResponseSchema
+)
+def delete_conference(conference_id: str, service: ConferenceServiceDep):
+    return service.delete_conference(conference_id)
+
+
 @conferences_router.get(
     "/{conference_id}/progress", response_model=ConferenceProgressSchema
 )
@@ -108,6 +126,7 @@ def list_conference_items(
         pending_only=filters.pending_only,
         selected_only=filters.selected_only,
         no_candidates_only=filters.no_candidates_only,
+        incomplete_only=filters.incomplete_only,
         query_text=filters.q,
         page=filters.page,
         page_size=filters.page_size,
@@ -157,6 +176,15 @@ def list_conference_item_candidates(
     )
 
 
+@conferences_router.get("/{conference_id}/items/{item_id}/history")
+def get_conference_item_history(
+    conference_id: str,
+    item_id: str,
+    service: ConferenceServiceDep,
+):
+    return service.get_item_history(conference_id, item_id)
+
+
 @conferences_router.post(
     "/{conference_id}/items/{item_id}/research",
     response_model=ConferenceItemSchema,
@@ -201,6 +229,8 @@ def set_conference_item_decision(
             candidate_id=payload.candidate_id,
             registration_number=payload.registration_number,
             model=payload.model,
+            manufacturer_name=payload.manufacturer_name,
+            holder_name=payload.holder_name,
             normative_act=payload.normative_act,
             normative_article=payload.normative_article,
             justification=payload.justification,
@@ -261,8 +291,11 @@ def export_conference(
         only_quoted=only_quoted,
         require_complete=require_complete,
     )
+    safe_filename = (
+        filename.encode("ascii", "ignore").decode("ascii") or "conferencia.xlsx"
+    )
     return Response(
         content=content,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={"Content-Disposition": f'attachment; filename="{safe_filename}"'},
     )

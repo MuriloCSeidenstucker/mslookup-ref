@@ -187,9 +187,11 @@ Retorna os detalhes de um registro específico (`MedicalDeviceGroupSchema`, `200
 }
 ```
 
-### 5.2 Listagem, Detalhe e Progresso Assíncrono
+### 5.2 Listagem, Detalhe, Gestão e Progresso Assíncrono
 - **`GET /conferences/`** -> `list[ConferenceSchema]` (sem `summary`, ordenado por data decrescente).
-- **`GET /conferences/{conference_id}`** -> `ConferenceSchema` com `summary` completo.
+- **`GET /conferences/{conference_id}`** -> `ConferenceSchema` com `summary` completo (`unquoted_items` e `by_decision_type_quoted` inclusos).
+- **`PATCH /conferences/{conference_id}`** -> `ConferenceSchema` (renomeia conferência via `{"name": "..."}`).
+- **`DELETE /conferences/{conference_id}`** -> `{"deleted": true, "id": "..."}` (remove conferência e itens em cascata).
 - **`GET /conferences/{conference_id}/progress`** -> `ConferenceProgressSchema` (para polling não bloqueante durante pesquisa em lote):
 
 ```json
@@ -243,11 +245,12 @@ Retorna os detalhes de um registro específico (`MedicalDeviceGroupSchema`, `200
     - `search_status`: `AWAITING_SEARCH | SEARCHING | CANDIDATES_AVAILABLE | INSUFFICIENT_MATCH | NOT_FOUND | SEARCH_ERROR`
     - `review_status`: `AWAITING_REVIEW | DECISION_RECORDED | OFFICIAL_VERIFIED | PENDING_REVISION`
     - `decision_type`: `PENDING | REGISTERED | NOTIFIED | EXEMPT | NOT_APPLICABLE | OTHER`
-    - `only_quoted`, `only_selected_for_search`, `pending_only`, `selected_only`, `no_candidates_only` (`bool`)
+    - `only_quoted`, `only_selected_for_search`, `pending_only`, `selected_only`, `no_candidates_only`, `incomplete_only` (`bool`)
     - `q` (`string`): busca em descrição, marca ofertada, número do item ou registro selecionado
     - `page` (`>= 1`, padrão `1`), `page_size` (`1..200`, padrão `50`)
   - **Resposta:** `{"total": 320, "page": 1, "page_size": 50, "count": 50, "items": [ConferenceItemSchema, ...]}`
 - **`GET /conferences/{conference_id}/items/{item_id}`** -> `ConferenceItemSchema` (inclui `export_preview_text` e `next_pending_item_id`).
+- **`GET /conferences/{conference_id}/items/{item_id}/history`** -> histórico de eventos de busca (`search_events`) e decisão (`decision_events`) do item.
 
 ### 5.5 Candidatos e Pesquisa Complementar do Item
 - **`GET /conferences/{conference_id}/items/{item_id}/candidates`** (`CandidateListResponseSchema`):

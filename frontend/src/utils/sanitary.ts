@@ -66,23 +66,18 @@ export function buildExportPreviewText(input: PreviewInput): string {
   }
 
   if (input.decision_type === "EXEMPT") {
-    const parts = ["Produto isento/dispensado de regularização sanitária"];
-    if (act) parts.push(article ? `${act} (${article})` : act);
-    if (justification) parts.push(justification);
-    return parts.join(" - ");
+    if (act) {
+      return `ISENTO — ${article ? `${act} (${article})` : act}`;
+    }
+    return "ISENTO";
   }
 
   if (input.decision_type === "NOT_APPLICABLE") {
-    const parts = ["Regularização como dispositivo médico não aplicável"];
-    if (justification) parts.push(justification);
-    return parts.join(" - ");
+    return "NÃO APLICÁVEL";
   }
 
   if (input.decision_type === "OTHER") {
-    const parts = ["Outra condição regulatória"];
-    if (act) parts.push(act);
-    if (justification) parts.push(justification);
-    return parts.join(" - ");
+    return justification || act || "";
   }
 
   return input.is_quoted === false ? "Item não cotado" : "Pendente de conferência sanitária";

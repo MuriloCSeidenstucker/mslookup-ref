@@ -18,6 +18,7 @@ export interface ListItemsFilters {
   pending_only?: boolean;
   selected_only?: boolean;
   no_candidates_only?: boolean;
+  incomplete_only?: boolean;
   q?: string;
   page?: number;
   page_size?: number;
@@ -29,6 +30,21 @@ export function listConferences(): Promise<Conference[]> {
 
 export function getConference(conferenceId: string): Promise<Conference> {
   return apiRequest<Conference>(`/conferences/${encodeURIComponent(conferenceId)}`);
+}
+
+export function renameConference(conferenceId: string, name: string): Promise<Conference> {
+  return apiJson<Conference>(`/conferences/${encodeURIComponent(conferenceId)}`, "PATCH", {
+    name,
+  });
+}
+
+export function deleteConference(
+  conferenceId: string,
+): Promise<{ deleted: boolean; id: string }> {
+  return apiJson<{ deleted: boolean; id: string }>(
+    `/conferences/${encodeURIComponent(conferenceId)}`,
+    "DELETE",
+  );
 }
 
 export function getConferenceProgress(conferenceId: string): Promise<ConferenceProgress> {

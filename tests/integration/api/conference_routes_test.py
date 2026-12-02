@@ -8,7 +8,10 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from src.infra.db.entities.drug_entity import DrugEntity
-from src.infra.db.entities.medical_device_entity import MedicalDeviceEntity
+from src.infra.db.entities.medical_device_entity import (
+    IngestionMetadataEntity,
+    MedicalDeviceEntity,
+)
 from src.infra.db.settings.base import Base
 from src.main import app
 from src.services.conference_service import ConferenceService, DecisionPayload
@@ -190,14 +193,28 @@ def test_full_conference_workflow_and_sanitary_decisions(
     assert dec1.json()["selected_registration_number"] == "10237610014"
     assert dec1.json()["next_pending_item_id"] == items_by_num["2"]["id"]
 
-    bad_exempt = client.put(
+    exempt_with_rdc_only = client.put(
         f"/conferences/{conf_id}/items/{items_by_num['2']['id']}/decision",
         json={
             "decision_type": "EXEMPT",
             "normative_act": "RDC 751/2022",
         },
     )
-    assert bad_exempt.status_code == 400
+    assert exempt_with_rdc_only.status_code == 200
+    assert exempt_with_rdc_only.json()["export_preview_text"] == "ISENTO — RDC 751/2022"
+
+    exempt_no_just = client.put(
+        f"/conferences/{conf_id}/items/{items_by_num['2']['id']}/decision",
+        json={"decision_type": "EXEMPT"},
+    )
+    assert exempt_no_just.status_code == 200
+    assert exempt_no_just.json()["export_preview_text"] == "ISENTO"
+
+    bad_other = client.put(
+        f"/conferences/{conf_id}/items/{items_by_num['2']['id']}/decision",
+        json={"decision_type": "OTHER"},
+    )
+    assert bad_other.status_code == 400
 
     dec2 = client.put(
         f"/conferences/{conf_id}/items/{items_by_num['2']['id']}/decision",
@@ -230,7 +247,15 @@ def test_full_conference_workflow_and_sanitary_decisions(
 
     blocked_fin = client.post(f"/conferences/{conf_id}/finalize")
     assert blocked_fin.status_code == 400
-    assert "5" in blocked_fin.json()["errors"][0]["detail"]
+    assert (
+        "Existem 1 itens cotados pendentes" in blocked_fin.json()["errors"][0]["detail"]
+    )
+
+    partial_export_even_with_flag = client.get(
+        f"/conferences/{conf_id}/export?require_complete=true"
+    )
+    assert partial_export_even_with_flag.status_code == 200
+    assert client.get(f"/conferences/{conf_id}").json()["status"] == "IN_REVIEW"
 
     partial_export = client.get(f"/conferences/{conf_id}/export")
     assert partial_export.status_code == 200
@@ -240,6 +265,13 @@ def test_full_conference_workflow_and_sanitary_decisions(
         "Exportação parcial" in str(ws_sum_p.cell(r, 2).value)
         for r in range(1, ws_sum_p.max_row + 1)
     )
+
+    conf_summary = client.get(f"/conferences/{conf_id}").json()["summary"]
+    assert conf_summary["quoted_items"] == 4
+    assert conf_summary["unquoted_items"] == 1
+    assert conf_summary["quoted_decided"] == 3
+    assert conf_summary["quoted_pending"] == 1
+    assert sum(conf_summary["by_decision_type_quoted"].values()) == 4
 
     dec5 = client.put(
         f"/conferences/{conf_id}/items/{items_by_num['5']['id']}/decision",
@@ -339,7 +371,6 @@ def test_persistence_across_engine_restart(tmp_path: Path):
             item_id,
             DecisionPayload(
                 decision_type="NOT_APPLICABLE",
-                justification="Item de uso administrativo fora do escopo sanitário.",
             ),
         )
     engine1.dispose()
@@ -351,5 +382,393 @@ def test_persistence_across_engine_restart(tmp_path: Path):
         reloaded_item = service2.get_item(conf_id, item_id)
         assert reloaded["name"] == "Teste Restart"
         assert reloaded_item["decision_type"] == "NOT_APPLICABLE"
-        assert "administrativo" in reloaded_item["justification"]
+        assert reloaded_item["export_preview_text"] == "NÃO APLICÁVEL"
     engine2.dispose()
+
+
+def test_repeated_and_all_pending_exports_and_incomplete_filter(
+    client: TestClient,
+):
+    xlsx = _excel_bytes(
+        [
+            [1, "ITEM COMPLETO", "UN", 10, "MARCA A", "5,00"],
+            [2, "ITEM INCOMPLETO", "UN", 10, "MARCA B", ""],
+            [3, "ITEM NAO COTADO", "UN", 10, "", ""],
+        ]
+    )
+    conf = client.post(
+        "/conferences/import",
+        data={"name": "PP 058/2026 — Exportações Repetidas"},
+        files={
+            "file": (
+                "exp.xlsx",
+                xlsx,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+    ).json()
+    conf_id = conf["id"]
+    assert conf["incomplete_items"] == 1
+    assert conf["summary"]["quoted_items"] == 2
+    assert conf["summary"]["unquoted_items"] == 1
+    assert conf["summary"]["quoted_pending"] == 2
+    assert conf["summary"]["by_decision_type_quoted"] == {"PENDING": 2}
+
+    inc = client.get(f"/conferences/{conf_id}/items?incomplete_only=true").json()
+    assert inc["total"] == 1
+    assert inc["items"][0]["item_number"] == "2"
+
+    exp_all_pending_1 = client.get(f"/conferences/{conf_id}/export")
+    exp_all_pending_2 = client.get(f"/conferences/{conf_id}/export?only_quoted=true")
+    assert exp_all_pending_1.status_code == 200
+    assert exp_all_pending_2.status_code == 200
+    assert client.get(f"/conferences/{conf_id}").json()["status"] == "IMPORTED"
+
+    wb1 = load_workbook(io.BytesIO(exp_all_pending_1.content))
+    assert wb1["Proposta_Conferida"].max_row == 4
+    wb2 = load_workbook(io.BytesIO(exp_all_pending_2.content))
+    assert wb2["Proposta_Conferida"].max_row == 3
+
+
+def test_search_and_decision_history_preservation_and_non_destructive_migration(
+    client: TestClient,
+    db: Session,
+    tmp_path,
+):
+    _seed_devices_and_drug(db)
+    db.add(
+        IngestionMetadataEntity(
+            dataset_key="medical_devices",
+            source_url="https://dados.anvisa.gov.br/dados/TA_PRODUTO_SAUDE_SITE.csv",
+            source_updated_at="11/30/2026 19:00:00",
+            row_count=2,
+            distinct_registrations=2,
+        )
+    )
+    db.commit()
+
+    xlsx = _excel_bytes(
+        [
+            [
+                1,
+                "PINCA ANATOMICA 14CM",
+                "UN",
+                100,
+                "KOLPLAST",
+                "1,50",
+            ],
+            [2, "ALGODAO HIDROFILO 500G", "PCT", 10, "CREMER", "8,00"],
+        ]
+    )
+    conf = client.post(
+        "/conferences/import",
+        data={"name": "Teste Historico"},
+        files={
+            "file": (
+                "hist.xlsx",
+                xlsx,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+    ).json()
+    conf_id = conf["id"]
+    items = client.get(f"/conferences/{conf_id}/items").json()["items"]
+    item1_id = items[0]["id"]
+    item2_id = items[1]["id"]
+
+    batch = client.post(
+        f"/conferences/{conf_id}/search",
+        json={"only_selected": True, "run_async": False},
+    )
+    assert batch.status_code == 200
+
+    cands_auto = client.get(
+        f"/conferences/{conf_id}/items/{item1_id}/candidates"
+    ).json()["candidates"]
+    assert len(cands_auto) == 1
+    auto_cand_id = cands_auto[0]["id"]
+
+    dec_auto = client.put(
+        f"/conferences/{conf_id}/items/{item1_id}/decision",
+        json={"decision_type": "REGISTERED", "candidate_id": auto_cand_id},
+    )
+    assert dec_auto.status_code == 200
+
+    res_comp = client.post(
+        f"/conferences/{conf_id}/items/{item1_id}/research",
+        json={"commercial_name": "FIXADOR POLAR FIX"},
+    )
+    assert res_comp.status_code == 200
+    cands_comp = client.get(
+        f"/conferences/{conf_id}/items/{item1_id}/candidates"
+    ).json()["candidates"]
+    assert len(cands_comp) == 1
+    comp_cand_id = cands_comp[0]["id"]
+    assert comp_cand_id != auto_cand_id
+
+    dec_comp = client.put(
+        f"/conferences/{conf_id}/items/{item1_id}/decision",
+        json={
+            "decision_type": "NOTIFIED",
+            "candidate_id": comp_cand_id,
+            "official_verified": True,
+        },
+    )
+    assert dec_comp.status_code == 200
+
+    dec_manual = client.put(
+        f"/conferences/{conf_id}/items/{item1_id}/decision",
+        json={"decision_type": "REGISTERED", "registration_number": "99999999999"},
+    )
+    assert dec_manual.status_code == 200
+
+    dec_exempt = client.put(
+        f"/conferences/{conf_id}/items/{item1_id}/decision",
+        json={"decision_type": "EXEMPT", "normative_act": "RDC 751/2022"},
+    )
+    assert dec_exempt.status_code == 200
+
+    cleared = client.delete(f"/conferences/{conf_id}/items/{item1_id}/decision")
+    assert cleared.status_code == 200
+
+    hist = client.get(f"/conferences/{conf_id}/items/{item1_id}/history").json()
+    search_events = hist["search_events"]
+    decision_events = hist["decision_events"]
+
+    assert len(search_events) == 2
+    assert search_events[0]["search_origin"] == "BATCH_AUTO"
+    assert search_events[0]["algorithm_version"] == "medical_devices_waterfall_v1"
+    assert search_events[0]["base_source_updated_at"] == "11/30/2026 19:00:00"
+    assert search_events[0]["results"][0]["registration_number"] == "10237610014"
+    assert search_events[0]["results"][0]["rank_order"] == 1
+    assert search_events[1]["search_origin"] == "COMPLEMENTARY_SEARCH"
+    assert search_events[1]["algorithm_version"] == "medical_devices_criteria_v1"
+    assert (
+        search_events[1]["complementary_criteria"]["commercial_name"]
+        == "FIXADOR POLAR FIX"
+    )
+    assert search_events[1]["results"][0]["registration_number"] == "08003400137"
+
+    assert len(decision_events) == 5
+    assert [e["event_sequence"] for e in decision_events] == [1, 2, 3, 4, 5]
+
+    e1, e2, e3, e4, e5 = decision_events
+    assert e1["decision_origin"] == "AUTO_CANDIDATE"
+    assert e1["candidate_found"] is True
+    assert e1["candidate_chosen"] is True
+    assert e1["manual_registration"] is False
+    assert e1["non_numbered_framing"] is False
+    assert e1["selected_candidate_rank"] == 1
+    assert e1["selected_registration_number"] == "10237610014"
+    assert e1["official_verified"] is False
+    assert e1["is_correction"] is False
+    assert e1["search_event_id"] == search_events[0]["id"]
+
+    assert e2["decision_origin"] == "COMPLEMENTARY_CANDIDATE"
+    assert e2["candidate_chosen"] is True
+    assert e2["selected_candidate_rank"] == 1
+    assert e2["selected_registration_number"] == "08003400137"
+    assert e2["official_verified"] is True
+    assert e2["is_correction"] is True
+    assert e2["supersedes_event_id"] == e1["id"]
+    assert e2["search_event_id"] == search_events[1]["id"]
+
+    assert e3["decision_origin"] == "MANUAL_REGISTRATION"
+    assert e3["candidate_chosen"] is False
+    assert e3["manual_registration"] is True
+    assert e3["manual_unverified"] is True
+    assert e3["is_correction"] is True
+    assert e3["supersedes_event_id"] == e2["id"]
+
+    assert e4["decision_origin"] == "MANUAL_NON_NUMBERED"
+    assert e4["non_numbered_framing"] is True
+    assert e4["manual_registration"] is False
+    assert e4["is_correction"] is True
+    assert e4["supersedes_event_id"] == e3["id"]
+
+    assert e5["action_type"] == "CLEAR_DECISION"
+    assert e5["decision_origin"] == "CLEAR_TO_PENDING"
+    assert e5["decision_type"] == "PENDING"
+    assert e5["is_correction"] is True
+    assert e5["supersedes_event_id"] == e4["id"]
+
+    dec2 = client.put(
+        f"/conferences/{conf_id}/items/{item2_id}/decision",
+        json={"decision_type": "NOT_APPLICABLE"},
+    )
+    assert dec2.status_code == 200
+    hist2 = client.get(f"/conferences/{conf_id}/items/{item2_id}/history").json()
+    assert len(hist2["decision_events"]) == 1
+    assert hist2["decision_events"][0]["decision_origin"] == "MANUAL_NON_NUMBERED"
+    assert hist2["decision_events"][0]["candidate_found"] is False
+
+    from sqlalchemy import create_engine, text
+
+    from src.infra.db.settings.create_tables import ensure_conference_history_schema
+
+    legacy_db = tmp_path / "legacy.db"
+    eng = create_engine(f"sqlite:///{legacy_db}")
+    with eng.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE conference_items (id VARCHAR PRIMARY KEY, description TEXT)"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO conference_items (id, description) VALUES ('i1', 'TESTE')"
+            )
+        )
+    ensure_conference_history_schema(eng)
+    with eng.connect() as conn:
+        cols = {
+            r[1]
+            for r in conn.execute(
+                text("PRAGMA table_info(conference_items)")
+            ).fetchall()
+        }
+        row = conn.execute(
+            text("SELECT id, description, last_search_event_id FROM conference_items")
+        ).fetchone()
+    assert "last_search_event_id" in cols
+    assert row == ("i1", "TESTE", None)
+    eng.dispose()
+
+
+def test_rename_and_transactional_delete_conference(
+    client: TestClient,
+    db: Session,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from sqlalchemy import func, select
+
+    from src.infra.db.entities.conference_entity import (
+        ConferenceDecisionEventEntity,
+        ConferenceEntity,
+        ConferenceItemCandidateEntity,
+        ConferenceItemEntity,
+        ConferenceSearchEventEntity,
+    )
+    from src.infra.db.entities.drug_entity import DrugEntity
+    from src.infra.db.entities.medical_device_entity import MedicalDeviceEntity
+
+    _seed_devices_and_drug(db)
+
+    xlsx = _excel_bytes(
+        [
+            [1, "PINCA ANATOMICA 14CM", "UN", 10, "KOLPLAST", "18,50"],
+        ]
+    )
+    conf1 = client.post(
+        "/conferences/import",
+        data={"name": "Conferencia Teste Exclusao"},
+        files={
+            "file": (
+                "c1.xlsx",
+                xlsx,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+    ).json()
+    conf2 = client.post(
+        "/conferences/import",
+        data={"name": "Conferencia Preservada"},
+        files={
+            "file": (
+                "c2.xlsx",
+                xlsx,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+    ).json()
+    c1_id = conf1["id"]
+    c2_id = conf2["id"]
+
+    assert (
+        client.post(
+            f"/conferences/{c1_id}/search",
+            json={"only_selected": True, "run_async": False},
+        ).status_code
+        == 200
+    )
+    item1_id = client.get(f"/conferences/{c1_id}/items").json()["items"][0]["id"]
+    cand_id = client.get(f"/conferences/{c1_id}/items/{item1_id}/candidates").json()[
+        "candidates"
+    ][0]["id"]
+    assert (
+        client.put(
+            f"/conferences/{c1_id}/items/{item1_id}/decision",
+            json={"decision_type": "REGISTERED", "candidate_id": cand_id},
+        ).status_code
+        == 200
+    )
+
+    bad_rename = client.patch(f"/conferences/{c1_id}", json={"name": "   "})
+    assert bad_rename.status_code == 400
+
+    renamed = client.patch(
+        f"/conferences/{c1_id}",
+        json={"name": "Conferencia Teste Renomeada"},
+    )
+    assert renamed.status_code == 200
+    assert renamed.json()["name"] == "Conferencia Teste Renomeada"
+
+    def fail_commit(_self):
+        raise RuntimeError("Simulated commit failure")
+
+    monkeypatch.setattr(Session, "commit", fail_commit)
+    with pytest.raises(RuntimeError, match="Simulated commit failure"):
+        client.delete(f"/conferences/{c1_id}")
+    monkeypatch.undo()
+    db.expire_all()
+
+    assert client.get(f"/conferences/{c1_id}").status_code == 200
+
+    deleted = client.delete(f"/conferences/{c1_id}")
+    assert deleted.status_code == 200
+    assert deleted.json() == {"deleted": True, "id": c1_id}
+
+    assert client.get(f"/conferences/{c1_id}").status_code == 404
+    listed_ids = {c["id"] for c in client.get("/conferences/").json()}
+    assert listed_ids == {c2_id}
+
+    assert (
+        db.execute(
+            select(func.count(ConferenceEntity.id)).where(ConferenceEntity.id == c1_id)
+        ).scalar()
+        == 0
+    )
+    assert (
+        db.execute(
+            select(func.count(ConferenceItemEntity.id)).where(
+                ConferenceItemEntity.conference_id == c1_id
+            )
+        ).scalar()
+        == 0
+    )
+    assert (
+        db.execute(
+            select(func.count(ConferenceItemCandidateEntity.id)).where(
+                ConferenceItemCandidateEntity.item_id == item1_id
+            )
+        ).scalar()
+        == 0
+    )
+    assert (
+        db.execute(
+            select(func.count(ConferenceSearchEventEntity.id)).where(
+                ConferenceSearchEventEntity.conference_id == c1_id
+            )
+        ).scalar()
+        == 0
+    )
+    assert (
+        db.execute(
+            select(func.count(ConferenceDecisionEventEntity.id)).where(
+                ConferenceDecisionEventEntity.conference_id == c1_id
+            )
+        ).scalar()
+        == 0
+    )
+    assert db.execute(select(func.count(MedicalDeviceEntity.id))).scalar() == 2
+    assert db.execute(select(func.count(DrugEntity.id))).scalar() == 1

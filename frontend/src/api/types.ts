@@ -29,11 +29,13 @@ export interface ConferenceSummaryCounts {
   quoted_items: number;
   quoted_decided: number;
   quoted_pending: number;
+  unquoted_items?: number;
   official_verified: number;
   base_change_alerts: number;
   by_search_status: Record<string, number>;
   by_review_status: Record<string, number>;
   by_decision_type: Record<string, number>;
+  by_decision_type_quoted?: Record<string, number>;
 }
 
 export interface Conference {
@@ -165,6 +167,8 @@ export interface ItemDecisionRequest {
   candidate_id?: string | null;
   registration_number?: string | null;
   model?: string | null;
+  manufacturer_name?: string | null;
+  holder_name?: string | null;
   normative_act?: string | null;
   normative_article?: string | null;
   justification?: string | null;

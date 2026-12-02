@@ -5,7 +5,6 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
-  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -38,23 +37,13 @@ import type {
 } from "../api/types";
 import { CandidateCard } from "../components/CandidateCard";
 import { ComplementarySearchBox } from "../components/ComplementarySearchBox";
-import { ItemListModal } from "../components/ItemListModal";
+import { ItemListModal, type ItemListFilterKey } from "../components/ItemListModal";
 import { ManualDecisionModal } from "../components/ManualDecisionModal";
 import {
-  buildExportPreviewText,
   DECISION_TYPE_LABELS,
   REVIEW_STATUS_LABELS,
   SEARCH_STATUS_LABELS,
 } from "../utils/sanitary";
-
-interface CandidateDraft {
-  candidate: Candidate;
-  decisionType: "REGISTERED" | "NOTIFIED";
-  model: string;
-  notes: string;
-  customExportText: string;
-  officialVerified: boolean;
-}
 
 export function ConferenceWorkspacePage() {
   const { conferenceId } = useParams<{ conferenceId: string }>();
@@ -72,7 +61,6 @@ export function ConferenceWorkspacePage() {
   const [candidatePage, setCandidatePage] = useState(1);
   const [loadingMoreCandidates, setLoadingMoreCandidates] = useState(false);
 
-  const [draft, setDraft] = useState<CandidateDraft | null>(null);
   const [showSecondaryDetails, setShowSecondaryDetails] = useState(false);
 
   const [loadingPage, setLoadingPage] = useState(true);
@@ -85,25 +73,15 @@ export function ConferenceWorkspacePage() {
   const [actionNotice, setActionNotice] = useState<string | null>(null);
 
   const [itemListOpen, setItemListOpen] = useState(false);
+  const [itemListInitialFilter, setItemListInitialFilter] =
+    useState<ItemListFilterKey>("all");
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [manualModalError, setManualModalError] = useState<string | null>(null);
 
   const currentItemRef = useRef<ConferenceItem | null>(null);
   currentItemRef.current = currentItem;
   const selectionEpochRef = useRef(0);
-
-  const isDirty = draft !== null;
-
-  useEffect(() => {
-    function handleBeforeUnload(e: BeforeUnloadEvent) {
-      if (isDirty) {
-        e.preventDefault();
-        e.returnValue = "";
-      }
-    }
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [isDirty]);
+  const savingRef = useRef(false);
 
   const loadCandidatesForItem = useCallback(
     async (confId: string, itemId: string, page = 1, append = false) => {
@@ -131,18 +109,10 @@ export function ConferenceWorkspacePage() {
   );
 
   const selectAndLoadItem = useCallback(
-    async (confId: string, itemId: string, skipDirtyConfirm = false) => {
-      if (!skipDirtyConfirm && isDirty) {
-        const confirmed = window.confirm(
-          "Há uma seleção não salva neste item. Deseja sair sem salvar?",
-        );
-        if (!confirmed) return;
-      }
-
+    async (confId: string, itemId: string) => {
       selectionEpochRef.current += 1;
       const epoch = selectionEpochRef.current;
 
-      setDraft(null);
       setSaveError(null);
       setActionNotice(null);
       setShowSecondaryDetails(false);
@@ -166,7 +136,7 @@ export function ConferenceWorkspacePage() {
         );
       }
     },
-    [isDirty, loadCandidatesForItem, setSearchParams],
+    [loadCandidatesForItem, setSearchParams],
   );
 
   const loadConferenceInitial = useCallback(async () => {
@@ -186,6 +156,12 @@ export function ConferenceWorkspacePage() {
 
       if (selectionEpochRef.current !== epoch) {
         return;
+      }
+
+      const listParam = searchParams.get("list");
+      if (listParam === "pending" || listParam === "incomplete") {
+        setItemListInitialFilter(listParam);
+        setItemListOpen(true);
       }
 
       if (allItems.length === 0) {
@@ -222,7 +198,6 @@ export function ConferenceWorkspacePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conferenceId]);
 
-  // Poll real batch progress while search_running is active
   useEffect(() => {
     if (!conferenceId || !progress?.search_running) return;
     const timer = window.setInterval(async () => {
@@ -280,28 +255,6 @@ export function ConferenceWorkspacePage() {
     return null;
   }, [orderedItems, currentIndex]);
 
-  function handleSelectCandidate(candidate: Candidate) {
-    if (!currentItem) return;
-    setSaveError(null);
-    setActionNotice(null);
-    const defaultType: "REGISTERED" | "NOTIFIED" =
-      currentItem.decision_type === "NOTIFIED" ? "NOTIFIED" : "REGISTERED";
-    setDraft({
-      candidate,
-      decisionType: defaultType,
-      model:
-        currentItem.selected_candidate_id === candidate.id
-          ? currentItem.selected_model || candidate.models[0] || ""
-          : candidate.models[0] || "",
-      notes: currentItem.notes || "",
-      customExportText: currentItem.custom_export_text || "",
-      officialVerified:
-        currentItem.selected_candidate_id === candidate.id
-          ? currentItem.official_verified
-          : false,
-    });
-  }
-
   async function refreshProgressAndSyncItem(updatedItem: ConferenceItem) {
     setCurrentItem(updatedItem);
     setOrderedItems((prev) =>
@@ -313,53 +266,51 @@ export function ConferenceWorkspacePage() {
     }
   }
 
-  async function handleSaveCandidateDraft(advanceAfter: boolean) {
-    if (!conferenceId || !currentItem || !draft) return;
+  async function handleSelectAndAdvance(
+    candidate: Candidate,
+    decisionType: "REGISTERED" | "NOTIFIED",
+  ) {
+    if (!conferenceId || !currentItem || savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     setSaveError(null);
     setActionNotice(null);
     try {
       const updated = await saveItemDecision(conferenceId, currentItem.id, {
-        decision_type: draft.decisionType,
-        candidate_id: draft.candidate.id,
-        model: draft.model.trim() || null,
-        notes: draft.notes.trim() || null,
-        custom_export_text: draft.customExportText.trim() || null,
-        official_verified: draft.officialVerified,
+        decision_type: decisionType,
+        candidate_id: candidate.id,
+        model: candidate.models[0] || null,
+        official_verified: false,
       });
-      setDraft(null);
       await refreshProgressAndSyncItem(updated);
 
-      if (advanceAfter) {
-        const targetNextId =
-          updated.next_pending_item_id || nextPendingItem?.id || nextItem?.id || null;
-        if (targetNextId && targetNextId !== updated.id) {
-          await selectAndLoadItem(conferenceId, targetNextId, true);
-          return;
-        }
-        setActionNotice("Decisão salva. Não há outros itens pendentes na sequência.");
-      } else {
-        setActionNotice("Decisão salva com sucesso.");
+      const targetNextId =
+        updated.next_pending_item_id || nextPendingItem?.id || nextItem?.id || null;
+      if (targetNextId && targetNextId !== updated.id) {
+        await selectAndLoadItem(conferenceId, targetNextId);
+        return;
       }
+      setActionNotice("Decisão salva. Não há outros itens pendentes na sequência.");
     } catch (err) {
       setSaveError(
         err instanceof Error
           ? err.message
-          : "Falha ao salvar a decisão. Suas alterações foram preservadas.",
+          : "Falha ao salvar a decisão. Tente novamente.",
       );
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
 
   async function handleSaveManualDecision(payload: ItemDecisionRequest) {
-    if (!conferenceId || !currentItem) return;
+    if (!conferenceId || !currentItem || savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     setManualModalError(null);
     setActionNotice(null);
     try {
       const updated = await saveItemDecision(conferenceId, currentItem.id, payload);
-      setDraft(null);
       setManualModalOpen(false);
       await refreshProgressAndSyncItem(updated);
       setActionNotice("Decisão manual salva com sucesso.");
@@ -370,50 +321,47 @@ export function ConferenceWorkspacePage() {
           : "Falha ao salvar decisão manual. Os dados preenchidos foram mantidos.",
       );
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
 
   async function handleSkipItem() {
-    if (!conferenceId || !currentItem) return;
-    if (isDirty) {
-      const confirmed = window.confirm(
-        "Há alterações não salvas neste item. Deseja pular mesmo assim?",
-      );
-      if (!confirmed) return;
-    }
+    if (!conferenceId || !currentItem || savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     setSaveError(null);
     try {
       const updated = await markItemPendingRevision(conferenceId, currentItem.id);
-      setDraft(null);
       await refreshProgressAndSyncItem(updated);
       const targetId = updated.next_pending_item_id || nextItem?.id || null;
       if (targetId && targetId !== updated.id) {
-        await selectAndLoadItem(conferenceId, targetId, true);
+        await selectAndLoadItem(conferenceId, targetId);
       } else {
         setActionNotice("Item marcado como pendente de revisão.");
       }
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : "Erro ao pular item.");
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
 
   async function handleClearDecision() {
-    if (!conferenceId || !currentItem) return;
+    if (!conferenceId || !currentItem || savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     setSaveError(null);
     setActionNotice(null);
     try {
       const updated = await clearItemDecision(conferenceId, currentItem.id);
-      setDraft(null);
       await refreshProgressAndSyncItem(updated);
       setActionNotice("Decisão removida. Item retornou para pendente.");
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : "Erro ao limpar decisão.");
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
@@ -437,7 +385,6 @@ export function ConferenceWorkspacePage() {
     }
   }
 
-  // Effective completion progress (separate from sequence position)
   const summary = progress?.summary;
   const totalDenominator =
     summary && summary.quoted_items > 0
@@ -456,38 +403,19 @@ export function ConferenceWorkspacePage() {
       currentItem?.extra_commercial_code,
   );
 
-  const previewDraftText = draft
-    ? buildExportPreviewText({
-        decision_type: draft.decisionType,
-        registration_number: draft.candidate.registration_number,
-        model: draft.model,
-        custom_export_text: draft.customExportText,
-        manual_unverified: false,
-        is_quoted: currentItem?.is_quoted,
-      })
-    : "";
-
   return (
     <div className="min-h-screen bg-surface pb-16">
-      <header className="sticky top-0 z-40 border-b border-outline-variant/40 bg-surface/95 backdrop-blur-md">
+      <header className="sticky top-0 z-40 border-b border-outline-variant bg-surface-lowest/95 backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-4 md:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
-              onClick={() => {
-                if (
-                  isDirty &&
-                  !window.confirm("Há alterações não salvas. Deseja voltar à lista de conferências?")
-                ) {
-                  return;
-                }
-                navigate("/");
-              }}
+              onClick={() => navigate("/")}
               className="shrink-0 text-base font-semibold tracking-tight text-primary hover:text-primary-container"
             >
               MSLookup
             </button>
-            <span className="hidden rounded bg-surface-low px-2 py-0.5 text-[11px] font-semibold tracking-wider text-outline uppercase sm:inline-block">
+            <span className="hidden rounded border border-outline-variant bg-surface-low px-2 py-0.5 text-[11px] font-semibold tracking-wider text-outline uppercase sm:inline-block">
               Conferência
             </span>
             {conference && (
@@ -499,7 +427,7 @@ export function ConferenceWorkspacePage() {
 
           <div
             data-testid="completion-progress"
-            className="font-mono-tabular flex items-center gap-1.5 rounded-lg bg-surface-low px-3 py-1 text-[12px] text-on-surface-variant"
+            className="font-mono-tabular flex items-center gap-1.5 rounded-lg border border-outline-variant bg-surface-low px-3 py-1 text-[12px] text-on-surface-variant"
           >
             <strong className="text-on-surface">{decidedNumerator}</strong>
             <span>de {totalDenominator}</span>
@@ -512,7 +440,10 @@ export function ConferenceWorkspacePage() {
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
-              onClick={() => setItemListOpen(true)}
+              onClick={() => {
+                setItemListInitialFilter("all");
+                setItemListOpen(true);
+              }}
               className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-on-surface-variant transition-colors hover:bg-surface-low hover:text-on-surface"
             >
               <ClipboardList className="h-4 w-4" />
@@ -521,14 +452,6 @@ export function ConferenceWorkspacePage() {
 
             <Link
               to={`/conferences/${conferenceId}/review`}
-              onClick={(e) => {
-                if (
-                  isDirty &&
-                  !window.confirm("Há alterações não salvas. Deseja ir para revisão e exportação?")
-                ) {
-                  e.preventDefault();
-                }
-              }}
               className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant bg-surface-lowest px-2.5 py-1.5 text-[13px] font-medium text-on-surface hover:bg-surface-low"
             >
               <FileCheck2 className="h-4 w-4 text-primary" />
@@ -542,7 +465,7 @@ export function ConferenceWorkspacePage() {
         <div
           role="status"
           aria-live="polite"
-          className="border-b border-surface-high bg-surface-low/90 px-4 py-2"
+          className="border-b border-outline-variant bg-surface-lowest px-4 py-2"
         >
           <div className="mx-auto flex max-w-[780px] flex-wrap items-center justify-between gap-3 text-[12px]">
             <span className="font-medium text-on-surface">
@@ -551,7 +474,7 @@ export function ConferenceWorkspacePage() {
                 {progress.search_processed} / {progress.search_total}
               </strong>
             </span>
-            <div className="h-1.5 w-44 overflow-hidden rounded-full bg-surface-highest">
+            <div className="h-1.5 w-44 overflow-hidden rounded-full bg-surface-container">
               <div
                 className="h-full bg-primary transition-all"
                 style={{
@@ -572,56 +495,63 @@ export function ConferenceWorkspacePage() {
         </div>
       )}
 
-      <main className="mx-auto max-w-[780px] px-4 py-8 md:px-6">
+      <main className="mx-auto max-w-[780px] px-4 py-7 md:px-6">
         {pageError && (
           <div
             role="alert"
-            className="mb-6 flex items-start gap-2 rounded-xl border border-error/30 bg-error-container/60 p-4 text-[13px] text-on-error-container"
+            className="mb-5 flex items-start gap-2 rounded-xl border border-error/30 bg-error-container/70 p-4 text-[13px] text-on-error-container"
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>{pageError}</span>
           </div>
         )}
 
+        {saveError && (
+          <div
+            role="alert"
+            className="mb-5 flex items-start gap-2 rounded-xl border border-error/30 bg-error-container/70 p-4 text-[13px] text-on-error-container"
+          >
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{saveError}</span>
+          </div>
+        )}
+
         {actionNotice && (
-          <div className="mb-6 flex items-start gap-2 rounded-xl border border-tertiary/20 bg-tertiary-fixed/50 p-3.5 text-[13px] text-tertiary">
+          <div className="mb-5 flex items-start gap-2 rounded-xl border border-tertiary/25 bg-tertiary-fixed/70 p-3.5 text-[13px] text-tertiary">
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
             <span>{actionNotice}</span>
           </div>
         )}
 
         {loadingPage ? (
-          <div className="rounded-xl border border-outline-variant/40 bg-surface-lowest p-10 text-center text-[14px] text-on-surface-variant">
+          <div className="rounded-xl border border-outline-variant bg-surface-lowest p-10 text-center text-[14px] text-on-surface-variant shadow-xs">
             Carregando conferência...
           </div>
         ) : !currentItem ? (
-          <div className="rounded-xl border border-outline-variant/40 bg-surface-lowest p-10 text-center text-[14px] text-on-surface-variant">
+          <div className="rounded-xl border border-outline-variant bg-surface-lowest p-10 text-center text-[14px] text-on-surface-variant shadow-xs">
             Nenhum item encontrado nesta conferência.
           </div>
         ) : (
-          <div className="space-y-8">
-            {/* Sequence Navigation (Single Skip Action) */}
+          <div className="space-y-6">
             <nav
               aria-label="Navegação entre itens"
-              className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-on-surface-variant"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-outline-variant bg-surface-lowest px-4 py-2.5 text-[13px] text-on-surface-variant shadow-xs"
             >
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={!prevItem || saving}
-                  onClick={() =>
-                    prevItem && conferenceId && selectAndLoadItem(conferenceId, prevItem.id)
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium transition-colors hover:bg-surface-low hover:text-primary disabled:opacity-40"
-                >
-                  <ArrowLeft className="h-4 w-4" />
-                  <span>Item anterior</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                disabled={!prevItem || saving}
+                onClick={() =>
+                  prevItem && conferenceId && selectAndLoadItem(conferenceId, prevItem.id)
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium transition-colors hover:bg-surface-low hover:text-primary disabled:opacity-40"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                <span>Item anterior</span>
+              </button>
 
               <div
                 data-testid="sequence-position"
-                className="font-mono-tabular rounded-full bg-surface-low px-3 py-1 text-[12px] text-on-surface-variant"
+                className="font-mono-tabular rounded-full border border-outline-variant bg-surface-low px-3 py-1 text-[12px] text-on-surface-variant"
               >
                 Posição{" "}
                 <strong className="text-on-surface">{currentIndex + 1}</strong> /{" "}
@@ -650,29 +580,15 @@ export function ConferenceWorkspacePage() {
                   <span>Próximo</span>
                   <ArrowRight className="h-4 w-4" />
                 </button>
-
-                {nextPendingItem && nextPendingItem.id !== nextItem?.id && (
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={() =>
-                      conferenceId && selectAndLoadItem(conferenceId, nextPendingItem.id)
-                    }
-                    className="inline-flex items-center gap-1 rounded-lg bg-surface-low px-2.5 py-1.5 text-[12px] font-semibold text-primary hover:bg-surface-high disabled:opacity-40"
-                  >
-                    <span>Próximo pendente</span>
-                  </button>
-                )}
               </div>
             </nav>
 
-            {/* 1. Hero Product Card */}
-            <section className="rounded-xl border border-outline-variant/40 bg-surface-lowest p-7 shadow-xs">
-              <div className="space-y-3.5">
+            <section className="rounded-xl border border-outline-variant bg-surface-lowest p-7 shadow-xs">
+              <div className="space-y-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <span
                     data-testid="hero-item-number"
-                    className="font-mono-tabular rounded bg-surface-high px-2.5 py-0.5 text-[11px] font-semibold tracking-wider text-primary uppercase"
+                    className="font-mono-tabular rounded border border-primary/20 bg-primary-fixed/60 px-2.5 py-0.5 text-[12px] font-semibold tracking-wider text-primary uppercase"
                   >
                     Item {currentItem.item_number}
                   </span>
@@ -691,7 +607,7 @@ export function ConferenceWorkspacePage() {
                     className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
                       currentItem.decision_type === "PENDING"
                         ? "bg-amber-100 text-amber-900"
-                        : "bg-tertiary-fixed/70 text-tertiary"
+                        : "bg-tertiary-fixed text-tertiary"
                     }`}
                   >
                     {DECISION_TYPE_LABELS[currentItem.decision_type] ||
@@ -716,8 +632,10 @@ export function ConferenceWorkspacePage() {
                   {currentItem.description}
                 </h1>
 
-                <div className="flex flex-wrap items-baseline gap-2 pt-0.5">
-                  <span className="text-[14px] text-on-surface-variant">Marca ofertada:</span>
+                <div className="flex flex-wrap items-baseline gap-2 rounded-lg border border-outline-variant/70 bg-surface-low px-4 py-2.5">
+                  <span className="text-[13px] font-medium text-on-surface-variant">
+                    Marca ofertada:
+                  </span>
                   <span className="text-[16px] font-semibold text-on-surface">
                     {currentItem.offered_brand || "Não informada"}
                   </span>
@@ -727,8 +645,8 @@ export function ConferenceWorkspacePage() {
                   currentItem.unit ||
                   currentItem.unit_price ||
                   hasExtraProposalMetadata) && (
-                  <div className="border-t border-surface-high pt-3">
-                    <div className="font-mono-tabular flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-on-surface-variant">
+                  <div className="border-t border-outline-variant/70 pt-3">
+                    <div className="font-mono-tabular flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-on-surface-variant">
                       {currentItem.quantity && <span>Qtd: {currentItem.quantity}</span>}
                       {currentItem.unit && <span>Unidade: {currentItem.unit}</span>}
                       {currentItem.unit_price && (
@@ -756,7 +674,7 @@ export function ConferenceWorkspacePage() {
                     </div>
 
                     {showSecondaryDetails && hasExtraProposalMetadata && (
-                      <div className="mt-2.5 grid grid-cols-1 gap-2 rounded-lg bg-surface-low/60 p-3 text-[12px] text-on-surface-variant sm:grid-cols-3">
+                      <div className="mt-2.5 grid grid-cols-1 gap-2 rounded-lg border border-outline-variant/60 bg-surface-low p-3 text-[12px] text-on-surface-variant sm:grid-cols-3">
                         {currentItem.extra_manufacturer && (
                           <div>
                             <span className="block text-[10px] font-semibold text-outline uppercase">
@@ -792,11 +710,10 @@ export function ConferenceWorkspacePage() {
               </div>
             </section>
 
-            {/* Saved decision summary (when persisted and no active draft) */}
-            {currentItem.decision_type !== "PENDING" && !draft && (
+            {currentItem.decision_type !== "PENDING" && (
               <section
                 data-testid="saved-decision-banner"
-                className="space-y-3 rounded-xl border border-tertiary/25 bg-surface-lowest p-5"
+                className="space-y-3 rounded-xl border border-tertiary/35 bg-surface-lowest p-5 shadow-xs"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="space-y-1">
@@ -807,7 +724,7 @@ export function ConferenceWorkspacePage() {
                           currentItem.decision_type}
                       </span>
                       {currentItem.official_verified && (
-                        <span className="rounded bg-surface-high px-2 py-0.5 text-[11px] font-semibold text-primary">
+                        <span className="rounded bg-primary-fixed px-2 py-0.5 text-[11px] font-semibold text-primary">
                           Consulta oficial confirmada
                         </span>
                       )}
@@ -827,7 +744,7 @@ export function ConferenceWorkspacePage() {
                       type="button"
                       disabled={saving}
                       onClick={handleClearDecision}
-                      className="inline-flex items-center gap-1 rounded-lg border border-outline-variant px-2.5 py-1.5 text-[12px] font-medium text-on-surface-variant hover:bg-surface-low disabled:opacity-40"
+                      className="inline-flex items-center gap-1 rounded-lg border border-outline-variant bg-surface-lowest px-2.5 py-1.5 text-[12px] font-medium text-on-surface-variant hover:bg-surface-low disabled:opacity-40"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       <span>Limpar</span>
@@ -838,7 +755,7 @@ export function ConferenceWorkspacePage() {
                         setManualModalError(null);
                         setManualModalOpen(true);
                       }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-primary px-3 py-1.5 text-[12px] font-semibold text-primary hover:bg-surface-low"
+                      className="inline-flex items-center gap-1 rounded-lg border border-primary bg-surface-lowest px-3 py-1.5 text-[12px] font-semibold text-primary hover:bg-surface-low"
                     >
                       <span>Corrigir decisão</span>
                     </button>
@@ -847,7 +764,6 @@ export function ConferenceWorkspacePage() {
               </section>
             )}
 
-            {/* 2. Candidate Records Section */}
             <section className="space-y-4">
               <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
                 <div>
@@ -860,7 +776,7 @@ export function ConferenceWorkspacePage() {
                   </h2>
                   <p className="mt-0.5 text-[13px] text-on-surface-variant">
                     {totalFound > 0
-                      ? `Selecione o registro correspondente ou consulte os detalhes na Anvisa.${
+                      ? `Expanda um candidato e clique em "Selecionar e avançar" para registrar diretamente.${
                           totalFound > candidates.length
                             ? ` Exibindo ${candidates.length} de ${totalFound} encontrados.`
                             : ""
@@ -874,21 +790,26 @@ export function ConferenceWorkspacePage() {
               </div>
 
               {loadingCandidates ? (
-                <div className="rounded-xl border border-outline-variant/40 bg-surface-lowest p-6 text-center text-[13px] text-on-surface-variant">
+                <div className="rounded-xl border border-outline-variant bg-surface-lowest p-6 text-center text-[13px] text-on-surface-variant shadow-xs">
                   Carregando registros candidatos...
                 </div>
               ) : candidates.length > 0 ? (
                 <div className="space-y-3">
                   {candidates.map((cand) => {
-                    const isSelected = draft
-                      ? draft.candidate.id === cand.id
-                      : currentItem.selected_candidate_id === cand.id;
+                    const isSelected = currentItem.selected_candidate_id === cand.id;
+                    const defaultDecisionType: "REGISTERED" | "NOTIFIED" =
+                      currentItem.selected_candidate_id === cand.id &&
+                      currentItem.decision_type === "NOTIFIED"
+                        ? "NOTIFIED"
+                        : "REGISTERED";
                     return (
                       <CandidateCard
                         key={cand.id}
                         candidate={cand}
                         isSelected={isSelected}
-                        onSelect={handleSelectCandidate}
+                        saving={saving}
+                        defaultDecisionType={defaultDecisionType}
+                        onSelectAndAdvance={handleSelectAndAdvance}
                       />
                     );
                   })}
@@ -907,7 +828,7 @@ export function ConferenceWorkspacePage() {
                             true,
                           )
                         }
-                        className="rounded-lg border border-outline-variant bg-surface-lowest px-4 py-2 text-[13px] font-medium text-on-surface hover:bg-surface-low disabled:opacity-50"
+                        className="rounded-lg border border-outline-variant bg-surface-lowest px-4 py-2 text-[13px] font-medium text-on-surface shadow-xs hover:bg-surface-low disabled:opacity-50"
                       >
                         {loadingMoreCandidates
                           ? "Carregando mais..."
@@ -917,7 +838,7 @@ export function ConferenceWorkspacePage() {
                   )}
                 </div>
               ) : (
-                <div className="space-y-4 rounded-xl border border-outline-variant/40 bg-surface-lowest p-6 text-center">
+                <div className="space-y-4 rounded-xl border border-outline-variant bg-surface-lowest p-6 text-center shadow-xs">
                   <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-surface-low text-primary">
                     <ListChecks className="h-5 w-5" />
                   </div>
@@ -943,173 +864,6 @@ export function ConferenceWorkspacePage() {
                 </div>
               )}
 
-              {/* Draft Candidate Selection Confirmation Panel */}
-              {draft && (
-                <section
-                  data-testid="candidate-selection-panel"
-                  className="space-y-4 rounded-xl border border-primary/40 bg-surface-lowest p-5 shadow-xs"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <span className="text-[11px] font-semibold tracking-wider text-primary uppercase">
-                        Seleção em preparação (ainda não salva)
-                      </span>
-                      <h3 className="text-[15px] font-semibold text-on-surface">
-                        {draft.candidate.commercial_name} —{" "}
-                        <span className="font-mono-tabular">
-                          {draft.candidate.registration_number}
-                        </span>
-                      </h3>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDraft(null);
-                        setSaveError(null);
-                      }}
-                      className="text-[12px] font-medium text-error hover:underline"
-                    >
-                      Descartar seleção
-                    </button>
-                  </div>
-
-                  {saveError && (
-                    <div
-                      role="alert"
-                      className="flex items-start gap-2 rounded-lg border border-error/30 bg-error-container/60 px-3.5 py-2.5 text-[13px] text-on-error-container"
-                    >
-                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                      <span>{saveError}</span>
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[12px] font-semibold text-outline uppercase">
-                      Enquadramento:
-                    </span>
-                    {(["REGISTERED", "NOTIFIED"] as const).map((dtype) => (
-                      <button
-                        key={dtype}
-                        type="button"
-                        onClick={() =>
-                          setDraft((prev) =>
-                            prev ? { ...prev, decisionType: dtype } : prev,
-                          )
-                        }
-                        className={`rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors ${
-                          draft.decisionType === dtype
-                            ? "bg-primary text-white"
-                            : "border border-outline-variant bg-surface-low text-on-surface hover:bg-surface-high"
-                        }`}
-                      >
-                        {dtype === "REGISTERED"
-                          ? "Registro Anvisa"
-                          : "Notificação Anvisa"}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <label className="block">
-                      <span className="mb-1 block text-[12px] font-medium text-on-surface-variant">
-                        Modelo ou referência (opcional)
-                      </span>
-                      <input
-                        type="text"
-                        value={draft.model}
-                        onChange={(e) =>
-                          setDraft((prev) =>
-                            prev ? { ...prev, model: e.target.value } : prev,
-                          )
-                        }
-                        className="w-full rounded-lg border border-outline-variant bg-surface-lowest px-3 py-2 text-[13px] focus:border-primary focus:outline-none"
-                      />
-                    </label>
-
-                    <label className="block">
-                      <span className="mb-1 block text-[12px] font-medium text-on-surface-variant">
-                        Observações internas (opcional)
-                      </span>
-                      <input
-                        type="text"
-                        value={draft.notes}
-                        onChange={(e) =>
-                          setDraft((prev) =>
-                            prev ? { ...prev, notes: e.target.value } : prev,
-                          )
-                        }
-                        className="w-full rounded-lg border border-outline-variant bg-surface-lowest px-3 py-2 text-[13px] focus:border-primary focus:outline-none"
-                      />
-                    </label>
-
-                    <label className="block sm:col-span-2">
-                      <span className="mb-1 block text-[12px] font-medium text-on-surface-variant">
-                        Texto personalizado para exportação (opcional)
-                      </span>
-                      <input
-                        type="text"
-                        value={draft.customExportText}
-                        onChange={(e) =>
-                          setDraft((prev) =>
-                            prev ? { ...prev, customExportText: e.target.value } : prev,
-                          )
-                        }
-                        placeholder="Deixe em branco para usar o texto padrão"
-                        className="w-full rounded-lg border border-outline-variant bg-surface-lowest px-3 py-2 text-[13px] focus:border-primary focus:outline-none"
-                      />
-                    </label>
-                  </div>
-
-                  <label className="flex items-start gap-2.5 rounded-lg border border-outline-variant/50 bg-surface-low/50 p-3 text-[13px] text-on-surface">
-                    <input
-                      type="checkbox"
-                      checked={draft.officialVerified}
-                      onChange={(e) =>
-                        setDraft((prev) =>
-                          prev ? { ...prev, officialVerified: e.target.checked } : prev,
-                        )
-                      }
-                      className="mt-0.5 h-4 w-4 rounded border-outline-variant text-primary"
-                    />
-                    <span>
-                      Consulta confirmada no portal oficial da Anvisa pelo usuário
-                    </span>
-                  </label>
-
-                  <div className="rounded-lg border border-surface-high bg-surface-low/70 p-3">
-                    <span className="block text-[11px] font-semibold tracking-wider text-outline uppercase">
-                      Prévia da informação para exportação
-                    </span>
-                    <p className="font-mono-tabular mt-1 text-[13px] text-on-surface">
-                      {previewDraftText}
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-end gap-2.5">
-                    <button
-                      type="button"
-                      disabled={saving}
-                      onClick={() => handleSaveCandidateDraft(false)}
-                      className="rounded-lg border border-outline-variant bg-surface-lowest px-4 py-2 text-[13px] font-medium text-on-surface hover:bg-surface-low disabled:opacity-50"
-                    >
-                      {saving ? "Salvando..." : "Salvar decisão"}
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={saving}
-                      onClick={() => handleSaveCandidateDraft(true)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-[13px] font-semibold text-white hover:bg-primary-container disabled:opacity-50"
-                    >
-                      <Check className="h-4 w-4" />
-                      <span>{saving ? "Salvando..." : "Salvar e avançar"}</span>
-                    </button>
-                  </div>
-                </section>
-              )}
-
-              {/* Complementary Search (Available with or without candidates) */}
               <ComplementarySearchBox
                 key={currentItem.id}
                 defaultExpanded={currentItem.candidate_count === 0}
@@ -1117,17 +871,16 @@ export function ConferenceWorkspacePage() {
                 onSearch={handleComplementaryResearch}
               />
 
-              {/* Single "Definir manualmente" entry point below candidates */}
               <button
                 type="button"
                 onClick={() => {
                   setManualModalError(null);
                   setManualModalOpen(true);
                 }}
-                className="group flex w-full items-center justify-between gap-4 rounded-xl border border-outline-variant/40 bg-surface-low/70 p-5 text-left transition-colors hover:border-primary/40 hover:bg-surface-low"
+                className="group flex w-full items-center justify-between gap-4 rounded-xl border border-outline-variant bg-surface-lowest p-5 text-left shadow-xs transition-colors hover:border-primary"
               >
                 <div className="flex items-start gap-3.5">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-surface-high text-on-surface-variant group-hover:text-primary">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-outline-variant bg-surface-low text-on-surface-variant group-hover:text-primary">
                     <SlidersHorizontal className="h-4 w-4" />
                   </div>
                   <div>
@@ -1135,7 +888,7 @@ export function ConferenceWorkspacePage() {
                       Definir manualmente
                     </span>
                     <span className="mt-0.5 block text-[13px] text-on-surface-variant">
-                      Informe registro ou notificação manual, isenção fundamentada, não aplicabilidade ou outra condição regulatória.
+                      Informe registro, notificação, isenção, não aplicabilidade ou outra informação para o relatório.
                     </span>
                   </div>
                 </div>
@@ -1162,7 +915,15 @@ export function ConferenceWorkspacePage() {
           open={itemListOpen}
           conferenceId={conferenceId}
           currentItemId={currentItem?.id}
-          onClose={() => setItemListOpen(false)}
+          initialFilter={itemListInitialFilter}
+          onClose={() => {
+            setItemListOpen(false);
+            if (searchParams.get("list")) {
+              const nextParams = new URLSearchParams(searchParams);
+              nextParams.delete("list");
+              setSearchParams(nextParams, { replace: true });
+            }
+          }}
           onSelectItem={(itemId) => selectAndLoadItem(conferenceId, itemId)}
         />
       )}

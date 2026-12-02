@@ -10,7 +10,7 @@ const FIXTURE_220 = path.join(TMP_DIR, "proposta_220_itens.xlsx");
 test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
   let conferenceUrl = "";
 
-  test("importa proposta, executa pesquisa em lote, valida candidatos, decisões, persistência e exportação", async ({
+  test("importa proposta, executa pesquisa em lote, seleção direta e avanço, definições manuais, persistência e exportação livre", async ({
     page,
   }, testInfo) => {
     const confName = `Pregão E2E Nova Ponte ${testInfo.project.name}`;
@@ -28,13 +28,11 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
     await page.waitForURL(/\/conferences\/[a-f0-9-]+/);
     conferenceUrl = page.url();
 
-    // Wait for item 1 candidates to appear
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 1");
     await expect(
       page.getByRole("heading", { name: /1 registro encontrado para este produto/i }),
     ).toBeVisible({ timeout: 20_000 });
 
-    // Verify zero horizontal overflow
     const hasHorizontalOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
     );
@@ -44,14 +42,8 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
     await expect(page.getByText("01.057.428/0001-33")).not.toBeVisible();
     await page.getByRole("button", { name: /expandir detalhes/i }).click();
     await expect(page.getByText("CNPJ: 01.057.428/0001-33")).toBeVisible();
-    await expect(page.getByTestId("candidate-selection-panel")).not.toBeVisible();
 
-    // Select candidate -> test save failure preservation -> then succeed
-    await page.getByRole("button", { name: /selecionar registro/i }).click();
-    await expect(page.getByTestId("candidate-selection-panel")).toBeVisible();
-    await page.getByLabel(/observações internas/i).fill("Observação preservada");
-
-    // Simulate transient save failure once
+    // Simulate transient save failure on direct "Selecionar e avançar": must stay on Item 1
     await page.route("**/items/*/decision", async (route) => {
       if (route.request().method() === "PUT") {
         await route.fulfill({
@@ -65,15 +57,13 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
         await route.continue();
       }
     });
-    await page.getByRole("button", { name: /salvar e avançar/i }).click();
+    await page.getByRole("button", { name: /selecionar e avançar/i }).click();
     await expect(page.getByRole("alert")).toContainText("Falha simulada");
-    await expect(page.getByLabel(/observações internas/i)).toHaveValue("Observação preservada");
+    await expect(page.getByTestId("hero-item-number")).toHaveText("Item 1");
 
-    // Unroute and save successfully
+    // Unroute and succeed directly -> advances automatically to Item 2
     await page.unroute("**/items/*/decision");
-    await page.getByRole("button", { name: /salvar e avançar/i }).click();
-
-    // Should advance to Item 2 (no candidates)
+    await page.getByRole("button", { name: /selecionar e avançar/i }).click();
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 2");
     await expect(
       page.getByRole("heading", { name: /nenhum candidato encontrado/i }).first(),
@@ -84,26 +74,23 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
     await page.getByRole("button", { name: /pesquisar novamente/i }).click();
     await expect(page.getByText("PINCA ANATOMICA KOLPLAST")).toBeVisible();
 
-    // Manual RDC exemption on Item 2 (requires justification; RDC alone must fail)
+    // Manual EXEMPT with RDC only (NO mandatory justification)
     await page.getByRole("button", { name: /definir manualmente/i }).click();
     const dialog = page.getByRole("dialog");
-    await dialog.getByRole("button", { name: "Isenção ou dispensa" }).click();
-    await dialog.getByLabel(/rdc, in ou fundamentação/i).fill("RDC 751/2022");
-    await dialog.getByRole("button", { name: "Salvar decisão" }).click();
-    await expect(dialog.getByRole("alert")).toContainText(/justificativa é obrigatória/i);
-
-    await dialog
-      .getByLabel(/justificativa \*/i)
-      .fill("Produto dispensado conforme fundamentação técnica.");
+    await dialog.getByRole("button", { name: "Isento / Dispensado" }).click();
+    await dialog.getByLabel(/rdc ou referência normativa/i).fill("RDC 751/2022");
+    await expect(dialog.getByLabel(/texto que será exportado/i)).toHaveValue(
+      "ISENTO — RDC 751/2022",
+    );
     await dialog.getByRole("button", { name: "Salvar decisão" }).click();
     await expect(dialog).not.toBeVisible();
-    await expect(page.getByTestId("saved-decision-banner")).toContainText("Isento / Dispensado");
+    await expect(page.getByTestId("saved-decision-banner")).toContainText("ISENTO — RDC 751/2022");
 
-    // Reload page and confirm persistence from backend
+    // Reload page and confirm persistence
     await page.reload();
-    await expect(page.getByTestId("saved-decision-banner")).toContainText("Isento / Dispensado");
+    await expect(page.getByTestId("saved-decision-banner")).toContainText("ISENTO — RDC 751/2022");
 
-    // Advance to Item 3 (long description + 25 candidates with pagination)
+    // Advance to Item 3 (25 candidates pagination) and select directly as NOTIFIED
     await page.getByRole("button", { name: /^próximo$/i }).click();
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 3");
     await expect(
@@ -112,17 +99,10 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
     await page.getByRole("button", { name: /carregar mais registros/i }).click();
     await expect(page.getByText("CATETER PERIFERICO MEDPLUS MODELO 25")).toBeVisible();
 
-    // Select candidate on Item 3 as NOTIFIED and save & advance
-    await page
-      .getByTestId("candidate-card-90000000001")
-      .getByRole("button", { name: /expandir detalhes/i })
-      .click();
-    await page
-      .getByTestId("candidate-card-90000000001")
-      .getByRole("button", { name: /selecionar registro/i })
-      .click();
-    await page.getByRole("button", { name: "Notificação Anvisa" }).click();
-    await page.getByRole("button", { name: /salvar e avançar/i }).click();
+    const candCard3 = page.getByTestId("candidate-card-90000000001");
+    await candCard3.getByRole("button", { name: /expandir detalhes/i }).click();
+    await candCard3.getByRole("button", { name: "Notificação" }).click();
+    await candCard3.getByRole("button", { name: /selecionar e avançar/i }).click();
 
     // Item 4: Manual registration NOT in local base
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 4");
@@ -134,59 +114,84 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
       "Registro manual não localizado na base local",
     );
 
-    // Go to Item 5 via "Próximo" and skip it (single skip action)
+    // Go to Item 5 and skip it
     await page.getByRole("button", { name: /^próximo$/i }).click();
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 5");
     await page.getByRole("button", { name: /pular item/i }).click();
 
-    // Go to Review & Export while Item 5 is still pending -> partial export OK, finalize blocked
+    // Go to Review & Export while Item 5 is still pending -> single "Gerar relatório Excel" allowed freely!
     await page.getByRole("link", { name: /revisão e exportação/i }).click();
-    await expect(page.getByText(/itens cotados ainda pendentes \(1\)/i)).toBeVisible();
+    await expect(
+      page.getByText(/existem 1 itens cotados pendentes\. o relatório será gerado/i),
+    ).toBeVisible();
 
     const partialDownloadPromise = page.waitForEvent("download");
-    await page.getByRole("button", { name: /exportar parcial/i }).click();
+    await page.getByRole("button", { name: /gerar relatório excel/i }).click();
     const partialDownload = await partialDownloadPromise;
     expect(partialDownload.suggestedFilename()).toMatch(/\.xlsx$/);
 
-    await page.getByRole("button", { name: /finalizar conferência/i }).click();
-    await expect(page.getByRole("alert")).toContainText(/itens cotados pendentes/i);
-
-    // Fix Item 5 directly from pending list -> then finalize & export complete (Item 6 is unquoted and must NOT block!)
-    await page.getByRole("link", { name: /^conferir$/i }).click();
+    // Navigate to pending items list from Review page
+    await page.getByRole("link", { name: /ver itens pendentes/i }).click();
+    const pendingListDialog = page.getByRole("dialog");
+    await expect(pendingListDialog).toBeVisible();
+    await pendingListDialog.getByText("Item 5").click();
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 5");
+
+    // Define Item 5 as NOT_APPLICABLE without justification
     await page.getByRole("button", { name: /definir manualmente/i }).click();
     const dialog5 = page.getByRole("dialog");
     await dialog5.getByRole("button", { name: "Não aplicável" }).click();
-    await dialog5.getByLabel(/justificativa \*/i).fill("Não sujeito a registro de dispositivo.");
+    await expect(dialog5.getByLabel(/texto que será exportado/i)).toHaveValue("NÃO APLICÁVEL");
     await dialog5.getByRole("button", { name: "Salvar decisão" }).click();
 
-    // Correct Item 1 decision to verify editing previous decision
+    // Edit Item 1 complementary notes via collapsible section
     await page.getByRole("button", { name: /ver lista de itens/i }).click();
     const listDialog = page.getByRole("dialog");
     await listDialog.getByText(/seringa descartável 10ml/i).click();
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 1");
     await page.getByRole("button", { name: /corrigir decisão/i }).click();
     const editDialog = page.getByRole("dialog");
-    await editDialog.getByLabel(/observações internas/i).fill("Decisão revisada");
+    await editDialog.getByRole("button", { name: /informações complementares/i }).click();
+    await editDialog.getByLabel(/observações/i).fill("Decisão revisada");
     await editDialog.getByRole("button", { name: "Salvar decisão" }).click();
     await expect(editDialog).not.toBeVisible();
 
-    // Finalize & export complete
+    // Return to Review & Export -> repeated export still works and status stays consistent
     await page.getByRole("link", { name: /revisão e exportação/i }).click();
-    await page.getByRole("button", { name: /finalizar conferência/i }).click();
-    await expect(page.getByText(/conferência finalizada/i)).toBeVisible();
-
     const completeDownloadPromise = page.waitForEvent("download");
-    await page.getByRole("button", { name: /exportar proposta completa/i }).click();
+    await page.getByRole("button", { name: /gerar relatório excel/i }).click();
     const completeDownload = await completeDownloadPromise;
     expect(completeDownload.suggestedFilename()).toMatch(/\.xlsx$/);
 
-    // Confirm resume from home page
     await page.goto("/");
     const confCard = page.locator("article", { hasText: confName });
     await expect(confCard).toBeVisible();
-    await expect(confCard.getByText("Finalizada")).toBeVisible();
     expect(conferenceUrl).toContain("/conferences/");
+
+    const renamedConfName = `${confName} Renomeada`;
+    await page
+      .getByRole("button", { name: `Ações da conferência ${confName}` })
+      .click();
+    await page.getByRole("menuitem", { name: "Renomear conferência" }).click();
+    const renameDialog = page.getByRole("dialog");
+    await renameDialog.getByLabel("Nome da conferência").fill(renamedConfName);
+    await renameDialog.getByRole("button", { name: "Salvar nome" }).click();
+    await expect(renameDialog).not.toBeVisible();
+    await expect(page.locator("article", { hasText: renamedConfName })).toBeVisible();
+
+    await page.reload();
+    await expect(page.locator("article", { hasText: renamedConfName })).toBeVisible();
+
+    await page
+      .getByRole("button", { name: `Ações da conferência ${renamedConfName}` })
+      .click();
+    await page.getByRole("menuitem", { name: "Excluir conferência" }).click();
+    const deleteDialog = page.getByRole("dialog");
+    await expect(deleteDialog).toContainText(renamedConfName);
+    await expect(deleteDialog).toContainText(/permanente/i);
+    await deleteDialog.getByRole("button", { name: "Excluir conferência" }).click();
+    await expect(deleteDialog).not.toBeVisible();
+    await expect(page.locator("article", { hasText: renamedConfName })).toHaveCount(0);
   });
 
   test("suporta conferência com centenas de itens e consulta individual", async ({
@@ -210,7 +215,6 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
     await listDialog.getByText("Item 215").click();
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 215");
 
-    // Individual lookup: Medical Devices & Drugs (with null active_ingredient)
     await page.goto("/lookup");
     await page.getByLabel(/termos do produto/i).fill("pinca");
     await page.getByRole("button", { name: /consultar dispositivos/i }).click();

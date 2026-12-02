@@ -10,11 +10,13 @@ class ConferenceSummaryCountsSchema(BaseModel):
     quoted_items: int
     quoted_decided: int
     quoted_pending: int
+    unquoted_items: int = 0
     official_verified: int
     base_change_alerts: int
     by_search_status: dict[str, int]
     by_review_status: dict[str, int]
     by_decision_type: dict[str, int]
+    by_decision_type_quoted: dict[str, int] = Field(default_factory=dict)
 
 
 class ConferenceSchema(BaseModel):
@@ -175,6 +177,8 @@ class ItemDecisionRequestSchema(BaseModel):
     candidate_id: Optional[str] = None
     registration_number: Optional[str] = None
     model: Optional[str] = None
+    manufacturer_name: Optional[str] = None
+    holder_name: Optional[str] = None
     normative_act: Optional[str] = None
     normative_article: Optional[str] = None
     justification: Optional[str] = None
@@ -193,6 +197,7 @@ class ConferenceItemFilterQuerySchema(BaseModel):
     pending_only: Optional[bool] = None
     selected_only: Optional[bool] = None
     no_candidates_only: Optional[bool] = None
+    incomplete_only: Optional[bool] = None
     q: Optional[str] = None
     page: int = Field(1, ge=1)
     page_size: int = Field(50, ge=1, le=200)
@@ -200,3 +205,12 @@ class ConferenceItemFilterQuerySchema(BaseModel):
 
 class MarkPendingRevisionRequestSchema(BaseModel):
     notes: Optional[str] = None
+
+
+class UpdateConferenceRequestSchema(BaseModel):
+    name: str
+
+
+class DeleteConferenceResponseSchema(BaseModel):
+    deleted: bool
+    id: str

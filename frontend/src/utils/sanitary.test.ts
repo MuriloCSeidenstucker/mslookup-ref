@@ -26,17 +26,26 @@ describe("buildExportPreviewText", () => {
     ).toBe("Notificação ANVISA nº 80000000001");
   });
 
-  it("formats exempt decision with optional normative act and justification", () => {
+  it("formats exempt and not applicable decisions cleanly", () => {
+    expect(
+      buildExportPreviewText({
+        decision_type: "EXEMPT",
+      }),
+    ).toBe("ISENTO");
+
     expect(
       buildExportPreviewText({
         decision_type: "EXEMPT",
         normative_act: "RDC 751/2022",
         normative_article: "Art. 14",
-        justification: "Produto dispensado conforme enquadramento.",
       }),
-    ).toBe(
-      "Produto isento/dispensado de regularização sanitária - RDC 751/2022 (Art. 14) - Produto dispensado conforme enquadramento.",
-    );
+    ).toBe("ISENTO — RDC 751/2022 (Art. 14)");
+
+    expect(
+      buildExportPreviewText({
+        decision_type: "NOT_APPLICABLE",
+      }),
+    ).toBe("NÃO APLICÁVEL");
   });
 
   it("prioritizes custom_export_text and distinguishes unquoted pending", () => {

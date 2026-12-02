@@ -2,7 +2,7 @@
 
 **Branch de desenvolvimento:** `feat/medical-devices-conference`
 
-**Status atual:** Backend e frontend integrados, testados em ambiente isolado e prontos para **homologação prática pelo usuário** com a planilha real (sem necessidade de nova investigação, auditoria ou implementação geral antes da validação manual).
+**Status atual:** Backend e frontend integrados, com histórico de pesquisas/decisões, gestão de conferências (`PATCH`/`DELETE`), suporte configurável de acesso via rede local (`VITE_DEV_HOST` + proxy `/api`) e suite de testes validada (`81` testes backend, `11` unitários frontend, build Vite OK). Checkpoint consolidado antes da Fase 1 pós-utilização real (Nova Ponte).
 
 ---
 
@@ -36,17 +36,20 @@
   - Diferencia itens cotados (`is_quoted`), dados incompletos (`has_incomplete_data`) e seleciona cotados por padrão (`selected_for_search`), permitindo ajuste manual quando ainda não há preços.
   - Exporta `.xlsx` (`Proposta_Conferida` e `Resumo_Conferencia`), protegendo contra formula injection e gravando números de regularização como texto (`data_type = "s"`).
 - **Pesquisa em lote (`src/services/conference_search_service.py`)**: execução assíncrona em thread dedicada (ou síncrona via `run_async=false`) com progresso persistido em banco (`search_total`, `search_processed`, `search_running`), sem confirmar candidatos automaticamente e sem sobrescrever decisões humanas.
-- **Decisões sanitárias (`src/services/conference_service.py`)**:
+- **Decisões sanitárias e histórico (`src/services/conference_service.py`, `src/infra/db/entities/conference_entity.py`)**:
   - Enquadramentos: `REGISTERED`, `NOTIFIED`, `EXEMPT`, `NOT_APPLICABLE`, `OTHER`, `PENDING`.
-  - `REGISTERED`/`NOTIFIED` exigem `registration_number` (candidato ou manual; `manual_unverified=True` se ausente na base local); `EXEMPT`/`NOT_APPLICABLE`/`OTHER` exigem `justification` textual (RDC isolada sem justificativa retorna HTTP 400).
+  - `REGISTERED`/`NOTIFIED` exigem `registration_number` (candidato ou manual; `manual_unverified=True` se ausente na base local), aceitando opcionalmente `manufacturer_name` e `holder_name`.
+  - `EXEMPT`/`NOT_APPLICABLE` permitem gravação direta ou com referência normativa; `OTHER` exige texto descritivo/justificativa.
+  - Histórico persistente de buscas (`conference_search_events`) e decisões (`conference_decision_events`) consultável via `GET /conferences/{id}/items/{item_id}/history`.
+  - Gerenciamento de conferências: renomeação (`PATCH /conferences/{id}`) e exclusão (`DELETE /conferences/{id}`).
   - Finalização (`POST /conferences/{id}/finalize`) bloqueada se houver itens cotados `PENDING`; itens não cotados não bloqueiam. Exportação parcial sempre permitida.
 
 ### 1.5 Frontend Web (`frontend/`)
-- Implementado em **React 19 + TypeScript + Vite + Tailwind CSS v4**, com fontes locais `Inter` e `JetBrains Mono` (`@fontsource`, sem dependência de CDN).
+- Implementado em **React 19 + TypeScript + Vite + Tailwind CSS v4**, com fontes locais `Inter` e `JetBrains Mono` (`@fontsource`, sem dependência de CDN) e suporte opcional a rede local via `VITE_DEV_HOST` e proxy `/api` em `frontend/vite.config.ts`.
 - Fluxo de conferência sequencial centralizado (**uma tarefa por vez**, coluna `max-w-[780px]`, sem barra lateral permanente e sem dashboards decorativos):
-  - `/` (`HomePage`): lista de conferências salvas e retomada.
+  - `/` (`HomePage`): lista de conferências salvas, retomada e menu contextual para renomear/excluir conferências.
   - `/conferences/new` (`NewConferencePage`): importação `.xlsx` (SICP / DigitaGRP), resumo imediato, seleção opcional de itens antes dos preços e disparo da pesquisa em lote.
-  - `/conferences/:conferenceId` (`ConferenceWorkspacePage`): cabeçalho compacto com progresso efetivo separado da posição na sequência e do número original do item; barra real de progresso assíncrono não bloqueante; descrição predominante + marca ofertada; candidatos recolhidos por padrão sem numeração ou scores; expansão sob demanda (`Detalhes`) sem seleção automática; consulta oficial ANVISA em nova aba sem marcar verificação automática; seleção com escolha `Registro`/`Notificação`, prévia ao vivo e salvamento com proteção de alterações não salvas; pesquisa complementar; estado objetivo para 0 candidatos; ponto único `Definir manualmente` abaixo dos candidatos com modal contextual acessível; acesso sob demanda a `Ver lista de itens`.
+  - `/conferences/:conferenceId` (`ConferenceWorkspacePage`): cabeçalho compacto com progresso efetivo separado da posição na sequência e do número original do item; barra real de progresso assíncrono não bloqueante; descrição predominante + marca ofertada; candidatos recolhidos por padrão sem numeração ou scores; expansão sob demanda (`Detalhes`) sem seleção automática; consulta oficial ANVISA em nova aba sem marcar verificação automática; escolha `Registro`/`Notificação` com ação `Selecionar e avançar`; pesquisa complementar; estado objetivo para 0 candidatos; ponto único `Definir manualmente` abaixo dos candidatos com modal contextual acessível; acesso sob demanda a `Ver lista de itens` (incluindo filtro `incomplete_only`).
   - `/conferences/:conferenceId/review` (`ReviewExportPage`): contadores reais, atalho para itens cotados pendentes, exportação parcial e finalização/exportação completa `.xlsx`.
   - `/lookup` (`LookupPage`): consulta individual independente para dispositivos médicos e medicamentos.
 
@@ -99,9 +102,9 @@ Referência técnica completa e exemplos JSON em [`docs/CONTRATOS_API_FRONTEND.m
 - **Dispositivos médicos (`/medical-devices`)**: `GET /medical-devices/search`, `GET /medical-devices/metadata`, `GET /medical-devices/{registration_number}`
 - **Conferências (`/conferences`)**:
   - `POST /conferences/import` (`multipart/form-data`, `201`)
-  - `GET /conferences/`, `GET /conferences/{conference_id}`, `GET /conferences/{conference_id}/progress`
+  - `GET /conferences/`, `GET /conferences/{conference_id}`, `PATCH /conferences/{conference_id}`, `DELETE /conferences/{conference_id}`, `GET /conferences/{conference_id}/progress`
   - `POST /conferences/{conference_id}/search`, `PATCH /conferences/{conference_id}/items/selection`
-  - `GET /conferences/{conference_id}/items`, `GET /conferences/{conference_id}/items/{item_id}`
+  - `GET /conferences/{conference_id}/items`, `GET /conferences/{conference_id}/items/{item_id}`, `GET /conferences/{conference_id}/items/{item_id}/history`
   - `GET /conferences/{conference_id}/items/{item_id}/candidates`, `POST /conferences/{conference_id}/items/{item_id}/research`
   - `PUT /conferences/{conference_id}/items/{item_id}/decision`, `DELETE /conferences/{conference_id}/items/{item_id}/decision`, `POST /conferences/{conference_id}/items/{item_id}/mark-pending`
   - `POST /conferences/{conference_id}/finalize`, `GET /conferences/{conference_id}/export` (`only_quoted`, `require_complete`)
@@ -177,9 +180,9 @@ npm run dev
 
 ## 7. Resultados de Testes, Formatação, Build e Pylint
 
-- **Backend (`poetry run pytest -vv`)**: **78 passed, 1 warning** (apenas `PytestCacheWarning` por permissão local em `.pytest_cache`), com `testpaths = ["src", "tests"]` em `pyproject.toml`.
+- **Backend (`poetry run pytest -vv`)**: **81 passed** (`testpaths = ["src", "tests"]` em `pyproject.toml`).
 - **Formatação Python (`poetry run black --check src tests run.py` e `poetry run isort --check src tests run.py`)**: aprovados (`80 files would be left unchanged`).
-- **Frontend unitário (`npm test` / `npm.cmd test` em `frontend/`)**: **2 arquivos / 6 testes aprovados** (Vitest + Testing Library).
+- **Frontend unitário (`npm test` / `npm.cmd test` em `frontend/`)**: **3 arquivos / 11 testes aprovados** (Vitest + Testing Library, incluindo `HomePage.test.tsx`).
 - **Build do frontend (`npm run build` / `npm.cmd run build`)**: aprovado (`tsc -b && vite build`).
 - **Testes E2E (`npx playwright test` em `frontend/`, com banco SQLite temporário isolado em `frontend/e2e/.tmp/`)**: **4 passed** (`desktop-1366x768` e `desktop-1920x1080`). Caso o navegador Chromium do Playwright ainda não esteja instalado no novo computador, execute `npx playwright install chromium` dentro de `frontend/`.
 - **Benchmark com base real (`TA_PRODUTO_SAUDE_SITE.csv`)**: `116.958` linhas / `101.471` registros distintos (`DT_ATUALIZACAO_DADO`: `11/30/2026 19:00:00`), e `207.374` registros em `drugs`.
