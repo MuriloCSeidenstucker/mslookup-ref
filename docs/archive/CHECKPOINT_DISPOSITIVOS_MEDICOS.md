@@ -345,3 +345,55 @@ Com base nos problemas observados em campo (`26/31` regressões por vínculo mar
 5. **Interpretadores especializados por domínio regulatório:** pipelines distintos para **medicamentos** (princípio ativo, sal, concentração, forma farmacêutica, apresentação) e **dispositivos médicos** (família técnica, dimensões/calibre, esterilidade, uso único, composição, modelo).
 6. **Histórico de conferências como evidência complementar segura:** associações passadas de conferências podem atuar exclusivamente como *sinal complementar auditável* após revisão humana, **nunca** reutilizando automaticamente itens com `brand_divergence_status == "UNRESOLVED"`, decisões `manual_unverified` não verificadas ou itens fora da base oficial.
 7. **Princípio regulatório inegociável:** relacionamentos empresariais, aliases comerciais ou histórico prévio **nunca constituem confirmação automática de equivalência regulatória**, exigindo validação e seleção explícita do conferente sanitário.
+
+---
+
+## 14. Fase 4A — Fundação da Base de Conhecimento Comercial
+
+**Estado atual:** implementada na branch `feat/medical-devices-conference` sobre o checkpoint publicado `4870e2f` (Fases 2 e 3), sem integração com o ranqueamento dos motores de busca e sem aplicação automática sobre o banco operacional `mslookup.db`.
+
+### 14.1. Preservação Pré-Fase 4A e Equivalência Pós-Consolidação
+
+- Backup operacional preservado em `raw_data/backups/mslookup_pre_fase4a_20261203.db` (`205.393.920` bytes, `PRAGMA integrity_check = ok`).
+- Checkpoint consolidado das Fases 2 e 3 publicado em `origin/feat/medical-devices-conference` (`4870e2f`), preservando integralmente a conferência operacional de Nova Ponte (`70199983-e53d-4843-a486-c4671b256b58`), histórico de pesquisas/decisões e configurações opcionais de LAN.
+- Reexecução isolada do benchmark `medical_devices_search_v2` após o endurecimento do cache [`src/repositories/device_brand_index.py`](../src/repositories/device_brand_index.py) registrada em [`raw_data/fase3_experimentos/benchmark_v2_pos_consolidacao.json`](../raw_data/fase3_experimentos/benchmark_v2_pos_consolidacao.json): `0` divergências de rank ou contagem frente a `benchmark_v2_production.json` (`in_med_495`: `Hit@1=40.20%`, `Hit@5=61.82%`, `Hit@10=68.89%`, `Hit@50=83.64%`, `MRR@50=0.5000`; `all_559`: `Hit@1=35.60%`, `Hit@5=54.74%`, `Hit@10=61.00%`, `Hit@50=74.06%`, `MRR@50=0.4427`).
+
+### 14.2. Auditoria do Pacote Legado e Diagnóstico dos Dados Atuais
+
+- Auditoria somente-leitura de `D:/projects/mslookup_legacy_knowledge` com integridade SHA-256 confirmada nos `4` arquivos de `sources/`:
+  - `sources/laboratories.json` (`5fe5169d...`): `112` entradas, `111` CNPJs distintos, duplicidade em `46179008000168` (`BRASTERAPICA`), aliases colidentes entre empresas distintas (`ems`, `nikkho`, `brace`, `sem`), `81` entradas brutas em `linked` (`80` vínculos distintos após consolidação por CNPJ, com `2` alvos ausentes: `FRESENIUS MEDICAL CARE LTDA` e `ABBOTT PRODUTOS PARA SAÚDE LTDA.`) e `11` diferenças nominais/pontuação frente à base ANVISA vigente.
+  - Itens fora do escopo da Fase 4A (`sources/pdf_db.json`, parsing farmacêutico, SICP Hub e `TA_PRODUTO_SAUDE_MODELO.csv`) não foram migrados nem acoplados.
+- Diagnóstico das tabelas oficiais no SQLite:
+  - `drugs` (`208.473` linhas): `registration_holder` traz CNPJ embutido (`"<14_digitos> - <RAZAO_SOCIAL>"`, `727` normalizados distintos), sem fabricante ou coluna de marca dedicada.
+  - `medical_devices` (`116.958` linhas / `101.471` registros distintos): `4.317` `holder_cnpj` distintos e `12.472` `manufacturer_name_normalized` em `89` países (fabricantes estrangeiros sem CNPJ próprio).
+
+### 14.3. Modelo de Domínio, Persistência e Regras de Identidade
+
+Implementação em [`src/core/models/commercial_knowledge.py`](../src/core/models/commercial_knowledge.py), [`src/infra/db/entities/commercial_knowledge_entity.py`](../src/infra/db/entities/commercial_knowledge_entity.py) e [`src/repositories/commercial_knowledge_repository.py`](../src/repositories/commercial_knowledge_repository.py):
+
+1. **`business_identities`**: identificador UUID, `cnpj` (`VARCHAR(14)` textual anulável com índice único para CNPJs não nulos, preservando zeros à esquerda), `external_id_type`/`external_id_value`, `reference_name`, `reference_name_normalized`, `country`, `source`, `status` (`ACTIVE`, `HISTORICAL`, `PROVISIONAL`, `UNVERIFIED`), `verification_status` (`UNVERIFIED`, `OFFICIAL_MATCH`, `MANUAL_VERIFIED`, `AMBIGUOUS`) e timestamps de auditoria (`first_seen_at`, `last_seen_at`, `last_official_sync_at`, `source_updated_at`).
+2. **`business_names`**: razões sociais e nomes (`LEGAL_NAME`, `TRADE_NAME`, `PREVIOUS_NAME`, `OFFICIAL_VARIANT`, `LEGACY_INDETERMINATE`), forma normalizada e compacta, vigência e origem.
+3. **`business_aliases`**: abreviações, grafias e variações de pontuação (`ABBREVIATION`, `SPELLING_VARIANT`, `PUNCTUATION_VARIANT`, `QUOTATION_NAME`, `LEGACY_ABBREVIATION`), **sem unicidade global**, preservando colisões explícitas entre empresas distintas.
+4. **`commercial_brands` e `brand_business_associations`**: marcas normalizadas/compactas associadas a identidades empresariais com `evidence_type`, `evidence_detail`, `source`, `verification_status` e vigência opcional.
+5. **`business_relationships`**: relacionamentos direcionais (`LEGACY_UNTYPED`, `HOLDER_MANUFACTURER`, `COMMERCIAL_REPRESENTATION`) com suporte a alvo ainda não resolvido (`target_identity_id = NULL` e `unresolved_target_name`).
+6. **`knowledge_import_batches`**: trilha transacional de importações com `file_sha256`, `is_dry_run`, contagens e `summary_json`.
+
+### 14.4. Importação Legada, Reconciliação Oficial e Resolvedor Desacoplado
+
+- **Importação legada idempotente ([`src/services/legacy_knowledge_import_service.py`](../src/services/legacy_knowledge_import_service.py) e CLI [`src/tasks/import_legacy_knowledge.py`](../src/tasks/import_legacy_knowledge.py)):**
+  - Comandos CLI (sem caminhos fixos em código):
+    - Dry-run isolado: `.venv\Scripts\python.exe -m src.tasks.import_legacy_knowledge --file <caminho_json> --database-url sqlite:///<caminho_db> --dry-run`
+    - Importação transacional: `.venv\Scripts\python.exe -m src.tasks.import_legacy_knowledge --file <caminho_json> --database-url sqlite:///<caminho_db>`
+  - Consolida duplicidades de CNPJ sem apagar nomes originais, valida dígito verificador módulo-11 preservando zeros à esquerda, preserva identidades oficiais existentes, grava `LEGACY_UNTYPED`/`UNVERIFIED` mesmo sem alvo resolvido e garante rollback completo em falhas ou `--dry-run` via savepoint.
+- **Reconciliação incremental com bases oficiais ([`src/services/commercial_official_sync_service.py`](../src/services/commercial_official_sync_service.py)):**
+  - Atualiza razões sociais oficiais de `drugs` e `medical_devices` por CNPJ mantendo o nome antigo como `PREVIOUS_NAME`, preserva todos os aliases/marcas legados e manuais, cria fabricantes estrangeiros ou nacionais sem CNPJ próprio mantendo `cnpj = NULL` (jamais atribuindo CNPJ do detentor ao fabricante), registra `HOLDER_MANUFACTURER` (`OFFICIAL_MATCH`) e nunca exclui identidades ausentes de novas extrações.
+- **Resolvedor independente ([`src/services/commercial_identity_resolver_service.py`](../src/services/commercial_identity_resolver_service.py)):**
+  - Ordem determinística: identificador exato (`CNPJ_EXACT`, `EXTERNAL_ID_EXACT`) → razão/nome (`NAME_EXACT`, `NAME_NORMALIZED`) → aliases (`ALIAS_EXACT`, `ALIAS_NORMALIZED`, `ALIAS_COMPACT`) → marcas (`BRAND_EXACT`, `BRAND_NORMALIZED`, `BRAND_COMPACT`).
+  - Sem fuzzy matching para confirmação de identidade; proteção estrita para tokens curtos (`len(norm) <= 3` ou `len(comp) <= 3`, como `jp`, `ems`, `j.p.`), exigindo match exato normalizado sem fallback compacto/substring; ambiguidades permanecem explícitas (`is_ambiguous = True` com lista de candidatos) e vínculos `LEGACY_UNTYPED` nunca são expandidos automaticamente.
+
+### 14.5. Resultados da Validação Isolada e Próxima Etapa (Fase 4B)
+
+- **Importação real em SQLite isolado (`raw_data/fase4a_validacao/legacy_isolated.db`):** `--dry-run` confirmou `0` registros gravados; importação completa registrou `entries_read=112`, `distinct_cnpjs=111`, `identities_created=111`, `names_created=112`, `aliases_created=299`, `relationships_created=80`, `relationships_unresolved_target=2`, `ambiguous_aliases=4` (`brace`, `ems`, `nikkho`, `sem`), `invalid_entries=0`; segunda execução produziu `identities_created=0`, `names_created=0`, `aliases_created=0`, `relationships_created=0`.
+- **Reconciliação ANVISA + legado em cópia isolada descartada (`raw_data/fase4a_validacao/official_sync_probe.json`):** `5.044` detentores reconciliados (`4.820` criados, `224` atualizados), `15` mudanças históricas arquivadas como `PREVIOUS_NAME`, `9.512` fabricantes sem CNPJ reconciliados com `cnpj = NULL` e `14.913` relacionamentos `HOLDER_MANUFACTURER`, preservando `299` aliases legados e `80` relacionamentos `LEGACY_UNTYPED`.
+- **Limitações atuais:** entradas legadas permanecem `UNVERIFIED` até confirmação oficial ou curadoria humana; vínculos marca ↔ detentor/fabricante originados de conferências concluídas e catálogos farmacêuticos ainda não foram populados.
+- **Proposta objetiva para a Fase 4B:** integrar `CommercialIdentityResolverService` de forma opcional/desacoplada ao índice comercial (`BrandVocabIndex` e busca de medicamentos/dispositivos), popular associações `BrandBusinessAssociation` auditadas a partir da base oficial e curadoria segura, e mensurar ganho e regressões em benchmark isolado antes de qualquer promoção operacional.

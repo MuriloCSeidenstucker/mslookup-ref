@@ -9,20 +9,17 @@
 [![Linting: Pylint](https://img.shields.io/badge/linting-pylint-yellowgreen)](https://github.com/pylint-dev/pylint)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/MuriloCSeidenstucker/mslookup-ref/blob/main/LICENSE)
 
-API para consulta de registros de medicamentos da ANVISA a partir de dados públicos.
+API e aplicação web local-first para consulta de registros sanitários da ANVISA (medicamentos e dispositivos médicos) e conferência operacional de propostas licitatórias, com foco em clareza, rastreabilidade e decisões técnicas defensáveis.
 
-Este projeto tem como objetivo facilitar a busca e análise de registros de medicamentos, utilizando os dados abertos da ANVISA, com foco em clareza, rastreabilidade e decisões técnicas defensáveis.
+> **Documentação normativa e governança do projeto:** consulte [`AGENTS.md`](AGENTS.md) e os documentos vigentes em [`docs/current/`](docs/current/04-ACTIVE_STATE.md).
 
 ## 📌 O que este projeto faz
 
-*   Baixa e processa dados públicos da ANVISA (CSV oficial)
-*   Normaliza informações relevantes para busca
-*   Armazena os dados localmente em banco de dados
-*   Disponibiliza uma API para busca de medicamentos por:
-    *   nome do produto
-    *   princípio ativo
-    *   empresa detentora do registro
-*   Aplica regras de negócio baseadas em análise empírica dos dados
+*   Baixa e processa dados públicos da ANVISA (`drugs` e `TA_PRODUTO_SAUDE_SITE.csv`)
+*   Normaliza informações relevantes para busca e ranqueamento em SQLite (`FTS5`)
+*   Disponibiliza API FastAPI (`/drugs/`, `/medical-devices`, `/conferences`) e frontend React (`frontend/`) para consulta individual e conferência item a item com importação/exportação `.xlsx`
+*   Mantém fundação desacoplada de conhecimento comercial (`business_identities`, aliases e reconciliação oficial)
+*   Aplica regras de negócio explícitas em [`docs/current/01-DOMAIN_RULES.md`](docs/current/01-DOMAIN_RULES.md)
 
 ## ❗ O que este projeto não faz
 
@@ -108,7 +105,9 @@ A documentação interativa (Swagger) pode ser acessada em:
 ## 🔍 Exemplo de uso
 
 ### Requisição
-`GET /drugs/search?product_name=metronidazol`
+`GET /drugs/?product_name=metronidazol`
+
+Para rotas de dispositivos médicos e conferências sanitárias, consulte [`docs/CONTRATOS_API_FRONTEND.md`](docs/CONTRATOS_API_FRONTEND.md) ou o Swagger interativo em `http://127.0.0.1:5000/docs`.
 
 ### Exemplo de resposta
 ```json

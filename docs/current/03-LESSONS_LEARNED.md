@@ -1,0 +1,103 @@
+# 03 — Lições Aprendidas (MSLookup)
+
+Registro factual dos problemas encontrados em operação real, diagnóstico e experimentação, com causa conhecida, solução adotada ou proposta e medida preventiva. Causas ainda não investigadas são explicitadas como tal.
+
+---
+
+## LL-01 — Perda de zeros à esquerda e formatação implícita no Excel
+
+- **Problema:** números de regularização sanitária iniciados por zero perderam o prefixo zero ao serem abertos/editados em planilhas externas, ou eram exportados como strings dentro de células com formato `General`.
+- **Causa conhecida:** planilhas externas gravavam identificadores como células numéricas no Excel, e a primeira exportação do sistema atribuía valor string sem configurar `number_format = "@"` nas células e colunas.
+- **Solução adotada:** na exportação (`src/services/excel_proposal_service.py`), colunas identificadoras (`Item` e `Número de Regularização`) recebem `data_type = "s"`, `number_format = "@"` em células preenchidas, vazias (`""`) e dimensões de coluna, além de proteção contra formula injection. Na importação externa (`parse_external_results_excel`), células `stored_as_numeric` são sinalizadas (`numeric_warning`) sem jamais inventar zeros ausentes.
+- **Medida preventiva:** testes automatizados de round-trip com identificadores iniciados por zero e armazenamento estrito de CNPJs como texto de `14` caracteres.
+
+## LL-02 — Confusão entre número original do item e posição na fila
+
+- **Problema:** operadores confundiam o índice posicional na lista filtrada (`row_order`) com o número licitatório original (`item_number`), especialmente quando apenas itens cotados eram exibidos ou a numeração possuía saltos.
+- **Causa conhecida:** interface inicial priorizava posição sequencial e filtros simples sem destaque primário do `item_number`, além de busca parcial em listas numéricas.
+- **Solução adotada:** exibição destacada de `Item [item_number]` com posição secundária, recurso `Ir ao item` por `item_number` exato, busca na lista priorizando correspondência exata e pareamento externo exclusivo por `item_number`.
+- **Medida preventiva:** invariante `DR-ITEM-01` e cobertura E2E com numeração descontínua (`mslookup.spec.ts`).
+
+## LL-03 — Navegação alterando indevidamente o estado de revisão
+
+- **Problema:** usar `Item anterior` / `Próximo item` durante a conferência marcava itens silenciosamente para revisão (`MARK_PENDING_REVISION`) ou interferia no status pendente.
+- **Causa conhecida:** acoplamento inicial entre ação de avanço/retorno no fluxo e chamada de atualização de revisão.
+- **Solução adotada:** navegação (`Item anterior`, `Próximo item`, salto exato e lista de itens) desacoplada de qualquer mutação no banco; mudança de status exige clique explícito em salvar decisão, limpar ou marcar revisão.
+- **Medida preventiva:** regra `DR-NAV-01` e asserção dedicada em teste E2E de navegação sem alterar estado.
+
+## LL-04 — Seleção de candidatos pouco intuitiva
+
+- **Problema:** selecionar um candidato exigia expandir o card ou acionava ações que pareciam misturar inspeção e conclusão do item.
+- **Causa conhecida:** ausência de controle direto no card recolhido e acoplamento visual entre escolher registro e avançar na fila.
+- **Solução adotada:** seleção direta pelo indicador circular ou card recolhido salvando imediatamente via API no item atual, mantendo expansão, cópia do número e abertura do portal ANVISA como ações independentes.
+- **Medida preventiva:** regra `DR-SEL-01` e testes unitários/E2E confirmando que expandir ou copiar não seleciona candidato.
+
+## LL-05 — Importação externa com divergências comerciais (descrição e marca)
+
+- **Problema:** na recuperação de Nova Ponte, planilhas externas apresentaram diferenças de descrição e marcas divergentes frente à proposta importada (itens `5`, `93`, `467` e `799`).
+- **Causa conhecida:** negociação/ajuste comercial ocorrido fora do MSLookup antes da preparação da planilha final, sem canal estruturado para registrar a mudança de marca nem distinguir candidatos antigos.
+- **Solução adotada:** prévia e resolução explícita em `ExternalImportService` e `ConferenceService.resolve_item_brand_divergence` (`skip`, `update_brand_and_apply`, `apply_keep_brand`), preservando `original_offered_brand`, gravando `brand_divergence_status` e sinalizando `candidates_brand_warning` para candidatos da marca anterior.
+- **Medida preventiva:** bloqueio de reaproveitamento automático futuro quando `brand_divergence_status == "UNRESOLVED"`.
+
+## LL-06 — Expressões administrativas de edital contaminando pesquisas
+
+- **Problema:** prefixos como `(Exclusivo ME) -` (`80` itens com `0/80` acertos no `v1`), abreviações como `DESC.`, cláusulas de edital (`COTA RESERVADA`, `CATMAT`, `GMS`) e medidas coladas (`13x45mm`, `20ml`) impediam match FTS com os nomes da ANVISA.
+- **Causa conhecida:** tokenizador inicial não removia blocos administrativos nem normalizava unidades coladas e substituía/descartava substantivos clínicos importantes.
+- **Solução adotada:** pipeline `desc_norm_v2` em `src/utils/device_search_tokens.py` e extração de `TechnicalTraits` (esterilidade, cirúrgico, látex, pó, reusabilidade, calibre/dimensões).
+- **Medida preventiva:** suíte dedicada `tests/unit/utils/device_search_v2_test.py` validando normalização de editais reais.
+
+## LL-07 — Truncamento de candidatos no SQL antes do ranqueamento
+
+- **Problema:** consultas amplas com mais de `50` registros compatíveis descartavam o registro correto antes do ranqueamento por relevância.
+- **Causa conhecida:** `MedicalDevicesRepository.search` aplicava `ORDER BY MIN(commercial_name_normalized), registration_number LIMIT page_size` na query SQL antes de executar `_rank_group` em Python, além de `_rank_group` ignorar `query_tokens_override`.
+- **Solução adotada:** ranqueamento e ordenação sobre os candidatos compatíveis antes da paginação em `MedicalDevicesRepository.search` e pipeline dedicado `search_conference_auto`.
+- **Medida preventiva:** regra de não fatiar resultados antes da ordenação final e testes integrados em `device_search_v2_test.py`.
+
+## LL-08 — Abandono prematuro da marca e consultas genéricas amplas
+
+- **Problema:** no algoritmo `v1`, `211/559` itens descartavam a marca ofertada caindo em fallback de `1` termo genérico (`kit`, `coletor`, `luvas`), gerando até `10.697` candidatos ou falhando em variações gráficas (`SOFTAID` ↔ `SOFT+AID`, `GTECH` ↔ `G-TECH`).
+- **Causa conhecida:** ausência de índice normalizado de vocabulário comercial das bases locais e fallback imediato que removia a restrição de marca antes de tentar variantes gráficas.
+- **Solução adotada:** `BrandVocabIndex` com match exato (proteção para siglas curtas `len <= 3`), match compacto (`len >= 4`) e match aproximado controlado (`len >= 5`), associado às estratégias `brand_*` em `search_conference_auto`.
+- **Medida preventiva:** verificação em `brand_vocab_cache_test.py` e proibição de queda genérica prematura sem esgotar sinais de marca.
+
+## LL-09 — Invalidação insuficiente de caches em memória (`BrandVocabIndex`)
+
+- **Problema:** cache indexado apenas por `id(bind)` e `(COUNT, MAX(id), MIN(id))` podia servir dados obsoletos após GC/reuso de endereço, `UPDATE` in-place preservando contagem/IDs ou inicialização concorrente duplicada.
+- **Causa conhecida:** Python reutiliza `id()` de objetos coletados, contadores agregados não detectam alteração de conteúdo com mesmo range de `rowid` e ausência de lock por estado de engine.
+- **Solução adotada:** `WeakKeyDictionary[Engine, _EngineCacheState]` + identidade do arquivo (`PRAGMA database_list main`), contador transacional `dataset_generations` alimentado por triggers SQLite, fallback de checksum, invalidação explícita pós-carga e double-checked locking por `build_lock`.
+- **Medida preventiva:** testes específicos de mutação in-place e múltiplos bancos em `brand_vocab_cache_test.py`.
+
+## LL-10 — Aliases empresariais ambíguos e siglas curtas
+
+- **Problema:** abreviações legadas como `ems`, `nikkho`, `brace`, `sem` correspondem a múltiplas empresas com CNPJs distintos; siglas curtas (`jp`, `j.p.`, `sr`, `bd`) geram falsos positivos se expandidas por substring ou compactação irrestrita.
+- **Causa conhecida:** dicionários informais de cotação usam nomes comerciais curtos compartilhados por grupos societários ou filiais diferentes.
+- **Solução adotada:** `business_aliases` sem unicidade global, retorno explícito de múltiplos candidatos com `is_ambiguous = True` em `CommercialIdentityResolverService` sem escolha arbitrária e bloqueio de fallback compacto/substring para tokens com `len(norm) <= 3` ou `len(comp) <= 3`.
+- **Medida preventiva:** regra `DR-KB-04`/`DR-KB-05` e testes obrigatórios para `jp`, `ems` e `nikkho`.
+
+## LL-11 — Relacionamentos empresariais legados sem contexto ou alvo resolvido
+
+- **Problema:** o campo `linked` de `sources/laboratories.json` (`81` entradas brutas) mistura vínculos sem natureza definida (`LEGACY_UNTYPED`), contém `2` razões sociais ausentes do próprio JSON (`FRESENIUS MEDICAL CARE LTDA` e `ABBOTT PRODUTOS PARA SAÚDE LTDA.`) e `11` diferenças nominais frente à ANVISA vigente.
+- **Causa conhecida:** mapeamento legado construído empiricamente sem separação entre grupo econômico, distribuidor, razão social anterior ou titularidade oficial.
+- **Solução adotada:** gravação isolada como `LEGACY_UNTYPED` + `UNVERIFIED` (permitindo `target_identity_id = NULL` com `unresolved_target_name`), proibição de expansão automática como empresas equivalentes e separação de vínculos oficiais `HOLDER_MANUFACTURER` (`OFFICIAL_MATCH`).
+- **Medida preventiva:** regra `DR-KB-06` e validação automática contra alvos não resolvidos na importação.
+
+## LL-12 — Limitações dos algoritmos e dados do projeto legado
+
+- **Problema:** a investigação em `D:/projects/mslookup_legacy_knowledge` mostrou que heurísticas legadas aplicavam distância de edição/fuzzy na identificação de empresas e misturavam dados de medicamentos, apresentações e abreviações sem status de verificação oficial.
+- **Causa conhecida:** foco do protótipo legado em flexibilizar busca textual de medicamentos sem camada normativa de identidade CNPJ.
+- **Solução adotada:** na Fase 4A, `CommercialIdentityResolverService` **proíbe fuzzy matching para confirmação de identidade empresarial**, separa origem oficial ANVISA de `LEGACY_DICTIONARY` (`UNVERIFIED`) e mantém `pdf_db.json` e o parser farmacêutico fora desta etapa até modelagem dedicada na Fase 4B+.
+- **Medida preventiva:** conferência por SHA-256 nas fontes externas, proibição de modificar `D:/projects/mslookup_legacy_knowledge` e exigência de aprovação antes de aproveitar catálogos adicionais.
+
+## LL-13 — Risco de sobreajuste e contaminação de benchmarks
+
+- **Problema:** usar o mesmo conjunto de itens diagnosticados (`Nova Ponte`) para calibrar e validar um algoritmo de pesquisa mascara falta de generalização e pode otimizar acidentalmente itens com marca divergente (`4` casos) ou registros ausentes na base local (`64/559` fora de `medical_devices`).
+- **Causa conhecida:** disponibilidade de apenas uma planilha operacional real completa durante a Fase 1–3, já analisada na formulação das hipóteses.
+- **Solução adotada:** preservação integral de `benchmark_inicial_nova_ponte.json`, particionamento via Union-Find sem vazamento em conjuntos disjuntos `dev` (`279`) e `eval` (`280`) (`splits_nova_ponte.json`), isolamento explícito dos `4` itens de marca divergente e registro integral das `31` regressões vs `142` recuperados sem rodadas adicionais de ajuste sobre o mesmo dataset.
+- **Medida preventiva:** executar novos experimentos em leitura isolada e buscar novas amostras operacionais independentes para validação externa antes de promover alterações futuras no ranking.
+
+## LL-14 — Truncamento oficial e divergência nominal entre fontes da ANVISA e legado
+
+- **Problema:** na reconciliação de empresas entre `laboratories.json`, `drugs` e `medical_devices`, `15` CNPJs apresentaram diferença textual no nome empresarial (`13` entre `drugs` e `medical_devices`, e `2` entre legado e `drugs`).
+- **Causa conhecida:** o CSV oficial `drugs` da ANVISA trunca a razão social em `registration_holder` após cerca de `63` caracteres do nome (`13` casos como `"GE HEALTHCARE DO BRASIL COMÉRCIO E SERVIÇOS PARA EQUIPAMENTOS M"` vs nome completo em `medical_devices`), enquanto diferenças legado vs ANVISA (`MYLAN` vs `VIATRIS`, `BRASTERAPICA EIRELI` vs `PHARMACEUTICA`) provêm de fonte legada não verificada sem comprovação cronológica. Além disso, a entrada duplicada do CNPJ `46179008000168` gerou colisão no alias `"brasterapica"` (`300` → `299`) e no auto-vínculo `EIRELI ↔ LTDA` (`81` → `80`).
+- **Solução adotada:** distinguir `LEGACY_INDETERMINATE` (origem não oficial) e `OFFICIAL_VARIANT` (fontes oficiais concomitantes ou truncadas, preservando o nome completo em `LEGAL_NAME`) de `PREVIOUS_NAME` (apenas alteração temporal comprovada na mesma fonte ou curadoria confirmada), além de acumular origens consolidadas em `BusinessAliasEntity.source_reference` e `BusinessRelationshipEntity.evidence`.
+- **Medida preventiva:** não rotular divergência entre fontes distintas como alteração histórica de razão social e manter testes de regressão em `commercial_knowledge_test.py`.

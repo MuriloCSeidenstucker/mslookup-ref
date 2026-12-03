@@ -1,0 +1,131 @@
+# 02 — Arquitetura do Sistema (MSLookup)
+
+Este documento descreve a arquitetura efetivamente implementada do MSLookup, seus limites entre módulos, responsabilidades, fluxos de dados e fronteiras entre o que está em produção e o que é evolução futura.
+
+---
+
+## 1. Visão Geral e Stack Tecnológica
+
+O MSLookup é uma aplicação local-first cliente-servidor para consulta sanitária de bases abertas da ANVISA e conferência operacional de propostas licitatórias:
+
+- **Backend:** Python `3.12` (`.python-version`), FastAPI `1.1.0` (`src/main.py`, `run.py`), SQLAlchemy `2.x` com SQLite em disco (`mslookup.db`), `openpyxl` para leitura/escrita `.xlsx`, `requests` + `certifi` para ingestão ANVISA, `uvicorn`. Gerenciado com Poetry (`pyproject.toml` / `poetry.lock`).
+- **Frontend:** React `19.1`, TypeScript `5.8`, Vite `6`, Tailwind CSS `v4`, `react-router-dom` `7.6`, fontes locais `@fontsource/inter` e `@fontsource/jetbrains-mono` (sem CDN em produção).
+- **Testes e Qualidade:** `pytest`, `pytest-cov`, `black`, `isort`, `pylint`, `pre-commit` no backend; `Vitest` + Testing Library e `Playwright` (Chromium E2E em banco isolado) no frontend.
+
+---
+
+## 2. Organização em Camadas e Limites entre Módulos
+
+```
+src/
+  core/          -> Enums, dataclasses de domínio e exceções (sem dependência de DB/HTTP)
+  infra/db/      -> Conexão SQLAlchemy, Base, entidades ORM, FTS5 e triggers SQLite
+  repositories/  -> Consultas SQL/ORM/FTS5, normalização de critérios, ranqueamento e caches
+  services/      -> Orquestração de casos de uso, regras transacionais, import/export Excel
+  tasks/         -> CLIs de ingestão ANVISA e importação legada
+  api/           -> Rotas FastAPI, schemas Pydantic e tratamento unificado de erros
+  utils/         -> Normalização textual, tokenização/traços técnicos v2 e logging
+frontend/src/
+  api/           -> Cliente HTTP fetch e tipos TypeScript
+  components/    -> UI modular (CandidateCard, ComplementarySearchBox, modais)
+  pages/         -> Telas de fluxo único (Home, NewConference, Workspace, ReviewExport, Lookup)
+  utils/         -> Regras auxiliares de apresentação/validação sanitária
+```
+
+### Fronteira Estrita entre Motores e Conhecimento Comercial
+
+- **Motor de Medicamentos** (`DrugsRepository`, `DrugFinderService`, `drug_routes.py`) e **Motor de Dispositivos Médicos** (`MedicalDevicesRepository`, `MedicalDeviceSearchService`, `BrandVocabIndex`, `device_search_tokens.py`, `medical_device_routes.py`) operam com tabelas, tokenizadores e heurísticas especializadas **completamente separadas**.
+- **Base de Conhecimento Comercial (Fase 4A)** (`commercial_knowledge_entity.py`, `CommercialKnowledgeRepository`, `LegacyKnowledgeImportService`, `CommercialIdentityResolverService`, `CommercialOfficialSyncService`) é **desacoplada** dos motores de pesquisa atuais e não altera ranqueamento, rotas HTTP nem o `mslookup.db` operacional nesta etapa.
+
+---
+
+## 3. Persistência e Schema SQLite
+
+Configurada em [`src/infra/db/settings/connection.py`](../../src/infra/db/settings/connection.py) e [`src/infra/db/settings/create_tables.py`](../../src/infra/db/settings/create_tables.py):
+- `PRAGMA foreign_keys=ON` em todas as conexões; `PRAGMA journal_mode=WAL` em arquivo e `StaticPool` em `:memory:`.
+- `create_tables.py` cria tabelas ORM via `Base.metadata.create_all`, índice FTS5 + triggers (`medical_devices_ai/ad/au`), tabela/triggers de geração (`dataset_generations` com `medical_devices_gen_ai/ad/au`) e evoluções aditivas compatíveis com bancos existentes (`ensure_conference_history_schema`).
+
+### Conjuntos de Tabelas
+
+1. **Bases Oficiais ANVISA (somente-leitura para a UI; substituídas na ingestão):**
+   - `drugs` (`DrugEntity`)
+   - `medical_devices` (`MedicalDeviceEntity`), `medical_device_models` (`MedicalDeviceModelEntity`), `ingestion_metadata` (`IngestionMetadataEntity`)
+   - `medical_devices_fts` (tabela virtual FTS5 `unicode61 remove_diacritics 0`) e `dataset_generations` (contador transacional de mutações)
+2. **Conferência Sanitária e Auditoria:**
+   - `conferences` (`ConferenceEntity`), `conference_items` (`ConferenceItemEntity`), `conference_item_candidates` (`ConferenceItemCandidateEntity`)
+   - `conference_search_events` (`ConferenceSearchEventEntity`), `conference_decision_events` (`ConferenceDecisionEventEntity`), `conference_external_imports` (`ConferenceExternalImportEntity`)
+3. **Conhecimento Comercial (Fase 4A — schema presente no ORM, não aplicado ao `mslookup.db` operacional nesta etapa):**
+   - `business_identities`, `business_names`, `business_aliases`, `commercial_brands`, `brand_business_associations`, `business_relationships`, `knowledge_import_batches`
+
+---
+
+## 4. Fluxos de Negócio, API e Frontend
+
+Os contratos JSON completos e exemplos de requisição/resposta residem em [`docs/CONTRATOS_API_FRONTEND.md`](../CONTRATOS_API_FRONTEND.md) (fonte canônica OpenAPI em `GET /openapi.json`). Resumo arquitetural:
+
+- **Erros unificados (`src/api/errors/error_handler.py`):** erros de domínio (`400 BadRequest`, `404 NotFound`) serializam `{"errors": [{"title", "detail"}]}`; erros Pydantic usam `422`.
+- **Conferências, consulta manual compartilhada e pesquisa assíncrona:**
+  - `SanitaryRegistrationLookupService` (`src/services/sanitary_registration_lookup_service.py`) centraliza a consulta exata por dígitos (com preservação de zeros à esquerda) em `MedicalDevicesRepository` e `DrugsRepository.list_by_registration_number` tanto para `ConferenceService` quanto para `ExternalImportService`, tratando correspondências ausentes ou ambíguas (`AMBIGUOUS`) explicitamente.
+  - `POST /conferences/{id}/search` altera `search_running=True` e executa `ConferenceSearchService._execute_batch` em `threading.Thread` (ou síncrono com `run_async=false`), persistindo progresso consultado via `GET /conferences/{id}/progress`.
+- **Interface React (`frontend/src/App.tsx`):** cinco rotas principais (`/`, `/conferences/new`, `/conferences/:conferenceId`, `/conferences/:conferenceId/review`, `/lookup`), coluna única central (`max-w-[780px]`), seguindo [`docs/design/README.md`](../design/README.md) e [`docs/design/DESIGN.md`](../design/DESIGN.md).
+
+---
+
+## 5. Ingestão das Bases Oficiais e Normalização
+
+- **Medicamentos (`src/tasks/anvisa_ingestion.py`, `validator.py`, `loader.py`):** download CSV ANVISA, validação estrutural, cálculo de `is_registration_valid`, normalização de strings vazias em `active_ingredient` para `None` e substituição da tabela `drugs`.
+- **Dispositivos Médicos (`src/tasks/medical_devices_ingestion.py`, `medical_devices_validator.py`, `medical_devices_loader.py`):** validação de 12 colunas (`TA_PRODUTO_SAUDE_SITE.csv`), carga transacional de `medical_devices`, rebuild de `medical_devices_fts`, atualização de `ingestion_metadata`, chamada explícita a `invalidate_brand_vocab_cache(bind)` e reconciliação não destrutiva de `conference_items` afetados (`base_change_alert` / `PENDING_REVISION`). Base de modelos (`medical_device_models_loader.py`) é opcional e independente.
+- **Normalização textual:**
+  - Geral (`src/utils/normalizer.py`): minúsculas, remoção de diacríticos e colapso básico de caracteres.
+  - Edital/produto v2 (`src/utils/device_search_tokens.py`, `DESC_NORM_VERSION`): limpeza de cláusulas administrativas (`(Exclusivo ME)`, `COTA RESERVADA`, `CATMAT`, `GMS`, `REGISTRO ANVISA`), expansão de `DESC.` → `descartavel`, separação de dimensões coladas (`13x45mm`, `20ml`), restauração de termos clínicos e extração de `TechnicalTraits` respeitando negações antes de positivos.
+  - Conhecimento comercial (`src/repositories/commercial_knowledge_repository.py`): `normalize_commercial_text` (preserva separação entre tokens) e `compact_commercial_text` (remove pontuação/espaços preservando alfanuméricos).
+
+---
+
+## 6. Mecanismos de Pesquisa, Ranqueamento e Caches
+
+- **Busca automática em lote (`AUTO_SEARCH_ALGORITHM_VERSION = "medical_devices_search_v2"`):** executada por `ConferenceSearchService` via `MedicalDevicesRepository.search_conference_auto`. Combina estratégias multi-consulta com marca (`brand_and_4`, `brand_and_2`, `brand_head_or`, `brand_syn_or`, `brand_portfolio` limitado até `120` registros), fallback por produto (`prod_and_4`, `prod_and_2`, `prod_syn_or`) e fallback na tabela de modelos quando necessário, ordenando hierarquicamente por compatibilidade de marca (`b_tier`), presença de produto/sinônimo principal, cobertura ponderada, contradições de `TechnicalTraits`, traços compatíveis, especificidade e BM25 antes de aplicar paginação/limite (`DEFAULT_STORED_CANDIDATES_LIMIT = 50`).
+- **Busca complementar / endpoint `GET /medical-devices/search` (`COMPLEMENTARY_SEARCH_ALGORITHM_VERSION = "medical_devices_criteria_v1"`):** `MedicalDevicesRepository.search` ordena e ranqueia candidatos compatíveis em Python antes de fatiar `page`/`page_size`, eliminando truncamento alfabético prévio do SQL.
+- **Índice e cache de marcas (`src/repositories/device_brand_index.py`, `BrandVocabIndex`):**
+  - Escopado por instância de `Engine` via `WeakKeyDictionary[Engine, _EngineCacheState]`, identidade de arquivo (`dialect`, `url`, `PRAGMA database_list main`) e double-checked locking (`state.build_lock`).
+  - Assinatura combina `COUNT`, `MAX(id)`, `MIN(id)`, `ingestion_metadata`, geração transacional de `dataset_generations` e fallback de checksum para tabelas sem triggers ou pequenas (`<= 2000` linhas).
+  - Resolução de marca em 3 camadas: match exato com fronteira de palavra (obrigatório para tokens `<= 3` chars), match compacto (`len >= 4`, ex. `SOFTAID` ↔ `SOFT+AID`) e match fonético/aproximado controlado (`len >= 5`).
+
+---
+
+## 7. Base de Conhecimento Comercial e Resolvedor (Fase 4A)
+
+- **`LegacyKnowledgeImportService` e CLI (`src/tasks/import_legacy_knowledge.py`):** importa dicionários JSON validando formato, CNPJs módulo-11 e colisões; acumula múltiplas origens em `BusinessAliasEntity.source_reference` e múltiplas declarações consolidadas em `BusinessRelationshipEntity.evidence`; `--dry-run` executa via savepoint `begin_nested()` seguido de rollback; erro durante persistência aciona rollback integral.
+- **`CommercialOfficialSyncService`:** reconcilia `drugs` (regex `^(\d{14})\s*-\s*(.+)$`) e `medical_devices` (`holder_cnpj`, `holder_name`, `manufacturer_name`, `manufacturer_country`), distinguindo `LEGACY_INDETERMINATE`, `OFFICIAL_VARIANT` (ex.: truncamentos em `drugs`) e `PREVIOUS_NAME` (apenas mudança temporal comprovada), preservando aliases manuais e fabricantes sem CNPJ com `cnpj = None`, além de registrar contexto de registros sanitários em `HOLDER_MANUFACTURER` (`portfolio_equivalence=false`).
+- **`CommercialIdentityResolverService`:** consulta direta indexada no banco de dados (sem cache acoplado nesta fase) respeitando hierarquia `CNPJ_EXACT` → `EXTERNAL_ID_EXACT` → `NAME_*` → `ALIAS_*` → `BRAND_*`, proteção para tokens curtos e sinalização explícita de ambiguidade (`is_ambiguous = True`).
+
+---
+
+## 8. Infraestrutura Local, Segurança, Backups e Variáveis
+
+- **Rede local e CORS (`run.py`, `src/main.py`, `frontend/vite.config.ts`):**
+  - Backend padrão em `127.0.0.1:5000` (`API_HOST`, `API_PORT`); CORS parametrizado por `CORS_ALLOWED_ORIGINS` (padrão `localhost:5173`/`127.0.0.1:5173`), rejeitando wildcard `*` e expondo `Content-Disposition`.
+  - Frontend parametrizável via `VITE_API_BASE_URL` e `VITE_DEV_HOST` (com proxy `/api` no dev server Vite).
+- **Segurança e acesso:** aplicação desenhada para uso local/LAN controlada, **sem autenticação ou controle de perfis implementado**. Dados comerciais reais, `.db`, `.env` e `raw_data/` são excluídos do versionamento via `.gitignore`.
+- **Backups e migrações:** não há Alembic; evolução de schema ocorre via `create_tables.py` (aditiva em colunas de conferência) e backups consistentes do SQLite são gerados manualmente antes de cada fase via `sqlite3.Connection.backup()` em `raw_data/backups/`.
+
+---
+
+## 9. Testes, Benchmarks e Variáveis / Parâmetros
+
+- **Suítes automatizadas:**
+  - Backend (`tests/unit/`, `tests/integration/`, executados sobre `sqlite:///:memory:` ou arquivos em `tmp_path` com `DATABASE_URL` isolada).
+  - Frontend unitário (`Vitest` em `frontend/src/**/*.test.*`) e E2E (`Playwright` em `frontend/e2e/mslookup.spec.ts` com servidor dedicado `e2e_backend.py` e SQLite temporário em `frontend/e2e/.tmp/`).
+- **Benchmarks isolados:** utilizam snapshot fixo e splits disjuntos sem vazamento (`dev` e `eval` em `raw_data/fase3_experimentos/splits_nova_ponte.json`), executados sempre em leitura isolada sobre cópias/backups.
+- **Variáveis de ambiente e constantes verificadas no código:**
+  - Backend: `DATABASE_URL` (padrão `sqlite:///mslookup.db`), `API_HOST` (`127.0.0.1`), `API_PORT` (`5000`), `CORS_ALLOWED_ORIGINS`, `LOG_LEVEL` (`INFO`), `MSLOOKUP_LEGACY_KNOWLEDGE_FILE`.
+  - Frontend: `VITE_API_BASE_URL` (`http://127.0.0.1:5000`), `VITE_DEV_HOST` (`127.0.0.1`).
+  - Versões fixas de algoritmo no código: `AUTO_SEARCH_ALGORITHM_VERSION = "medical_devices_search_v2"` e `COMPLEMENTARY_SEARCH_ALGORITHM_VERSION = "medical_devices_criteria_v1"` (não existe feature flag de runtime alternando entre `v1` e `v2`).
+
+---
+
+## 10. Arquitetura Futura (Não Implementada — Planejamento Fase 4B+)
+
+1. Integração opcional e mensurada de `CommercialIdentityResolverService` ao índice comercial de busca (`BrandVocabIndex` / pipeline de dispositivos e medicamentos), tratando aliases e marcas curadas sem expandir vínculos não verificados.
+2. Curadoria e população segura de `commercial_brands` e `brand_business_associations` a partir das bases oficiais e histórico verificado de conferências (`brand_divergence_status != "UNRESOLVED"` e `manual_unverified == False`).
+3. Evolução dedicada para pesquisa de medicamentos (princípio ativo, concentração, forma farmacêutica, apresentação) e aproveitamento controlado de catálogos legados auditados (`pdf_db.json`).

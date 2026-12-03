@@ -4,7 +4,7 @@ A referência principal é `conferencia-principal/screen.webp`. As quatro outras
 
 ## Precedência
 
-As regras de negócio aprovadas e os contratos reais da API prevalecem. O `DESIGN.md` original foi preservado e ainda contém diretrizes antigas de alta densidade e painéis laterais; o AGY deve consolidá-lo de acordo com estas orientações e o prompt de implementação aprovado.
+As regras de negócio aprovadas ([`docs/current/01-DOMAIN_RULES.md`](../current/01-DOMAIN_RULES.md)) e os contratos reais da API ([`docs/CONTRATOS_API_FRONTEND.md`](../CONTRATOS_API_FRONTEND.md)) prevalecem. O arquivo [`DESIGN.md`](DESIGN.md) foi atualizado para refletir os tokens visuais e o fluxo aprovado em `conferencia-principal/screen.webp`.
 
 ## Ajustes obrigatórios
 

@@ -163,17 +163,21 @@ Separação limpa por contraste tonal entre `#f8f9ff` e `#ffffff` + bordas sutis
 ## Components
 
 ### 1. Cartão do Item em Análise
-- Eyebrow com número original do item (`Item #<número>`), status cotado/não cotado e estado da decisão.
-- Descrição integral do edital em destaque + Marca ofertada.
+- Eyebrow com destaque para o identificador licitatório original (`Item [item_number]`), mantendo a posição ordinal na fila (`A / B`) apenas como referência secundária, além de badge cotado/não cotado e estado da decisão.
+- Descrição integral do edital em destaque + Marca ofertada (preservando indicação quando divergente/atualizada por importação externa).
 - Metadados secundários (unidade, quantidade, preço unitário, fabricante/modelo/código comercial extras) discretos ou recolhíveis, exibindo apenas dados realmente presentes.
-- Navegação de sequência (`Item anterior`, posição `A / B`, `Próximo` / `Próximo pendente`) e **uma única ação de pular item**.
+- Navegação de sequência (`Item anterior`, `Próximo item`, salto exato em `Ir ao item` e abertura sob demanda da `Lista de itens`) sem alterar estados de revisão ou decisão, além de **uma única ação explícita de pular / marcar para revisão**.
 
-### 2. Registros Candidatos (Accordion)
-- Título objetivo: `"N registros encontrados para este produto"`, diferenciando total encontrado e quantidade exibida (paginação/carregamento progressivo), sem numeração ordinal de candidatos e sem scores percentuais.
-- **Recolhido por padrão:** exibe apenas nome comercial, número de regularização (`JetBrains Mono`) e detentor/fabricante devidamente identificado. Expandir não seleciona.
-- **Expandido sob demanda:** exibe nome técnico, detentor, CNPJ, fabricantes e países, classe de risco, validade informada, modelos (quando disponíveis), evidências textuais e data/origem da base; contém ações `Consultar na Anvisa` (nova aba, sem marcar verificação automática), `Copiar número` e `Selecionar registro`.
-- **Estado sem candidatos:** preserva a mesma coluna central com mensagem `"Nenhum candidato encontrado."`, esclarecendo que ausência de candidato não implica isenção ou irregularidade sanitária, e oferecendo pesquisa complementar, consulta oficial à Anvisa, definição manual e pular item.
+### 2. Registros Candidatos e Seleção Direta
+- Título objetivo: `"N registros encontrados para este produto"`, exibindo inicialmente os `5` primeiros registros ordenados por relevância e mantendo controle progressivo (`Carregar mais registros`), sem numeração ordinal de candidatos e sem scores percentuais.
+- **Recolhido por padrão com seleção direta:** exibe nome comercial, número de regularização (`JetBrains Mono`), detentor/fabricante e indicador circular interativo para seleção imediata permanecendo no item atual. Expandir detalhes ou copiar o número jamais seleciona o candidato.
+- **Expandido sob demanda:** exibe nome técnico, detentor, CNPJ, fabricantes e países, classe de risco, validade informada, modelos (quando disponíveis), evidências textuais e data/origem da base; contém ações independentes `Consultar na Anvisa` (nova aba, sem marcar verificação automática), `Copiar número` e `Selecionar registro`.
+- **Pesquisa complementar sempre visível:** campos editáveis para termos/marca e fabricante/modelo separados, sem sobrescrever decisões já salvas.
+- **Estado sem candidatos:** preserva a mesma coluna central com mensagem `"Nenhum candidato encontrado."`, esclarecendo que ausência de candidato não implica isenção ou irregularidade sanitária, e mantendo pesquisa complementar, consulta oficial à Anvisa, definição manual e pular item.
 
 ### 3. Definir Manualmente (Ponto de Acesso Único)
 - Um único acesso `"Definir manualmente"` posicionado abaixo dos candidatos (inclusive no estado sem candidatos).
-- Modal contextual e acessível exibindo apenas os campos pertinentes ao enquadramento escolhido (`REGISTERED`, `NOTIFIED`, `EXEMPT`, `NOT_APPLICABLE`, `OTHER`, `PENDING`), sem normas ou justificativas predefinidas, preservando as validações da API e exibindo prévia simples do texto de exportação.
+- Modal contextual e acessível exibindo apenas os campos pertinentes ao enquadramento escolhido (`REGISTERED`, `NOTIFIED`, `NUMBER_PROVIDED`, `EXEMPT`, `NOT_APPLICABLE`, `OTHER`, `PENDING`), sem normas ou justificativas predefinidas: `OTHER` exige texto descritivo para relatório; `EXEMPT` e `NOT_APPLICABLE` permitem gravação direta ou fundamentada; registros manuais preservam zero à esquerda e consultam bases locais sem inferir verificação oficial automática.
+
+### 4. Revisão, Importação Externa e Exportação
+- Tela `Revisão e exportação` (`/conferences/:conferenceId/review`) e menu contextual na página inicial oferecem `Importar resultados` (`ExternalImportModal`) para associação exata por `item_number`, prévia resumida com comparação lado a lado e resolução explícita de divergências de marca/descrição, além de exportação `.xlsx` livre (inclusive parcial).

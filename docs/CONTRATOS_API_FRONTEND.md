@@ -22,7 +22,7 @@ Todos os erros de domínio e exceções tratadas seguem o formato unificado de [
   "errors": [
     {
       "title": "BadRequest",
-      "detail": "Justificativa textual é obrigatória para isenção, não aplicabilidade ou outra condição regulatória."
+      "detail": "Informe o texto destinado ao relatório para outra condição regulatória."
     }
   ]
 }
@@ -324,7 +324,21 @@ Retorna os detalhes de um registro específico (`MedicalDeviceGroupSchema`, `200
   - **Células de identificadores sanitários (`Item` e `Número de Regularização`):** exportadas como string (`data_type = "s"`) com formato explícito Texto (`number_format = "@"`), inclusive em células vazias e dimensões de coluna, preservando zeros à esquerda.
   - **Query params:**
     - `only_quoted` (`bool`, padrão `false`): exporta somente itens cotados se `true`.
-    - `require_complete` (`bool`, padrão `false`): se `true` e houver itens cotados pendentes, retorna `400 BadRequest`; se `false`, permite exportação parcial sinalizada na aba `Resumo_Conferencia`.
+    - `require_complete` (`bool`, padrão `false`): **parâmetro obsoleto mantido apenas por compatibilidade de assinatura e sem efeito funcional** — exportações parciais são sempre permitidas, inclusive para conferências incompletas (itens pendentes recebem marcação na aba `Resumo_Conferencia`).
   - **Headers relevantes para o frontend:**
     - `Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`
-    - `Content-Disposition: attachment; filename="<nome>_conferida.xlsx"` (exposto via CORS em `Access-Control-Expose-Headers`).
+    - `Content-Disposition: attachment; filename="Conferencia_<nome>.xlsx"` (exposto via CORS em `Access-Control-Expose-Headers`).
+
+---
+
+## 6. Fase 4A — Contratos Internos da Base de Conhecimento Comercial (Sem Rotas HTTP)
+
+A Fase 4A introduz camada de persistência e serviços internos reutilizáveis entre medicamentos e dispositivos médicos **sem alterar** endpoints HTTP, schemas de API ou interface frontend existentes nas Fases 2 e 3:
+
+- **Serviço de resolução (`src/services/commercial_identity_resolver_service.py`):**
+  - `CommercialIdentityResolverService.resolve(brand_or_lab=None, manufacturer=None, business_identifier=None, domain_context=None) -> CommercialResolutionResult`
+  - Retorna `candidates: list[IdentityCandidate]`, `resolved: bool`, `is_ambiguous: bool` e `ambiguity_reason: Optional[str]`, garantindo ordem determinística, preservação de zero à esquerda em `cnpj` (texto de `14` dígitos ou `null` para fabricantes sem CNPJ), bloqueio de fallback compacto/substring para siglas curtas (`len <= 3`) e exposição explícita de colisões (`ems`, `nikkho`, etc.) sem escolha arbitrária.
+- **Serviço e CLI de importação legada (`src/services/legacy_knowledge_import_service.py`, `src/tasks/import_legacy_knowledge.py`):**
+  - `python -m src.tasks.import_legacy_knowledge --file <caminho_json> [--dry-run] [--database-url <url>]` retorna relatório JSON (`LegacyImportReport`).
+- **Reconciliação incremental com bases oficiais (`src/services/commercial_official_sync_service.py`):**
+  - `CommercialOfficialSyncService.sync_from_official_bases(include_drugs=True, include_medical_devices=True, dry_run=False) -> OfficialSyncReport`.
