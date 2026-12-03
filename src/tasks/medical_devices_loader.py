@@ -20,6 +20,9 @@ from src.infra.db.entities.medical_device_entity import (
 from src.infra.db.settings.connection import get_session
 from src.infra.db.settings.create_tables import ensure_fts_triggers
 from src.repositories.device_brand_index import invalidate_brand_vocab_cache
+from src.services.commercial_search_bridge_service import (
+    invalidate_commercial_device_cache,
+)
 from src.utils.normalizer import normalize_text
 
 logger = logging.getLogger(__name__)
@@ -297,6 +300,7 @@ def load_medical_devices_csv(
                     )
             db_session.commit()
             invalidate_brand_vocab_cache(bind)
+            invalidate_commercial_device_cache(bind)
         except Exception:
             db_session.rollback()
             raise

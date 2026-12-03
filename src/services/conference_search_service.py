@@ -434,6 +434,9 @@ class ConferenceSearchService:
             "traits": asdict(res["traits"]),
             "candidate_limit": candidate_limit,
         }
+        comm_meta = res.get("commercial_resolution")
+        if comm_meta and comm_meta.get("enabled"):
+            original_criteria["commercial_resolution"] = comm_meta
         return (
             status,
             res["terms_used"],

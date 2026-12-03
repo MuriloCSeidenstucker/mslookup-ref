@@ -35,7 +35,7 @@ frontend/src/
 ### Fronteira Estrita entre Motores e Conhecimento Comercial
 
 - **Motor de Medicamentos** (`DrugsRepository`, `DrugFinderService`, `drug_routes.py`) e **Motor de Dispositivos Médicos** (`MedicalDevicesRepository`, `MedicalDeviceSearchService`, `BrandVocabIndex`, `device_search_tokens.py`, `medical_device_routes.py`) operam com tabelas, tokenizadores e heurísticas especializadas **completamente separadas**.
-- **Base de Conhecimento Comercial (Fase 4A)** (`commercial_knowledge_entity.py`, `CommercialKnowledgeRepository`, `LegacyKnowledgeImportService`, `CommercialIdentityResolverService`, `CommercialOfficialSyncService`) é **desacoplada** dos motores de pesquisa atuais e não altera ranqueamento, rotas HTTP nem o `mslookup.db` operacional nesta etapa.
+- **Base de Conhecimento Comercial (Fase 4A) e Ponte Experimental (Fase 4B):** (`commercial_knowledge_entity.py`, `CommercialKnowledgeRepository`, `LegacyKnowledgeImportService`, `CommercialIdentityResolverService`, `CommercialOfficialSyncService`, `CommercialSearchBridgeService`) mantêm-se isoladas e **desativadas por padrão** via feature flag `MSLOOKUP_COMMERCIAL_INTEGRATION`, sem alterar resultados de `v2` quando desligadas nem modificar o motor de medicamentos.
 
 ---
 
@@ -98,6 +98,20 @@ Os contratos JSON completos e exemplos de requisição/resposta residem em [`doc
 - **`LegacyKnowledgeImportService` e CLI (`src/tasks/import_legacy_knowledge.py`):** importa dicionários JSON validando formato, CNPJs módulo-11 e colisões; acumula múltiplas origens em `BusinessAliasEntity.source_reference` e múltiplas declarações consolidadas em `BusinessRelationshipEntity.evidence`; `--dry-run` executa via savepoint `begin_nested()` seguido de rollback; erro durante persistência aciona rollback integral.
 - **`CommercialOfficialSyncService`:** reconcilia `drugs` (regex `^(\d{14})\s*-\s*(.+)$`) e `medical_devices` (`holder_cnpj`, `holder_name`, `manufacturer_name`, `manufacturer_country`), distinguindo `LEGACY_INDETERMINATE`, `OFFICIAL_VARIANT` (ex.: truncamentos em `drugs`) e `PREVIOUS_NAME` (apenas mudança temporal comprovada), preservando aliases manuais e fabricantes sem CNPJ com `cnpj = None`, além de registrar contexto de registros sanitários em `HOLDER_MANUFACTURER` (`portfolio_equivalence=false`).
 - **`CommercialIdentityResolverService`:** consulta direta indexada no banco de dados (sem cache acoplado nesta fase) respeitando hierarquia `CNPJ_EXACT` → `EXTERNAL_ID_EXACT` → `NAME_*` → `ALIAS_*` → `BRAND_*`, proteção para tokens curtos e sinalização explícita de ambiguidade (`is_ambiguous = True`).
+- **Integração Experimental sob Feature Flag (`src/services/commercial_search_bridge_service.py` — Fase 4B):**
+  - Controlada por `MSLOOKUP_COMMERCIAL_INTEGRATION` (`False` quando ausente ou diferente de `1|true|yes|on`). Quando desativada, `search_conference_auto` executa exatamente `v2` sem tocar em tabelas comerciais (funciona inclusive em bancos sem schema comercial); se ativada em banco sem tabelas comerciais, degrada graciosamente com `tables_available=False`.
+  - `_CommercialDeviceMap` (em `WeakKeyDictionary[Engine, ...]`, invalidado junto com `BrandVocabIndex` por `invalidate_commercial_device_cache` e `_compute_dataset_signature`) mapeia CNPJs de detentores e razões normalizadas em `medical_devices`.
+  - **Política de confiança no ranqueamento:** quando `use_commercial_integration=True`, registros recuperados apenas por evidência comercial **nunca** superam matches textuais diretos (`b_tier` `0` exato / `1` compacto) e **só** recebem ajuste de `b_tier` (`1.5` para evidência oficial/curada; `2.3` para legada não verificada ou ambígua) se houver compatibilidade de produto (`any_prod_match == True`) e zero contradição técnica (`t_contra == 0`). Vínculos `LEGACY_UNTYPED` e expansões transitivas permanecem bloqueados; evidências e resolução comercial são gravadas em `match_evidences` e `original_criteria_json["commercial_resolution"]`.
+  - A camada `CommercialSearchBridgeService` mantém resolução empresarial agnóstica para futura reutilização pelo motor de medicamentos.
+
+### Procedimentos Operacionais de Schema, Sincronização, Ativação e Reversão
+1. **Backup prévio obrigatório:** gerar backup via `sqlite3.Connection.backup()` em `raw_data/backups/` validando `PRAGMA integrity_check` antes de alterar o banco real.
+2. **Aplicação do schema comercial:** executar `.venv\Scripts\python.exe -m src.infra.db.settings.create_tables` (aditivo, não destrutivo).
+3. **Reconciliação com bases oficiais:** executar `CommercialOfficialSyncService(session).sync_from_official_bases()` sobre `drugs` e `medical_devices`.
+4. **Importação de dicionário legado (opcional):** executar primeiro `--dry-run` via `python -m src.tasks.import_legacy_knowledge --file <caminho_json> --database-url <url> --dry-run`, e depois sem `--dry-run`.
+5. **Ativação e desativação:** definir `MSLOOKUP_COMMERCIAL_INTEGRATION=1` (ou `true`) no ambiente do backend para ativar e reiniciar a API; remover ou definir como `0` para desativar imediatamente com retorno integral ao comportamento `v2`.
+6. **Atualizações e caches:** `load_medical_devices_csv` invalida automaticamente `BrandVocabIndex` e `_CommercialDeviceMap` via `dataset_generations` e chamadas explícitas (`invalidate_brand_vocab_cache`, `invalidate_commercial_device_cache`).
+7. **Reversão operacional:** desativar `MSLOOKUP_COMMERCIAL_INTEGRATION` restaura o comportamento `v2` sem exigir alteração de schema; para reverter dados/tabelas no SQLite, restaurar o backup consistente de `raw_data/backups/`.
 
 ---
 
@@ -118,14 +132,14 @@ Os contratos JSON completos e exemplos de requisição/resposta residem em [`doc
   - Frontend unitário (`Vitest` em `frontend/src/**/*.test.*`) e E2E (`Playwright` em `frontend/e2e/mslookup.spec.ts` com servidor dedicado `e2e_backend.py` e SQLite temporário em `frontend/e2e/.tmp/`).
 - **Benchmarks isolados:** utilizam snapshot fixo e splits disjuntos sem vazamento (`dev` e `eval` em `raw_data/fase3_experimentos/splits_nova_ponte.json`), executados sempre em leitura isolada sobre cópias/backups.
 - **Variáveis de ambiente e constantes verificadas no código:**
-  - Backend: `DATABASE_URL` (padrão `sqlite:///mslookup.db`), `API_HOST` (`127.0.0.1`), `API_PORT` (`5000`), `CORS_ALLOWED_ORIGINS`, `LOG_LEVEL` (`INFO`), `MSLOOKUP_LEGACY_KNOWLEDGE_FILE`.
+  - Backend: `DATABASE_URL` (padrão `sqlite:///mslookup.db`), `API_HOST` (`127.0.0.1`), `API_PORT` (`5000`), `CORS_ALLOWED_ORIGINS`, `LOG_LEVEL` (`INFO`), `MSLOOKUP_LEGACY_KNOWLEDGE_FILE`, `MSLOOKUP_COMMERCIAL_INTEGRATION` (`False` por padrão).
   - Frontend: `VITE_API_BASE_URL` (`http://127.0.0.1:5000`), `VITE_DEV_HOST` (`127.0.0.1`).
-  - Versões fixas de algoritmo no código: `AUTO_SEARCH_ALGORITHM_VERSION = "medical_devices_search_v2"` e `COMPLEMENTARY_SEARCH_ALGORITHM_VERSION = "medical_devices_criteria_v1"` (não existe feature flag de runtime alternando entre `v1` e `v2`).
+  - Versões fixas de algoritmo no código: `AUTO_SEARCH_ALGORITHM_VERSION = "medical_devices_search_v2"` e `COMPLEMENTARY_SEARCH_ALGORITHM_VERSION = "medical_devices_criteria_v1"`.
 
 ---
 
-## 10. Arquitetura Futura (Não Implementada — Planejamento Fase 4B+)
+## 10. Arquitetura Futura (Não Implementada — Planejamento Pós-4B)
 
-1. Integração opcional e mensurada de `CommercialIdentityResolverService` ao índice comercial de busca (`BrandVocabIndex` / pipeline de dispositivos e medicamentos), tratando aliases e marcas curadas sem expandir vínculos não verificados.
-2. Curadoria e população segura de `commercial_brands` e `brand_business_associations` a partir das bases oficiais e histórico verificado de conferências (`brand_divergence_status != "UNRESOLVED"` e `manual_unverified == False`).
-3. Evolução dedicada para pesquisa de medicamentos (princípio ativo, concentração, forma farmacêutica, apresentação) e aproveitamento controlado de catálogos legados auditados (`pdf_db.json`).
+1. Curadoria e população segura de `commercial_brands` e `brand_business_associations` para dispositivos médicos a partir de catálogos independentes e histórico verificado de conferências (`brand_divergence_status != "UNRESOLVED"` e `manual_unverified == False`).
+2. Evolução dedicada para pesquisa de medicamentos (interpretador farmacêutico para princípio ativo, concentração, forma farmacêutica, apresentação) reutilizando `CommercialIdentityResolverService` e `CommercialSearchBridgeService`.
+3. Aproveitamento auditado de catálogos legados adicionais (`pdf_db.json`).

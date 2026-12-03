@@ -15,6 +15,11 @@ from src.infra.db.entities.medical_device_entity import (
     MedicalDeviceModelEntity,
 )
 from src.repositories.device_brand_index import get_brand_vocab_index
+from src.services.commercial_search_bridge_service import (
+    CommercialSearchBridgeService,
+    CommercialSearchContext,
+    is_commercial_integration_enabled,
+)
 from src.utils.device_search_tokens import (
     TOKEN_RE,
     build_official_urls,
@@ -557,12 +562,22 @@ class MedicalDevicesRepository:
         extra_manufacturer: Optional[str] = None,
         extra_model: Optional[str] = None,
         candidate_limit: int = 50,
+        use_commercial_integration: Optional[bool] = None,
+        commercial_allowed_sources: Optional[set[str]] = None,
+        use_contextual_holder_manufacturer: bool = False,
     ) -> dict:
         head_tokens, all_tokens = extract_product_tokens_v2(description)
         req_traits = extract_technical_traits(description)
         brand_clean = (offered_brand or "").strip() or None
         b_tokens = extract_brand_tokens(brand_clean) if brand_clean else []
         primary_syns, syn_all = expand_head_synonyms(head_tokens)
+
+        commercial_enabled = is_commercial_integration_enabled(
+            use_commercial_integration
+        )
+        comm_ctx = CommercialSearchContext(
+            enabled=commercial_enabled, tables_available=False
+        )
 
         if not head_tokens and not all_tokens and not b_tokens and not extra_model:
             return {
@@ -577,6 +592,7 @@ class MedicalDevicesRepository:
                 "primary_synonyms": [],
                 "strategies_used": [],
                 "traits": req_traits,
+                "commercial_resolution": comm_ctx.to_audit_metadata(),
             }
 
         brand_idx = get_brand_vocab_index(self.session)
@@ -588,6 +604,20 @@ class MedicalDevicesRepository:
             exact_b, compact_b, approx_b = ex_m, cp_m, ap_m
             all_b_regs = exact_b | compact_b | approx_b
 
+        if commercial_enabled:
+            comm_ctx = CommercialSearchBridgeService(
+                self.session
+            ).resolve_for_medical_device_search(
+                offered_brand=brand_clean,
+                extra_manufacturer=extra_manufacturer,
+                allowed_sources=commercial_allowed_sources,
+                use_contextual_holder_manufacturer=use_contextual_holder_manufacturer,
+                explicit_flag=True,
+            )
+
+        comm_all_regs = comm_ctx.all_regs
+        combined_brand_regs = all_b_regs | comm_all_regs
+
         pool_bm25: dict[str, float] = {}
         strategies_used: list[str] = []
 
@@ -598,33 +628,35 @@ class MedicalDevicesRepository:
                 if reg not in pool_bm25 or sc < pool_bm25[reg]:
                     pool_bm25[reg] = sc
 
-        if brand_clean and all_b_regs:
-            if len(all_b_regs) <= 1500:
+        if brand_clean and combined_brand_regs:
+            if len(combined_brand_regs) <= 1500:
                 if len(head_tokens) >= 2:
                     add_hits(
                         brand_idx.match_in_memory(
-                            all_b_regs, head_tokens[:4], operator="AND"
+                            combined_brand_regs, head_tokens[:4], operator="AND"
                         ),
                         "brand_and_4",
                     )
                     if len(pool_bm25) < 10:
                         add_hits(
                             brand_idx.match_in_memory(
-                                all_b_regs, head_tokens[:2], operator="AND"
+                                combined_brand_regs, head_tokens[:2], operator="AND"
                             ),
                             "brand_and_2",
                         )
-                if primary_syns and (len(pool_bm25) < 30 or len(all_b_regs) <= 120):
+                if primary_syns and (
+                    len(pool_bm25) < 30 or len(combined_brand_regs) <= 120
+                ):
                     add_hits(
                         brand_idx.match_in_memory(
-                            all_b_regs, primary_syns[:5], operator="OR"
+                            combined_brand_regs, primary_syns[:5], operator="OR"
                         ),
                         "brand_head_or",
                     )
                 if len(pool_bm25) < 10 and syn_all:
                     add_hits(
                         brand_idx.match_in_memory(
-                            all_b_regs, syn_all[:6], operator="OR"
+                            combined_brand_regs, syn_all[:6], operator="OR"
                         ),
                         "brand_syn_or",
                     )
@@ -637,24 +669,27 @@ class MedicalDevicesRepository:
                         raw_fts = self._query_product_pool(
                             toks, operator=op, limit=1000
                         )
-                        add_hits([(r, sc) for r, sc in raw_fts if r in all_b_regs], tag)
+                        add_hits(
+                            [(r, sc) for r, sc in raw_fts if r in combined_brand_regs],
+                            tag,
+                        )
                 if len(pool_bm25) < 30 and primary_syns:
                     raw_fts = self._query_product_pool(
                         primary_syns[:5], operator="OR", limit=1500
                     )
                     add_hits(
-                        [(r, sc) for r, sc in raw_fts if r in all_b_regs],
+                        [(r, sc) for r, sc in raw_fts if r in combined_brand_regs],
                         "brand_head_or",
                     )
 
-            if len(all_b_regs) <= 120 and len(pool_bm25) < 25:
+            if all_b_regs and len(all_b_regs) <= 120 and len(pool_bm25) < 25:
                 for reg in all_b_regs:
                     pool_bm25.setdefault(reg, 0.0)
                 strategies_used.append("brand_portfolio")
 
         is_generic_fb = False
         if len(pool_bm25) < 3:
-            is_generic_fb = bool(brand_clean) and not bool(all_b_regs)
+            is_generic_fb = bool(brand_clean) and not bool(combined_brand_regs)
             if len(head_tokens) >= 2:
                 add_hits(
                     self._query_product_pool(
@@ -698,6 +733,7 @@ class MedicalDevicesRepository:
                 "primary_synonyms": primary_syns,
                 "strategies_used": strategies_used,
                 "traits": req_traits,
+                "commercial_resolution": comm_ctx.to_audit_metadata(),
             }
 
         stem_primary = [stem_pt_token(t) for t in primary_syns[:4]]
@@ -716,7 +752,7 @@ class MedicalDevicesRepository:
             if entry is None:
                 return (3, 1, 1, 0, 0, 0, 0, 0, 0, 1, 0.0, "", reg)
 
-            b_tier = (
+            b_tier_base = (
                 0
                 if reg in exact_b
                 else (1 if reg in compact_b else (2 if reg in approx_b else 3))
@@ -743,6 +779,18 @@ class MedicalDevicesRepository:
 
             cand_traits = brand_idx.get_traits(reg)
             t_match, t_contra, t_evs = trait_compatibility(req_traits, cand_traits)
+
+            b_tier: float = float(b_tier_base)
+            if (
+                commercial_enabled
+                and b_tier_base == 3
+                and any_prod_match
+                and t_contra == 0
+            ):
+                if reg in comm_ctx.official_regs:
+                    b_tier = 1.5
+                elif reg in comm_ctx.unverified_regs:
+                    b_tier = 2.3
 
             cov_all = sum(1 for st in stem_all if tokens_match_stem(a_toks, st))
             extra_words = max(
@@ -806,6 +854,10 @@ class MedicalDevicesRepository:
                 evidences.append("fallback_produto_sem_marca")
 
             evidences.extend(t_evs)
+            if commercial_enabled:
+                for c_ev in comm_ctx.reg_evidences.get(reg, ()):
+                    if c_ev not in evidences:
+                        evidences.append(c_ev)
             if not any_prod_match and reg in all_b_regs:
                 evidences.append("portfolio_marca")
 
@@ -841,6 +893,7 @@ class MedicalDevicesRepository:
             "primary_synonyms": primary_syns,
             "strategies_used": strategies_used,
             "traits": req_traits,
+            "commercial_resolution": comm_ctx.to_audit_metadata(),
         }
 
     @staticmethod
