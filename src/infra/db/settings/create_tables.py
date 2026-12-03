@@ -5,6 +5,15 @@ import logging
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from src.infra.db.entities.commercial_knowledge_entity import (
+    BrandBusinessAssociationEntity,
+    BusinessAliasEntity,
+    BusinessIdentityEntity,
+    BusinessNameEntity,
+    BusinessRelationshipEntity,
+    CommercialBrandEntity,
+    KnowledgeImportBatchEntity,
+)
 from src.infra.db.entities.conference_entity import (
     ConferenceDecisionEventEntity,
     ConferenceEntity,
@@ -215,6 +224,16 @@ def ensure_conference_history_schema(engine) -> None:
                             f"ALTER TABLE conference_decision_events ADD COLUMN {col_name} {col_type}"
                         )
                     )
+        alias_cols = {
+            row[1]
+            for row in conn.execute(
+                text("PRAGMA table_info(business_aliases)")
+            ).fetchall()
+        }
+        if alias_cols and "source_reference" not in alias_cols:
+            conn.execute(
+                text("ALTER TABLE business_aliases ADD COLUMN source_reference TEXT")
+            )
 
 
 def create_tables() -> None:

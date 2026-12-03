@@ -9,6 +9,15 @@ from sqlalchemy.orm import Session
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 
 # pylint: disable=wrong-import-position
+from src.infra.db.entities.commercial_knowledge_entity import (
+    BrandBusinessAssociationEntity,
+    BusinessAliasEntity,
+    BusinessIdentityEntity,
+    BusinessNameEntity,
+    BusinessRelationshipEntity,
+    CommercialBrandEntity,
+    KnowledgeImportBatchEntity,
+)
 from src.infra.db.entities.conference_entity import (
     ConferenceEntity,
     ConferenceItemCandidateEntity,
