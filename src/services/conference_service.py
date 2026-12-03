@@ -41,6 +41,9 @@ from src.services.excel_proposal_service import (
     export_conference_excel,
     parse_proposal_excel,
 )
+from src.services.sanitary_registration_lookup_service import (
+    SanitaryRegistrationLookupService,
+)
 from src.utils.device_search_tokens import normalize_digits
 
 
@@ -66,6 +69,7 @@ class ConferenceService:
         self.__session = session
         self.__repo = ConferencesRepository(session)
         self.__devices_repo = MedicalDevicesRepository(session)
+        self.__sanitary_lookup = SanitaryRegistrationLookupService(session)
 
     def import_proposal(
         self,
@@ -655,34 +659,32 @@ class ConferenceService:
                 "Número de registro ou notificação é obrigatório para o enquadramento selecionado."
             )
 
-        local_group = self.__devices_repo.get_by_registration_number(reg_digits)
+        lookup_result = self.__sanitary_lookup.lookup(reg_digits)
         item.selected_candidate_id = None
         item.selected_registration_number = reg_digits
         item.decision_source = DecisionSource.MANUAL_ENTRY.value
 
-        if local_group:
-            first_mfg = (
-                local_group.manufacturers[0].manufacturer_name
-                if local_group.manufacturers
-                else None
-            )
-            item.selected_process_number = local_group.process_number
-            item.selected_commercial_name = local_group.commercial_name
-            item.selected_technical_name = local_group.technical_name
-            item.selected_holder_name = local_group.holder_name
-            item.selected_manufacturer_name = first_mfg
-            item.selected_model = model_val or (
-                local_group.models[0] if local_group.models else None
-            )
-            item.selected_validity = local_group.validity_raw
+        if lookup_result.found and not lookup_result.is_ambiguous:
+            meta = lookup_result.metadata or {}
+            item.selected_process_number = meta.get("process_number")
+            item.selected_commercial_name = meta.get("commercial_name")
+            item.selected_technical_name = meta.get("technical_name")
+            item.selected_holder_name = meta.get("holder_name")
+            item.selected_manufacturer_name = meta.get("manufacturer_name")
+            item.selected_model = model_val or meta.get("default_model")
+            item.selected_validity = meta.get("validity_raw")
+            item.selected_snapshot_json = json.dumps(meta, ensure_ascii=False)
+            item.manual_unverified = False
+        elif lookup_result.found and lookup_result.is_ambiguous:
+            item.selected_process_number = None
+            item.selected_commercial_name = None
+            item.selected_technical_name = None
+            item.selected_holder_name = None
+            item.selected_manufacturer_name = None
+            item.selected_model = model_val
+            item.selected_validity = None
             item.selected_snapshot_json = json.dumps(
-                {
-                    "registration_number": local_group.registration_number,
-                    "commercial_name": local_group.commercial_name,
-                    "holder_name": local_group.holder_name,
-                    "validity_raw": local_group.validity_raw,
-                },
-                ensure_ascii=False,
+                lookup_result.metadata, ensure_ascii=False
             )
             item.manual_unverified = False
         else:

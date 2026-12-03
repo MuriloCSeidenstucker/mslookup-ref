@@ -27,12 +27,14 @@ from src.infra.db.entities.conference_entity import (
     ConferenceItemEntity,
 )
 from src.repositories.conferences_repository import ConferencesRepository
-from src.repositories.drugs_repository import DrugsRepository
 from src.repositories.medical_devices_repository import MedicalDevicesRepository
 from src.services.conference_service import ConferenceService
 from src.services.excel_proposal_service import (
     ExternalResultRow,
     parse_external_results_excel,
+)
+from src.services.sanitary_registration_lookup_service import (
+    SanitaryRegistrationLookupService,
 )
 
 
@@ -69,7 +71,7 @@ class ExternalImportService:
         self.__session = session
         self.__repo = ConferencesRepository(session)
         self.__devices_repo = MedicalDevicesRepository(session)
-        self.__drugs_repo = DrugsRepository(session)
+        self.__sanitary_lookup = SanitaryRegistrationLookupService(session)
 
     @staticmethod
     def _norm_compare(value: Optional[str]) -> str:
@@ -81,49 +83,8 @@ class ExternalImportService:
     def _lookup_base_metadata(
         self, reg_number: str
     ) -> tuple[Optional[str], Optional[dict], bool]:
-        device = self.__devices_repo.get_by_registration_number(reg_number)
-        if device:
-            first_mfg = (
-                device.manufacturers[0].manufacturer_name
-                if device.manufacturers
-                else None
-            )
-            return (
-                "MEDICAL_DEVICES",
-                {
-                    "base": "medical_devices",
-                    "registration_number": device.registration_number,
-                    "process_number": device.process_number,
-                    "commercial_name": device.commercial_name,
-                    "technical_name": device.technical_name,
-                    "risk_class": device.risk_class,
-                    "holder_name": device.holder_name,
-                    "manufacturer_name": first_mfg,
-                    "validity_raw": device.validity_raw,
-                },
-                False,
-            )
-
-        drug = self.__drugs_repo.get_by_registration_number(reg_number)
-        if drug:
-            return (
-                "DRUGS",
-                {
-                    "base": "drugs",
-                    "registration_number": drug.registration_number,
-                    "process_number": None,
-                    "commercial_name": drug.product_name,
-                    "technical_name": drug.active_ingredient
-                    or drug.regulatory_category,
-                    "regulatory_category": drug.regulatory_category,
-                    "holder_name": drug.registration_holder,
-                    "manufacturer_name": None,
-                    "validity_raw": drug.registration_status,
-                },
-                False,
-            )
-
-        return "ABSENT", None, True
+        result = self.__sanitary_lookup.lookup(reg_number)
+        return result.base_match, result.metadata, result.manual_unverified
 
     @staticmethod
     def _classify_sanitary(

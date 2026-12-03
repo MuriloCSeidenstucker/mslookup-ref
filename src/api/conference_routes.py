@@ -375,7 +375,13 @@ def export_conference(
     conference_id: str,
     service: ConferenceServiceDep,
     only_quoted: bool = False,
-    require_complete: bool = False,
+    require_complete: bool = Query(
+        False,
+        description=(
+            "Parâmetro obsoleto mantido apenas por compatibilidade; sem efeito funcional "
+            "(exportação livre inclusive para conferências incompletas)."
+        ),
+    ),
 ):
     filename, content = service.export_conference(
         conference_id,

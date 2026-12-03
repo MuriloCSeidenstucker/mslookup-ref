@@ -82,23 +82,24 @@ class DrugsRepository:
 
         return [self._entity_to_model(entity) for entity in results]
 
-    def get_by_registration_number(self, registration_number: str) -> Optional[Drug]:
+    def list_by_registration_number(self, registration_number: str) -> list[Drug]:
         digits = "".join(ch for ch in (registration_number or "") if ch.isdigit())
         if not digits:
-            return None
-        entity = (
+            return []
+        entities = (
             self.session.execute(
                 select(DrugEntity)
                 .where(DrugEntity.registration_number == digits)
                 .order_by(DrugEntity.is_registration_valid.desc(), DrugEntity.id.asc())
-                .limit(1)
             )
             .scalars()
-            .first()
+            .all()
         )
-        if not entity:
-            return None
-        return self._entity_to_model(entity)
+        return [self._entity_to_model(entity) for entity in entities]
+
+    def get_by_registration_number(self, registration_number: str) -> Optional[Drug]:
+        matches = self.list_by_registration_number(registration_number)
+        return matches[0] if matches else None
 
     @staticmethod
     def _entity_to_model(entity: DrugEntity) -> Drug:
