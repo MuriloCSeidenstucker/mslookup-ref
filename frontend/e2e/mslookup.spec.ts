@@ -6,11 +6,13 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const TMP_DIR = path.resolve(__dirname, ".tmp");
 const FIXTURE_E2E = path.join(TMP_DIR, "proposta_e2e.xlsx");
 const FIXTURE_220 = path.join(TMP_DIR, "proposta_220_itens.xlsx");
+const FIXTURE_DISC = path.join(TMP_DIR, "proposta_descontinua_e2e.xlsx");
+const FIXTURE_EXT = path.join(TMP_DIR, "resultados_externos_e2e.xlsx");
 
 test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
   let conferenceUrl = "";
 
-  test("importa proposta, executa pesquisa em lote, seleção direta e avanço, definições manuais, persistência e exportação livre", async ({
+  test("importa proposta, executa pesquisa em lote, seleção direta sem expandir, navegação sem alterar estado, salto exato e exportação", async ({
     page,
   }, testInfo) => {
     const confName = `Pregão E2E Nova Ponte ${testInfo.project.name}`;
@@ -38,12 +40,12 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
     );
     expect(hasHorizontalOverflow).toBe(false);
 
-    // Candidate starts collapsed; expanding does NOT select it
+    // Candidate starts collapsed; copy works without selecting
     await expect(page.getByText("01.057.428/0001-33")).not.toBeVisible();
-    await page.getByRole("button", { name: /expandir detalhes/i }).click();
-    await expect(page.getByText("CNPJ: 01.057.428/0001-33")).toBeVisible();
+    await page.getByRole("button", { name: /copiar número 80000000001/i }).click();
+    await expect(page.getByTestId("saved-decision-banner")).toHaveCount(0);
 
-    // Simulate transient save failure on direct "Selecionar e avançar": must stay on Item 1
+    // Simulate transient save failure on direct circular selection: must stay on Item 1 without false selection
     await page.route("**/items/*/decision", async (route) => {
       if (route.request().method() === "PUT") {
         await route.fulfill({
@@ -57,24 +59,45 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
         await route.continue();
       }
     });
-    await page.getByRole("button", { name: /selecionar e avançar/i }).click();
+    await page.getByTestId("candidate-select-circle-80000000001").click();
     await expect(page.getByRole("alert")).toContainText("Falha simulada");
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 1");
+    await expect(page.getByTestId("saved-decision-banner")).toHaveCount(0);
 
-    // Unroute and succeed directly -> advances automatically to Item 2
+    // Unroute and select directly via circular button WITHOUT expanding details -> stays on Item 1
     await page.unroute("**/items/*/decision");
-    await page.getByRole("button", { name: /selecionar e avançar/i }).click();
+    await page.getByTestId("candidate-select-circle-80000000001").click();
+    await expect(page.getByTestId("saved-decision-banner")).toContainText(
+      "Regularização ANVISA nº 80000000001",
+    );
+    await expect(page.getByTestId("hero-item-number")).toHaveText("Item 1");
+
+    // Reload page and confirm persistence
+    await page.reload();
+    await expect(page.getByTestId("saved-decision-banner")).toContainText(
+      "Regularização ANVISA nº 80000000001",
+    );
+
+    // Toggle circular button again removes selection, then re-selects
+    await page.getByTestId("candidate-select-circle-80000000001").click();
+    await expect(page.getByTestId("saved-decision-banner")).toHaveCount(0);
+    await page.getByTestId("candidate-select-circle-80000000001").click();
+    await expect(page.getByTestId("saved-decision-banner")).toContainText("80000000001");
+
+    // Navigate with "Próximo item" -> Item 2 (does NOT change Item 1 or mark PENDING_REVISION)
+    await page.getByRole("button", { name: /^próximo item$/i }).click();
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 2");
     await expect(
       page.getByRole("heading", { name: /nenhum candidato encontrado/i }).first(),
     ).toBeVisible({ timeout: 15_000 });
 
-    // Complementary search on Item 2 (search for 'pinca')
+    // Complementary search box is visible and editable; search for 'pinca'
     await page.getByLabel(/termos do produto/i).fill("pinca");
-    await page.getByRole("button", { name: /pesquisar novamente/i }).click();
+    await page.getByLabel(/^marca$/i).fill("");
+    await page.getByRole("button", { name: /^pesquisar$/i }).click();
     await expect(page.getByText("PINCA ANATOMICA KOLPLAST")).toBeVisible();
 
-    // Manual EXEMPT with RDC only (NO mandatory justification)
+    // Manual EXEMPT with RDC only
     await page.getByRole("button", { name: /definir manualmente/i }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: "Isento / Dispensado" }).click();
@@ -86,12 +109,8 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
     await expect(dialog).not.toBeVisible();
     await expect(page.getByTestId("saved-decision-banner")).toContainText("ISENTO — RDC 751/2022");
 
-    // Reload page and confirm persistence
-    await page.reload();
-    await expect(page.getByTestId("saved-decision-banner")).toContainText("ISENTO — RDC 751/2022");
-
-    // Advance to Item 3 (25 candidates pagination) and select directly as NOTIFIED
-    await page.getByRole("button", { name: /^próximo$/i }).click();
+    // Advance to Item 3 (25 candidates pagination) and expand to save as NOTIFIED
+    await page.getByRole("button", { name: /^próximo item$/i }).click();
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 3");
     await expect(
       page.getByRole("heading", { name: /25 registros encontrados para este produto/i }),
@@ -102,24 +121,29 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
     const candCard3 = page.getByTestId("candidate-card-90000000001");
     await candCard3.getByRole("button", { name: /expandir detalhes/i }).click();
     await candCard3.getByRole("button", { name: "Notificação" }).click();
-    await candCard3.getByRole("button", { name: /selecionar e avançar/i }).click();
+    await candCard3.getByRole("button", { name: /salvar seleção/i }).click();
+    await expect(page.getByTestId("saved-decision-banner")).toContainText(
+      "Notificação ANVISA nº 90000000001",
+    );
 
-    // Item 4: Manual registration NOT in local base
+    // Navigate to Item 4 and enter manual registration NOT in local base
+    await page.getByRole("button", { name: /^próximo item$/i }).click();
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 4");
     await page.getByRole("button", { name: /definir manualmente/i }).click();
     const dialog4 = page.getByRole("dialog");
     await dialog4.getByLabel(/número de regularização \*/i).fill("99999999999");
     await dialog4.getByRole("button", { name: "Salvar decisão" }).click();
     await expect(page.getByTestId("saved-decision-banner")).toContainText(
-      "Registro manual não localizado na base local",
+      "Número não localizado na base local",
     );
 
-    // Go to Item 5 and skip it
-    await page.getByRole("button", { name: /^próximo$/i }).click();
+    // Navigate to Item 5 and back to Item 4 -> Item 5 remains PENDING without PENDING_REVISION
+    await page.getByRole("button", { name: /^próximo item$/i }).click();
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 5");
-    await page.getByRole("button", { name: /pular item/i }).click();
+    await page.getByRole("button", { name: /^item anterior$/i }).click();
+    await expect(page.getByTestId("hero-item-number")).toHaveText("Item 4");
 
-    // Go to Review & Export while Item 5 is still pending -> single "Gerar relatório Excel" allowed freely!
+    // Go to Review & Export while Item 5 is still pending -> export allowed freely
     await page.getByRole("link", { name: /revisão e exportação/i }).click();
     await expect(
       page.getByText(/existem 1 itens cotados pendentes\. o relatório será gerado/i),
@@ -144,10 +168,9 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
     await expect(dialog5.getByLabel(/texto que será exportado/i)).toHaveValue("NÃO APLICÁVEL");
     await dialog5.getByRole("button", { name: "Salvar decisão" }).click();
 
-    // Edit Item 1 complementary notes via collapsible section
-    await page.getByRole("button", { name: /ver lista de itens/i }).click();
-    const listDialog = page.getByRole("dialog");
-    await listDialog.getByText(/seringa descartável 10ml/i).click();
+    // Jump directly to Item 1 via "Ir ao item" and edit notes
+    await page.getByLabel(/ir ao item/i).fill("1");
+    await page.getByLabel(/ir ao item/i).press("Enter");
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 1");
     await page.getByRole("button", { name: /corrigir decisão/i }).click();
     const editDialog = page.getByRole("dialog");
@@ -156,7 +179,7 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
     await editDialog.getByRole("button", { name: "Salvar decisão" }).click();
     await expect(editDialog).not.toBeVisible();
 
-    // Return to Review & Export -> repeated export still works and status stays consistent
+    // Return to Review & Export -> repeated export still works
     await page.getByRole("link", { name: /revisão e exportação/i }).click();
     const completeDownloadPromise = page.waitForEvent("download");
     await page.getByRole("button", { name: /gerar relatório excel/i }).click();
@@ -179,19 +202,78 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
     await expect(renameDialog).not.toBeVisible();
     await expect(page.locator("article", { hasText: renamedConfName })).toBeVisible();
 
-    await page.reload();
-    await expect(page.locator("article", { hasText: renamedConfName })).toBeVisible();
-
     await page
       .getByRole("button", { name: `Ações da conferência ${renamedConfName}` })
       .click();
     await page.getByRole("menuitem", { name: "Excluir conferência" }).click();
     const deleteDialog = page.getByRole("dialog");
-    await expect(deleteDialog).toContainText(renamedConfName);
-    await expect(deleteDialog).toContainText(/permanente/i);
     await deleteDialog.getByRole("button", { name: "Excluir conferência" }).click();
     await expect(deleteDialog).not.toBeVisible();
     await expect(page.locator("article", { hasText: renamedConfName })).toHaveCount(0);
+  });
+
+  test("retoma pesquisa em lote fora da importação, navega em numeração descontínua e importa resultados externos", async ({
+    page,
+  }, testInfo) => {
+    const confName = `Descontinua E2E ${testInfo.project.name}`;
+    await page.goto("/conferences/new");
+    await page.getByLabel(/nome da conferência/i).fill(confName);
+    await page.locator('input[type="file"]').setInputFiles(FIXTURE_DISC);
+    await page.getByRole("button", { name: /importar proposta/i }).click();
+    await expect(page.getByText("Proposta importada")).toBeVisible();
+
+    // Leave without starting batch search
+    await page.getByRole("button", { name: /abrir conferência sem pesquisar agora/i }).click();
+    await page.waitForURL(/\/conferences\/[a-f0-9-]+/);
+
+    // Go back to HomePage and verify "Iniciar pesquisa" is available there too
+    await page.goto("/");
+    const confCard = page.locator("article", { hasText: confName });
+    await expect(confCard).toContainText("5 não pesquisados");
+    await confCard.getByRole("button", { name: /iniciar pesquisa/i }).click();
+    await page.waitForURL(/\/conferences\/[a-f0-9-]+/);
+
+    await expect(
+      page.getByTestId("hero-item-number"),
+    ).toHaveText("Item 1");
+    await expect(
+      page.getByRole("heading", { name: /1 registro encontrado para este produto/i }),
+    ).toBeVisible({ timeout: 20_000 });
+
+    await page.getByLabel(/ir ao item/i).fill("53");
+    await page.getByLabel(/ir ao item/i).press("Enter");
+    await expect(page.getByRole("alert")).toContainText('Item "53" não encontrado');
+    await expect(page.getByTestId("hero-item-number")).toHaveText("Item 1");
+
+    await page.getByLabel(/ir ao item/i).fill("54");
+    await page.getByLabel(/ir ao item/i).press("Enter");
+    await expect(page.getByTestId("hero-item-number")).toHaveText("Item 54");
+    await expect(page.getByTestId("sequence-position")).toHaveText("Posição 5 de 5");
+
+    // External results import via Review & Export -> Preview -> Apply
+    await page.getByRole("link", { name: /revisão e exportação/i }).click();
+    await page.getByRole("button", { name: /importar resultados/i }).click();
+    const extDialog = page.getByRole("dialog");
+    await extDialog.locator('input[type="file"]').setInputFiles(FIXTURE_EXT);
+    await extDialog.getByRole("button", { name: /analisar prévia/i }).click();
+
+    await expect(extDialog).toContainText("Divergências de marca (1)");
+    await expect(extDialog).toContainText("Ausentes da conferência");
+    await extDialog.getByRole("button", { name: /confirmar e aplicar importação/i }).click();
+    await expect(extDialog).toContainText("Decisões aplicadas: 4");
+    await extDialog.getByRole("button", { name: "Concluir" }).click();
+
+    // Verify imported decision preserved on Item 54 and re-search preserves decision
+    await page.getByRole("link", { name: /voltar para a conferência/i }).click();
+    await page.getByLabel(/ir ao item/i).fill("54");
+    await page.getByLabel(/ir ao item/i).press("Enter");
+    await expect(page.getByTestId("saved-decision-banner")).toContainText(
+      "Regularização ANVISA nº 10237610014",
+    );
+    await page.getByRole("button", { name: /repetir busca automática/i }).click();
+    await expect(page.getByTestId("saved-decision-banner")).toContainText(
+      "Regularização ANVISA nº 10237610014",
+    );
   });
 
   test("suporta conferência com centenas de itens e consulta individual", async ({

@@ -39,8 +39,8 @@ Definidos em [`src/core/models/conferences.py`](../src/core/models/conferences.p
 | `ConferenceStatus` | `IMPORTED`, `SEARCHING`, `IN_REVIEW`, `COMPLETED` | Ciclo de vida da conferência |
 | `ItemSearchStatus` | `AWAITING_SEARCH`, `SEARCHING`, `CANDIDATES_AVAILABLE`, `INSUFFICIENT_MATCH`, `NOT_FOUND`, `SEARCH_ERROR` | Estado da pesquisa automática do item |
 | `ItemReviewStatus` | `AWAITING_REVIEW`, `DECISION_RECORDED`, `OFFICIAL_VERIFIED`, `PENDING_REVISION` | Estado de revisão humana do item |
-| `SanitaryDecisionType` | `PENDING`, `REGISTERED`, `NOTIFIED`, `EXEMPT`, `NOT_APPLICABLE`, `OTHER` | Enquadramento sanitário do item |
-| `DecisionSource` | `CANDIDATE_SELECTION`, `MANUAL_ENTRY` | Origem da decisão de regularização |
+| `SanitaryDecisionType` | `PENDING`, `REGISTERED`, `NOTIFIED`, `NUMBER_PROVIDED`, `EXEMPT`, `NOT_APPLICABLE`, `OTHER` | Enquadramento sanitário do item (`NUMBER_PROVIDED` = número informado sem inferir registro/notificação) |
+| `DecisionSource` | `CANDIDATE_SELECTION`, `MANUAL_ENTRY`, `EXTERNAL_SPREADSHEET` | Origem da decisão de regularização |
 
 ---
 
@@ -188,7 +188,7 @@ Retorna os detalhes de um registro específico (`MedicalDeviceGroupSchema`, `200
 ```
 
 ### 5.2 Listagem, Detalhe, Gestão e Progresso Assíncrono
-- **`GET /conferences/`** -> `list[ConferenceSchema]` (sem `summary`, ordenado por data decrescente).
+- **`GET /conferences/`** -> `list[ConferenceSchema]` (inclui `summary` para sinalização de pendências de pesquisa e decisão, ordenado por data decrescente).
 - **`GET /conferences/{conference_id}`** -> `ConferenceSchema` com `summary` completo (`unquoted_items` e `by_decision_type_quoted` inclusos).
 - **`PATCH /conferences/{conference_id}`** -> `ConferenceSchema` (renomeia conferência via `{"name": "..."}`).
 - **`DELETE /conferences/{conference_id}`** -> `{"deleted": true, "id": "..."}` (remove conferência e itens em cascata).
@@ -223,6 +223,7 @@ Retorna os detalhes de um registro específico (`MedicalDeviceGroupSchema`, `200
     {
       "item_ids": null,
       "only_selected": true,
+      "only_unsearched": false,
       "run_async": true
     }
     ```
@@ -244,9 +245,10 @@ Retorna os detalhes de um registro específico (`MedicalDeviceGroupSchema`, `200
   - **Query params:**
     - `search_status`: `AWAITING_SEARCH | SEARCHING | CANDIDATES_AVAILABLE | INSUFFICIENT_MATCH | NOT_FOUND | SEARCH_ERROR`
     - `review_status`: `AWAITING_REVIEW | DECISION_RECORDED | OFFICIAL_VERIFIED | PENDING_REVISION`
-    - `decision_type`: `PENDING | REGISTERED | NOTIFIED | EXEMPT | NOT_APPLICABLE | OTHER`
+    - `decision_type`: `PENDING | REGISTERED | NOTIFIED | NUMBER_PROVIDED | EXEMPT | NOT_APPLICABLE | OTHER`
     - `only_quoted`, `only_selected_for_search`, `pending_only`, `selected_only`, `no_candidates_only`, `incomplete_only` (`bool`)
-    - `q` (`string`): busca em descrição, marca ofertada, número do item ou registro selecionado
+    - `item_number` (`string`): correspondência exata pelo número original do item
+    - `q` (`string`): busca em descrição, marca ofertada, número do item (priorizando exato) ou registro selecionado
     - `page` (`>= 1`, padrão `1`), `page_size` (`1..200`, padrão `50`)
   - **Resposta:** `{"total": 320, "page": 1, "page_size": 50, "count": 50, "items": [ConferenceItemSchema, ...]}`
 - **`GET /conferences/{conference_id}/items/{item_id}`** -> `ConferenceItemSchema` (inclui `export_preview_text` e `next_pending_item_id`).
@@ -292,8 +294,9 @@ Retorna os detalhes de um registro específico (`MedicalDeviceGroupSchema`, `200
     }
     ```
   - **Regras de validação (retornam `400 BadRequest` quando violadas):**
-    - `REGISTERED` / `NOTIFIED`: exigem `candidate_id` ou `registration_number` não vazio; se manual e ausente na base local, grava `manual_unverified: true`.
-    - `EXEMPT` / `NOT_APPLICABLE` / `OTHER`: exigem `justification` textual não vazia (citar `normative_act` isoladamente é rejeitado).
+    - `REGISTERED` / `NOTIFIED` / `NUMBER_PROVIDED`: exigem `candidate_id` ou `registration_number` não vazio; se manual e ausente na base local, grava `manual_unverified: true`.
+    - `EXEMPT` / `NOT_APPLICABLE`: gravação direta com referência normativa opcional.
+    - `OTHER`: exige texto descritivo ou `custom_export_text`.
     - `PENDING`: retorna o item para `AWAITING_REVIEW`, limpa campos regulatórios e preserva `notes`.
   - Retorna `next_pending_item_id` para facilitar o avanço contínuo na UI.
 - **`DELETE /conferences/{conference_id}/items/{item_id}/decision`** -> `ConferenceItemSchema`: limpa decisão e retorna o item para `PENDING` / `AWAITING_REVIEW`.
@@ -301,7 +304,14 @@ Retorna os detalhes de um registro específico (`MedicalDeviceGroupSchema`, `200
   - **Body opcional (`MarkPendingRevisionRequestSchema`):** `{"notes": "Verificar lote/modelo com fabricante"}`.
   - Marca `review_status = "PENDING_REVISION"` sem apagar eventual decisão anterior.
 
-### 5.7 Finalização e Exportação Excel
+### 5.7 Importação Externa de Resultados (`EXTERNAL_SPREADSHEET`)
+- **`POST /conferences/{conference_id}/external-import/preview`** (`multipart/form-data`, campo `file` `.xlsx`):
+  - Associa itens exclusivamente por `item_number`, valida descrição/marca, remove apenas espaços/caracteres invisíveis sem completar zeros e retorna prévia com contagens, divergências de marca/descrição, conflitos, duplicados, ausentes e alertas numéricos.
+- **`POST /conferences/{conference_id}/external-import/apply`** (`multipart/form-data`, campos `file` e `resolutions_json` opcional):
+  - Aplica de forma transacional e idempotente decisões externas (`NUMBER_PROVIDED`, `EXEMPT` sem justificativa obrigatória, `OTHER`), gravando eventos append-only em `conference_decision_events` com `decision_origin = "EXTERNAL_SPREADSHEET"`, `external_import_id`, `external_raw_value` e `external_normalized_value`.
+- **`GET /conferences/{conference_id}/external-imports`**: lista os lotes de importação externa aplicados à conferência.
+
+### 5.8 Finalização e Exportação Excel
 - **`POST /conferences/{conference_id}/finalize`** (`200 OK` -> `ConferenceSchema`):
   - Bloqueia com `400 BadRequest` se houver qualquer item **cotado** (`is_quoted: true`) com `decision_type == "PENDING"`. Itens não cotados não bloqueiam.
   - Marca `status = "COMPLETED"`.

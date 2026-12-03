@@ -22,6 +22,7 @@ DECISION_LABELS_PT = {
     SanitaryDecisionType.PENDING.value: "Pendente",
     SanitaryDecisionType.REGISTERED.value: "Registrado na ANVISA",
     SanitaryDecisionType.NOTIFIED.value: "Notificado na ANVISA",
+    SanitaryDecisionType.NUMBER_PROVIDED.value: "Número informado (a classificar)",
     SanitaryDecisionType.EXEMPT.value: "Isento / Dispensado",
     SanitaryDecisionType.NOT_APPLICABLE.value: "Não aplicável",
     SanitaryDecisionType.OTHER.value: "Outra condição regulatória",
@@ -254,6 +255,8 @@ def build_anvisa_export_text(item: ConferenceItemEntity) -> str:
         return _build_reg_export_text(item, "Registro ANVISA")
     if dtype == SanitaryDecisionType.NOTIFIED.value:
         return _build_reg_export_text(item, "Notificação ANVISA")
+    if dtype == SanitaryDecisionType.NUMBER_PROVIDED.value:
+        return _build_reg_export_text(item, "Regularização ANVISA")
     if dtype == SanitaryDecisionType.EXEMPT.value:
         if item.normative_act and item.normative_act.strip():
             act = item.normative_act.strip()
@@ -462,3 +465,181 @@ def export_conference_excel(
     out = io.BytesIO()
     wb.save(out)
     return out.getvalue()
+
+
+_INVISIBLE_CHARS_RE = re.compile(r"[\u00a0\u200b\u200c\u200d\ufeff\t\r\n]+")
+
+
+@dataclass
+class ExternalResultRow:
+    excel_row: int
+    item_number: str
+    description: str
+    brand: Optional[str]
+    raw_sanitary: str
+    normalized_sanitary: str
+    had_invisible_chars: bool
+    stored_as_numeric: bool
+    numeric_warning: Optional[str]
+
+
+@dataclass
+class ParsedExternalWorkbook:
+    sheet_name: str
+    rows: list[ExternalResultRow]
+
+
+def _map_external_columns(headers: list[str]) -> dict[str, int]:
+    col_map = _map_columns(headers)
+    for idx, name in enumerate(headers):
+        if "sanitary" in col_map:
+            break
+        if any(
+            token in name
+            for token in (
+                "registro anvisa",
+                "informação anvisa",
+                "informacao anvisa",
+                "regularização",
+                "regularizacao",
+                "anvisa",
+                "registro",
+                "sanit",
+            )
+        ):
+            col_map["sanitary"] = idx
+    if "sanitary" not in col_map:
+        for idx, name in enumerate(headers):
+            if name.strip() == "ms":
+                col_map["sanitary"] = idx
+                break
+    return col_map
+
+
+def _clean_external_sanitary_cell(cell) -> tuple[str, str, bool, bool, Optional[str]]:
+    val = cell.value
+    stored_as_numeric = cell.data_type == "n" or isinstance(val, (int, float))
+    if val is None:
+        return "", "", False, False, None
+
+    numeric_warning: Optional[str] = None
+    if isinstance(val, float):
+        raw_str = str(val)
+        if val.is_integer():
+            text_for_clean = str(int(val))
+        else:
+            text_for_clean = raw_str
+            numeric_warning = (
+                "Valor decimal/científico armazenado como número no Excel."
+            )
+    else:
+        raw_str = str(val)
+        text_for_clean = raw_str
+
+    had_invisible = bool(_INVISIBLE_CHARS_RE.search(text_for_clean)) or (
+        text_for_clean != text_for_clean.strip()
+    )
+    cleaned_spaces = _INVISIBLE_CHARS_RE.sub(" ", text_for_clean)
+    collapsed = re.sub(r"\s+", " ", cleaned_spaces).strip()
+    compact_no_space = re.sub(r"\s+", "", cleaned_spaces).strip()
+
+    if compact_no_space.isdigit():
+        normalized = compact_no_space
+        if stored_as_numeric and len(normalized) < 11 and numeric_warning is None:
+            numeric_warning = (
+                f"Armazenado como número no Excel ({len(normalized)} dígitos); "
+                "possível perda de zeros à esquerda se o original iniciava com 0."
+            )
+        elif stored_as_numeric and numeric_warning is None:
+            numeric_warning = "Célula armazenada em formato numérico no Excel."
+    else:
+        normalized = collapsed
+
+    return raw_str, normalized, had_invisible, stored_as_numeric, numeric_warning
+
+
+def parse_external_results_excel(file_bytes: bytes) -> ParsedExternalWorkbook:
+    if not file_bytes:
+        raise InvalidExcelProposalError("Arquivo Excel vazio.")
+
+    try:
+        wb = load_workbook(io.BytesIO(file_bytes), data_only=True)
+    except Exception as exc:
+        raise InvalidExcelProposalError(
+            "Não foi possível ler o arquivo Excel (.xlsx)."
+        ) from exc
+
+    try:
+        ws = wb.active
+        sheet_name = ws.title or ""
+        if ws.max_row < 1:
+            raise InvalidExcelProposalError("Planilha Excel sem linhas.")
+
+        headers = [
+            (
+                str(ws.cell(1, col).value).strip().lower()
+                if ws.cell(1, col).value is not None
+                else ""
+            )
+            for col in range(1, ws.max_column + 1)
+        ]
+        col_map = _map_external_columns(headers)
+        if "item_number" not in col_map or "sanitary" not in col_map:
+            raise InvalidExcelProposalError(
+                "Planilha deve conter ao menos as colunas de Item e Informação/Registro Anvisa."
+            )
+
+        rows: list[ExternalResultRow] = []
+        for r_idx in range(2, ws.max_row + 1):
+            row_cells = [ws.cell(r_idx, col) for col in range(1, ws.max_column + 1)]
+            if all(c.value is None or str(c.value).strip() == "" for c in row_cells):
+                continue
+
+            item_no = _format_item_number(row_cells[col_map["item_number"]].value)
+            raw_desc = (
+                row_cells[col_map["description"]].value
+                if "description" in col_map
+                else None
+            )
+            desc = str(raw_desc).strip() if raw_desc is not None else ""
+            if item_no is None and not desc:
+                continue
+            if item_no is None:
+                raise InvalidExcelProposalError(
+                    f"Linha {r_idx}: número do item ausente."
+                )
+
+            brand_val = (
+                _optional_str(row_cells[col_map["brand"]].value)
+                if "brand" in col_map
+                else None
+            )
+            (
+                raw_san,
+                norm_san,
+                had_inv,
+                stored_num,
+                num_warn,
+            ) = _clean_external_sanitary_cell(row_cells[col_map["sanitary"]])
+
+            rows.append(
+                ExternalResultRow(
+                    excel_row=r_idx,
+                    item_number=item_no,
+                    description=desc,
+                    brand=brand_val,
+                    raw_sanitary=raw_san,
+                    normalized_sanitary=norm_san,
+                    had_invisible_chars=had_inv,
+                    stored_as_numeric=stored_num,
+                    numeric_warning=num_warn,
+                )
+            )
+
+        if not rows:
+            raise InvalidExcelProposalError(
+                "Nenhum item encontrado na planilha informada."
+            )
+        return ParsedExternalWorkbook(sheet_name=sheet_name, rows=rows)
+    finally:
+        wb.close()

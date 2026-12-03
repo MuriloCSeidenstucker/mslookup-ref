@@ -1,46 +1,55 @@
-import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
-import { AlertCircle, ArrowLeft, ArrowRight, CheckCircle2, Download } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  Download,
+  Upload,
+} from "lucide-react";
 import { exportConferenceExcel, getConference } from "../api/conferences";
 import type { Conference } from "../api/types";
 import { AppHeader } from "../components/AppHeader";
+import { ExternalImportModal } from "../components/ExternalImportModal";
 import { CONFERENCE_STATUS_LABELS, DECISION_TYPE_LABELS } from "../utils/sanitary";
 
 export function ReviewExportPage() {
   const { conferenceId } = useParams<{ conferenceId: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [conference, setConference] = useState<Conference | null>(null);
   const [onlyQuotedExport, setOnlyQuotedExport] = useState(false);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  useEffect(() => {
+  const loadConference = useCallback(async () => {
     if (!conferenceId) return;
-    let active = true;
-    async function load() {
-      setLoading(true);
-      setError(null);
-      try {
-        const conf = await getConference(conferenceId as string);
-        if (active) setConference(conf);
-      } catch (err) {
-        if (active) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : "Erro ao carregar resumo da conferência.",
-          );
-        }
-      } finally {
-        if (active) setLoading(false);
-      }
+    setLoading(true);
+    setError(null);
+    try {
+      const conf = await getConference(conferenceId);
+      setConference(conf);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Erro ao carregar resumo da conferência.",
+      );
+    } finally {
+      setLoading(false);
     }
-    load();
-    return () => {
-      active = false;
-    };
   }, [conferenceId]);
+
+  useEffect(() => {
+    loadConference();
+  }, [loadConference]);
+
+  useEffect(() => {
+    if (searchParams.get("importExternal") === "1") {
+      setImportModalOpen(true);
+    }
+  }, [searchParams]);
 
   async function handleGenerateExcel() {
     if (!conferenceId || !conference || exporting) return;
@@ -104,6 +113,17 @@ export function ReviewExportPage() {
               </p>
             )}
           </div>
+
+          {conferenceId && (
+            <button
+              type="button"
+              onClick={() => setImportModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant bg-surface-lowest px-3.5 py-2 text-[13px] font-medium text-on-surface hover:bg-surface-low"
+            >
+              <Upload className="h-4 w-4 text-primary" />
+              <span>Importar resultados</span>
+            </button>
+          )}
         </div>
 
         {error && (
@@ -258,6 +278,27 @@ export function ReviewExportPage() {
           </div>
         )}
       </main>
+
+      {conferenceId && (
+        <ExternalImportModal
+          open={importModalOpen}
+          conferenceId={conferenceId}
+          onClose={() => {
+            setImportModalOpen(false);
+            if (searchParams.get("importExternal")) {
+              const next = new URLSearchParams(searchParams);
+              next.delete("importExternal");
+              setSearchParams(next, { replace: true });
+            }
+          }}
+          onApplied={async (result) => {
+            await loadConference();
+            setFeedback(
+              `Importação externa concluída: ${result.applied_count} decisões aplicadas.`,
+            );
+          }}
+        />
+      )}
     </div>
   );
 }

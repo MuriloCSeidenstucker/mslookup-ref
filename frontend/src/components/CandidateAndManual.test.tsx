@@ -2,6 +2,10 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { Candidate, ConferenceItem } from "../api/types";
 import { CandidateCard } from "./CandidateCard";
+import {
+  ComplementarySearchBox,
+  extractEditableSearchDefaults,
+} from "./ComplementarySearchBox";
 import { ManualDecisionModal } from "./ManualDecisionModal";
 
 const SAMPLE_CANDIDATE: Candidate = {
@@ -78,13 +82,15 @@ const SAMPLE_ITEM: ConferenceItem = {
 };
 
 describe("CandidateCard", () => {
-  it("expands without selecting and submits directly on Selecionar e avançar", () => {
-    const onSelectAndAdvance = vi.fn();
+  it("selects directly via circular button without expanding, copies without selecting, and allows framing inside details", () => {
+    const onToggleSelect = vi.fn();
+    const onSaveWithFraming = vi.fn();
     render(
       <CandidateCard
         candidate={SAMPLE_CANDIDATE}
         isSelected={false}
-        onSelectAndAdvance={onSelectAndAdvance}
+        onToggleSelect={onToggleSelect}
+        onSaveWithFraming={onSaveWithFraming}
       />,
     );
 
@@ -92,28 +98,82 @@ describe("CandidateCard", () => {
     expect(screen.getByText("10237610014")).toBeInTheDocument();
     expect(screen.queryByText("12.345.678/0001-99")).not.toBeInTheDocument();
 
+    // Copy button available collapsed without selecting
+    fireEvent.click(screen.getByRole("button", { name: /copiar número 10237610014/i }));
+    expect(onToggleSelect).not.toHaveBeenCalled();
+
+    // Direct selection via circular button
+    fireEvent.click(screen.getByTestId("candidate-select-circle-10237610014"));
+    expect(onToggleSelect).toHaveBeenCalledWith(SAMPLE_CANDIDATE);
+
+    // Expanding details does not select; allows choosing framing
     fireEvent.click(screen.getByRole("button", { name: /expandir detalhes/i }));
-    expect(onSelectAndAdvance).not.toHaveBeenCalled();
+    expect(onToggleSelect).toHaveBeenCalledTimes(1);
     expect(screen.getByText("CNPJ: 12.345.678/0001-99")).toBeInTheDocument();
-    expect(screen.getByText("Consultar na Anvisa")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Notificação" }));
-    fireEvent.click(screen.getByRole("button", { name: /selecionar e avançar/i }));
-    expect(onSelectAndAdvance).toHaveBeenCalledWith(SAMPLE_CANDIDATE, "NOTIFIED");
+    fireEvent.click(screen.getByRole("button", { name: /salvar seleção/i }));
+    expect(onSaveWithFraming).toHaveBeenCalledWith(SAMPLE_CANDIDATE, "NOTIFIED");
   });
 
-  it("disables selection button while saving to prevent double click", () => {
+  it("disables selection controls while saving to prevent double click", () => {
     render(
       <CandidateCard
         candidate={SAMPLE_CANDIDATE}
         isSelected={false}
         saving={true}
-        onSelectAndAdvance={vi.fn()}
+        onToggleSelect={vi.fn()}
+        onSaveWithFraming={vi.fn()}
       />,
     );
+    expect(screen.getByTestId("candidate-select-circle-10237610014")).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: /expandir detalhes/i }));
-    const btn = screen.getByRole("button", { name: /salvando/i });
-    expect(btn).toBeDisabled();
+    expect(screen.getByRole("button", { name: /salvando/i })).toBeDisabled();
+  });
+});
+
+describe("ComplementarySearchBox", () => {
+  it("renders visible editable terms and separates manufacturer and model", () => {
+    const onSearch = vi.fn().mockResolvedValue(undefined);
+    const defaults = extractEditableSearchDefaults(
+      "produto=[luva, procedimento]; marca=[SOFT AID]",
+      "(Exclusivo ME) - LUVA PARA PROCEDIMENTO",
+      "SOFT AID",
+    );
+    expect(defaults).toEqual({ query: "luva procedimento", brand: "SOFT AID" });
+
+    render(
+      <ComplementarySearchBox
+        initialQuery={defaults.query}
+        initialBrand={defaults.brand}
+        searchTermsUsed="produto=[luva, procedimento]; marca=[SOFT AID]"
+        loading={false}
+        onSearch={onSearch}
+      />,
+    );
+
+    const qInput = screen.getByLabelText(/termos do produto/i) as HTMLInputElement;
+    const brandInput = screen.getByLabelText(/^marca$/i) as HTMLInputElement;
+    expect(qInput.value).toBe("luva procedimento");
+    expect(brandInput.value).toBe("SOFT AID");
+
+    fireEvent.click(screen.getByRole("button", { name: /campos avançados/i }));
+    fireEvent.change(screen.getByLabelText(/^fabricante$/i), {
+      target: { value: "EMBRAST" },
+    });
+    fireEvent.change(screen.getByLabelText(/^modelo$/i), {
+      target: { value: "VINIL M" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^pesquisar$/i }));
+
+    expect(onSearch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        q: "luva procedimento",
+        brand: "SOFT AID",
+        manufacturer: "EMBRAST",
+        model: "VINIL M",
+      }),
+    );
   });
 });
 

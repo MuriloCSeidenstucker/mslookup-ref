@@ -7,10 +7,17 @@ import {
   FileSpreadsheet,
   MoreVertical,
   Pencil,
+  Play,
   Plus,
   Trash2,
+  Upload,
 } from "lucide-react";
-import { deleteConference, listConferences, renameConference } from "../api/conferences";
+import {
+  deleteConference,
+  listConferences,
+  renameConference,
+  startConferenceSearch,
+} from "../api/conferences";
 import type { Conference } from "../api/types";
 import { AppHeader } from "../components/AppHeader";
 import { CONFERENCE_STATUS_LABELS, formatDateTimeBr } from "../utils/sanitary";
@@ -28,6 +35,7 @@ export function HomePage() {
   const [deleteTarget, setDeleteTarget] = useState<Conference | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [startingSearchId, setStartingSearchId] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -127,6 +135,27 @@ export function HomePage() {
     }
   }
 
+  async function handleStartPendingSearch(conf: Conference) {
+    if (startingSearchId || conf.search_running) return;
+    setStartingSearchId(conf.id);
+    setError(null);
+    try {
+      await startConferenceSearch(conf.id, {
+        only_selected: true,
+        only_unsearched: true,
+        run_async: true,
+      });
+      navigate(`/conferences/${conf.id}`);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível iniciar a pesquisa em lote.",
+      );
+      setStartingSearchId(null);
+    }
+  }
+
   return (
     <div className="min-h-screen bg-surface">
       <AppHeader />
@@ -185,6 +214,18 @@ export function HomePage() {
           <div className="space-y-3">
             {conferences.map((conf) => {
               const menuOpen = openMenuId === conf.id;
+              const bySearch = conf.summary?.by_search_status || {};
+              const awaitingSearch =
+                conf.summary?.selected_awaiting_search ?? bySearch.AWAITING_SEARCH ?? 0;
+              const searchErrors =
+                conf.summary?.selected_search_error ?? bySearch.SEARCH_ERROR ?? 0;
+              const searchedCount =
+                (bySearch.CANDIDATES_AVAILABLE ?? 0) +
+                (bySearch.INSUFFICIENT_MATCH ?? 0) +
+                (bySearch.NOT_FOUND ?? 0);
+              const pendingDecisionCount = conf.summary?.quoted_pending;
+              const canResumeSearch =
+                !conf.search_running && (awaitingSearch > 0 || searchErrors > 0);
               return (
                 <article
                   key={conf.id}
@@ -217,9 +258,60 @@ export function HomePage() {
                           </>
                         )}
                       </div>
+
+                      {conf.summary && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
+                          {conf.search_running ? (
+                            <span className="rounded bg-primary-fixed/70 px-2 py-0.5 font-semibold text-primary">
+                              Pesquisa em andamento ({conf.search_processed}/{conf.search_total})
+                            </span>
+                          ) : (
+                            <>
+                              {awaitingSearch > 0 && (
+                                <span className="rounded bg-amber-100 px-2 py-0.5 font-semibold text-amber-900">
+                                  {awaitingSearch} não pesquisados
+                                </span>
+                              )}
+                              {searchedCount > 0 && (
+                                <span className="rounded bg-surface-low px-2 py-0.5 text-on-surface-variant">
+                                  {searchedCount} pesquisados
+                                </span>
+                              )}
+                              {searchErrors > 0 && (
+                                <span className="rounded bg-error-container px-2 py-0.5 font-semibold text-on-error-container">
+                                  {searchErrors} com falha
+                                </span>
+                              )}
+                            </>
+                          )}
+                          {pendingDecisionCount !== undefined && (
+                            <span className="rounded bg-surface-low px-2 py-0.5 text-on-surface-variant">
+                              {pendingDecisionCount} pendentes de decisão
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      {canResumeSearch && (
+                        <button
+                          type="button"
+                          disabled={startingSearchId === conf.id}
+                          onClick={() => handleStartPendingSearch(conf)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-primary/40 bg-primary-fixed/50 px-3 py-2 text-[13px] font-semibold text-primary hover:bg-primary-fixed disabled:opacity-50"
+                        >
+                          <Play className="h-3.5 w-3.5" />
+                          <span>
+                            {startingSearchId === conf.id
+                              ? "Iniciando..."
+                              : awaitingSearch > 0 && searchedCount === 0
+                                ? "Iniciar pesquisa"
+                                : "Retomar pesquisa"}
+                          </span>
+                        </button>
+                      )}
+
                       <Link
                         to={`/conferences/${conf.id}/review`}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant bg-surface-lowest px-3 py-2 text-[13px] font-medium text-on-surface-variant hover:bg-surface-low hover:text-on-surface"
@@ -265,6 +357,19 @@ export function HomePage() {
                             >
                               <ExternalLink className="h-4 w-4 text-on-surface-variant" />
                               <span>Abrir conferência</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                navigate(`/conferences/${conf.id}/review?importExternal=1`);
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-medium text-on-surface hover:bg-surface-low"
+                            >
+                              <Upload className="h-4 w-4 text-on-surface-variant" />
+                              <span>Importar resultados</span>
                             </button>
 
                             <button

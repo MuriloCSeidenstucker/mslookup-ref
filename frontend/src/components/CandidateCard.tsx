@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, ChevronDown, ChevronUp, Copy, ExternalLink } from "lucide-react";
 import type { Candidate } from "../api/types";
 import { formatCnpj, formatEvidenceLabel } from "../utils/sanitary";
@@ -7,10 +7,11 @@ interface CandidateCardProps {
   candidate: Candidate;
   isSelected: boolean;
   saving?: boolean;
-  defaultDecisionType?: "REGISTERED" | "NOTIFIED";
-  onSelectAndAdvance: (
+  defaultDecisionType?: "REGISTERED" | "NOTIFIED" | "NUMBER_PROVIDED";
+  onToggleSelect: (candidate: Candidate) => void;
+  onSaveWithFraming: (
     candidate: Candidate,
-    decisionType: "REGISTERED" | "NOTIFIED",
+    decisionType: "REGISTERED" | "NOTIFIED" | "NUMBER_PROVIDED",
   ) => void;
 }
 
@@ -18,14 +19,19 @@ export function CandidateCard({
   candidate,
   isSelected,
   saving = false,
-  defaultDecisionType = "REGISTERED",
-  onSelectAndAdvance,
+  defaultDecisionType = "NUMBER_PROVIDED",
+  onToggleSelect,
+  onSaveWithFraming,
 }: CandidateCardProps) {
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [decisionType, setDecisionType] = useState<"REGISTERED" | "NOTIFIED">(
-    defaultDecisionType,
-  );
+  const [decisionType, setDecisionType] = useState<
+    "REGISTERED" | "NOTIFIED" | "NUMBER_PROVIDED"
+  >(defaultDecisionType);
+
+  useEffect(() => {
+    setDecisionType(defaultDecisionType);
+  }, [defaultDecisionType, candidate.id]);
 
   const primaryEntityLabel = candidate.holder_name
     ? `Detentor: ${candidate.holder_name}`
@@ -50,24 +56,43 @@ export function CandidateCard({
       data-testid={`candidate-card-${candidate.registration_number}`}
       className={`overflow-hidden rounded-xl border transition-all ${
         isSelected
-          ? "border-primary bg-surface-lowest shadow-xs ring-1 ring-primary/20"
+          ? "border-primary bg-primary-fixed/20 shadow-xs ring-1 ring-primary/25"
           : "border-outline-variant bg-surface-lowest shadow-xs hover:border-outline"
       }`}
     >
-      <div className="flex items-start justify-between gap-3 p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3 p-4 sm:p-5">
         <div className="flex min-w-0 flex-1 items-start gap-3">
-          <span
-            aria-hidden="true"
-            className={`mt-1 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors ${
+          <button
+            type="button"
+            disabled={saving}
+            aria-pressed={isSelected}
+            aria-label={
+              isSelected
+                ? `Remover seleção do registro ${candidate.registration_number}`
+                : `Selecionar registro ${candidate.registration_number}`
+            }
+            data-testid={`candidate-select-circle-${candidate.registration_number}`}
+            onClick={() => onToggleSelect(candidate)}
+            className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 transition-colors disabled:opacity-50 ${
               isSelected
                 ? "border-primary bg-primary text-white"
-                : "border-outline-variant bg-surface-low text-transparent"
+                : "border-outline bg-surface-lowest text-transparent hover:border-primary"
             }`}
           >
-            <Check className="h-2.5 w-2.5" />
-          </span>
+            <Check className="h-3 w-3" />
+          </button>
 
-          <div className="min-w-0 flex-1 space-y-1.5">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => onToggleSelect(candidate)}
+            aria-label={
+              isSelected
+                ? `Candidato selecionado: ${candidate.commercial_name}. Clique para remover seleção`
+                : `Selecionar ${candidate.commercial_name} (${candidate.registration_number})`
+            }
+            className="min-w-0 flex-1 space-y-1.5 text-left disabled:opacity-70"
+          >
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-[15px] leading-snug font-semibold text-on-surface">
                 {candidate.commercial_name}
@@ -93,27 +118,43 @@ export function CandidateCard({
                 </>
               )}
             </div>
-          </div>
+          </button>
         </div>
 
-        <button
-          type="button"
-          aria-expanded={expanded}
-          aria-label={
-            expanded
-              ? `Recolher detalhes de ${candidate.commercial_name}`
-              : `Expandir detalhes de ${candidate.commercial_name}`
-          }
-          onClick={() => setExpanded((prev) => !prev)}
-          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-outline-variant/60 px-2.5 py-1.5 text-[12px] font-medium text-on-surface-variant transition-colors hover:bg-surface-low hover:text-on-surface"
-        >
-          <span>{expanded ? "Recolher" : "Detalhes"}</span>
-          {expanded ? (
-            <ChevronUp className="h-4 w-4" />
-          ) : (
-            <ChevronDown className="h-4 w-4" />
-          )}
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handleCopyNumber}
+            aria-label={`Copiar número ${candidate.registration_number}`}
+            className="inline-flex items-center gap-1 rounded-lg border border-outline-variant/60 bg-surface-lowest px-2.5 py-1.5 text-[12px] font-medium text-on-surface-variant transition-colors hover:bg-surface-low hover:text-on-surface"
+          >
+            {copied ? (
+              <Check className="h-3.5 w-3.5 text-tertiary" />
+            ) : (
+              <Copy className="h-3.5 w-3.5" />
+            )}
+            <span>{copied ? "Copiado" : "Copiar"}</span>
+          </button>
+
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-label={
+              expanded
+                ? `Recolher detalhes de ${candidate.commercial_name}`
+                : `Expandir detalhes de ${candidate.commercial_name}`
+            }
+            onClick={() => setExpanded((prev) => !prev)}
+            className="inline-flex items-center gap-1 rounded-lg border border-outline-variant/60 px-2.5 py-1.5 text-[12px] font-medium text-on-surface-variant transition-colors hover:bg-surface-low hover:text-on-surface"
+          >
+            <span>{expanded ? "Recolher" : "Detalhes"}</span>
+            {expanded ? (
+              <ChevronUp className="h-4 w-4" />
+            ) : (
+              <ChevronDown className="h-4 w-4" />
+            )}
+          </button>
+        </div>
       </div>
 
       {expanded && (
@@ -240,7 +281,11 @@ export function CandidateCard({
                 onClick={handleCopyNumber}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant bg-surface-lowest px-3 py-1.5 text-[13px] font-medium text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface"
               >
-                {copied ? <Check className="h-3.5 w-3.5 text-tertiary" /> : <Copy className="h-3.5 w-3.5" />}
+                {copied ? (
+                  <Check className="h-3.5 w-3.5 text-tertiary" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
                 <span>{copied ? "Número copiado" : "Copiar número"}</span>
               </button>
             </div>
@@ -253,6 +298,7 @@ export function CandidateCard({
               >
                 {(
                   [
+                    { value: "NUMBER_PROVIDED", label: "Número" },
                     { value: "REGISTERED", label: "Registro" },
                     { value: "NOTIFIED", label: "Notificação" },
                   ] as const
@@ -276,11 +322,17 @@ export function CandidateCard({
               <button
                 type="button"
                 disabled={saving}
-                onClick={() => onSelectAndAdvance(candidate, decisionType)}
+                onClick={() => onSaveWithFraming(candidate, decisionType)}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-1.5 text-[13px] font-semibold text-white transition-colors hover:bg-primary-container disabled:opacity-50"
               >
                 <Check className="h-4 w-4" />
-                <span>{saving ? "Salvando..." : "Selecionar e avançar"}</span>
+                <span>
+                  {saving
+                    ? "Salvando..."
+                    : isSelected
+                      ? "Atualizar seleção"
+                      : "Salvar seleção"}
+                </span>
               </button>
             </div>
           </div>

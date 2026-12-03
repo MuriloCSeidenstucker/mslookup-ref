@@ -1,4 +1,4 @@
-from typing import Iterable
+from typing import Iterable, Optional
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -80,20 +80,39 @@ class DrugsRepository:
 
         results = self.session.execute(stmt).scalars().all()
 
-        return [
-            Drug(
-                registration_number=entity.registration_number,
-                product_name=entity.product_name,
-                product_name_normalized=entity.product_name_normalized,
-                active_ingredient=entity.active_ingredient,
-                active_ingredient_normalized=entity.active_ingredient_normalized,
-                regulatory_category=entity.regulatory_category,
-                regulatory_category_normalized=entity.regulatory_category_normalized,
-                registration_holder=entity.registration_holder,
-                registration_holder_normalized=entity.registration_holder_normalized,
-                registration_status=entity.registration_status,
-                registration_expiration_date=entity.registration_expiration_date,
-                is_registration_valid=entity.is_registration_valid,
+        return [self._entity_to_model(entity) for entity in results]
+
+    def get_by_registration_number(self, registration_number: str) -> Optional[Drug]:
+        digits = "".join(ch for ch in (registration_number or "") if ch.isdigit())
+        if not digits:
+            return None
+        entity = (
+            self.session.execute(
+                select(DrugEntity)
+                .where(DrugEntity.registration_number == digits)
+                .order_by(DrugEntity.is_registration_valid.desc(), DrugEntity.id.asc())
+                .limit(1)
             )
-            for entity in results
-        ]
+            .scalars()
+            .first()
+        )
+        if not entity:
+            return None
+        return self._entity_to_model(entity)
+
+    @staticmethod
+    def _entity_to_model(entity: DrugEntity) -> Drug:
+        return Drug(
+            registration_number=entity.registration_number,
+            product_name=entity.product_name,
+            product_name_normalized=entity.product_name_normalized,
+            active_ingredient=entity.active_ingredient,
+            active_ingredient_normalized=entity.active_ingredient_normalized,
+            regulatory_category=entity.regulatory_category,
+            regulatory_category_normalized=entity.regulatory_category_normalized,
+            registration_holder=entity.registration_holder,
+            registration_holder_normalized=entity.registration_holder_normalized,
+            registration_status=entity.registration_status,
+            registration_expiration_date=entity.registration_expiration_date,
+            is_registration_valid=entity.is_registration_valid,
+        )

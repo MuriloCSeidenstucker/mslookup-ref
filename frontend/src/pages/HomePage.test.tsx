@@ -72,11 +72,43 @@ describe("HomePage contextual actions", () => {
       screen.getByRole("menuitem", { name: "Abrir conferência" }),
     ).toBeInTheDocument();
     expect(
+      screen.getByRole("menuitem", { name: "Importar resultados" }),
+    ).toBeInTheDocument();
+    expect(
       screen.getByRole("menuitem", { name: "Renomear conferência" }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("menuitem", { name: "Excluir conferência" }),
     ).toBeInTheDocument();
+  });
+
+  it("exibe botão Iniciar pesquisa quando há itens aguardando pesquisa", async () => {
+    vi.mocked(conferencesApi.listConferences).mockResolvedValue([
+      {
+        ...CONF_NOVA_PONTE,
+        status: "IMPORTED",
+        summary: {
+          total_items: 10,
+          quoted_items: 8,
+          quoted_decided: 0,
+          quoted_pending: 8,
+          official_verified: 0,
+          base_change_alerts: 0,
+          by_search_status: { AWAITING_SEARCH: 8 },
+          by_review_status: { AWAITING_REVIEW: 10 },
+          by_decision_type: { PENDING: 10 },
+        },
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("8 não pesquisados")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /iniciar pesquisa/i })).toBeInTheDocument();
   });
 
   it("renames a conference and updates the list immediately", async () => {

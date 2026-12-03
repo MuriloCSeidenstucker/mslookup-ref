@@ -27,9 +27,16 @@ export const DECISION_TYPE_LABELS: Record<string, string> = {
   PENDING: "Pendente",
   REGISTERED: "Registrado na Anvisa",
   NOTIFIED: "Notificado na Anvisa",
+  NUMBER_PROVIDED: "Número informado (a classificar)",
   EXEMPT: "Isento / Dispensado",
   NOT_APPLICABLE: "Não aplicável",
   OTHER: "Outra condição",
+};
+
+export const DECISION_SOURCE_LABELS: Record<string, string> = {
+  CANDIDATE_SELECTION: "Seleção de candidato",
+  MANUAL_ENTRY: "Definição manual",
+  EXTERNAL_SPREADSHEET: "Planilha externa",
 };
 
 export interface PreviewInput {
@@ -54,9 +61,17 @@ export function buildExportPreviewText(input: PreviewInput): string {
   const article = (input.normative_article || "").trim();
   const justification = (input.justification || "").trim();
 
-  if (input.decision_type === "REGISTERED" || input.decision_type === "NOTIFIED") {
+  if (
+    input.decision_type === "REGISTERED" ||
+    input.decision_type === "NOTIFIED" ||
+    input.decision_type === "NUMBER_PROVIDED"
+  ) {
     const label =
-      input.decision_type === "REGISTERED" ? "Registro ANVISA" : "Notificação ANVISA";
+      input.decision_type === "REGISTERED"
+        ? "Registro ANVISA"
+        : input.decision_type === "NOTIFIED"
+          ? "Notificação ANVISA"
+          : "Regularização ANVISA";
     let base = `${label} nº ${reg}`.trim();
     if (model) base += ` | Modelo: ${model}`;
     if (input.manual_unverified) {

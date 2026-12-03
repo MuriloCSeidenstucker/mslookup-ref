@@ -218,6 +218,48 @@ def _create_fixture_workbooks() -> None:
         )
     wb_many.save(TMP_DIR / "proposta_220_itens.xlsx")
 
+    # Discontinuous numbering proposal (items 1, 2, 5, 10, 54) + external results workbook
+    wb_disc = Workbook()
+    ws_disc = wb_disc.active
+    ws_disc.title = "Proposta_DigitaGRP"
+    ws_disc.append(headers)
+    disc_rows = [
+        [1, "Seringa descartável 10ml sem agulha", "UN", "10", "Descarpack", "1.50"],
+        [2, "Fita microporosa hipoalergênica", "RL", "5", "Nexcare", "4.00"],
+        [5, "Atadura de crepe", "PC", "10", "NATHY", "2.00"],
+        [10, "Cateter periférico 20G", "UN", "20", "MedPlus", "3.00"],
+        [54, "Pinça anatômica estéril", "UN", "5", "Kolplast", "15.00"],
+    ]
+    for r in disc_rows:
+        ws_disc.append(r)
+    wb_disc.save(TMP_DIR / "proposta_descontinua_e2e.xlsx")
+
+    wb_ext = Workbook()
+    ws_ext = wb_ext.active
+    ws_ext.title = "Proposta_DigitaGRP"
+    ws_ext.append(
+        [
+            "Item",
+            "Descrição do Objeto",
+            "Unidade",
+            "Quantidade",
+            "Marca",
+            "Registro Anvisa",
+        ]
+    )
+    ext_rows = [
+        [1, "Seringa descartável 10ml sem agulha", "UN", "10", "Descarpack", "\xa080000000001"],
+        [2, "Fita microporosa hipoalergênica", "RL", "5", "Nexcare", "ISENTO"],
+        [5, "Atadura de crepe", "PC", "10", "ERIMAX", "80698130001"],
+        [10, "Cateter periférico 20G", "UN", "20", "MedPlus", "90000000001"],
+        [53, "Item ausente da conferência", "UN", "1", "", "80000000001"],
+        [54, "Pinça anatômica estéril", "UN", "5", "Kolplast", "10237610014"],
+    ]
+    for r_idx, r in enumerate(ext_rows, start=2):
+        ws_ext.append(r)
+        ws_ext.cell(row=r_idx, column=6).data_type = "s"
+    wb_ext.save(TMP_DIR / "resultados_externos_e2e.xlsx")
+
 
 def main() -> None:
     (

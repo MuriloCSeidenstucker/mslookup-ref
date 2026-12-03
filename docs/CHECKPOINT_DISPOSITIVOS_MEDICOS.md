@@ -2,7 +2,7 @@
 
 **Branch de desenvolvimento:** `feat/medical-devices-conference`
 
-**Status atual:** Backend e frontend integrados, com histórico de pesquisas/decisões, gestão de conferências (`PATCH`/`DELETE`), suporte configurável de acesso via rede local (`VITE_DEV_HOST` + proxy `/api`) e suite de testes validada (`81` testes backend, `11` unitários frontend, build Vite OK). Checkpoint consolidado antes da Fase 1 pós-utilização real (Nova Ponte).
+**Status atual:** Fase 2 concluída — importação externa (`EXTERNAL_SPREADSHEET`), enquadramento `NUMBER_PROVIDED`, correções de usabilidade `MS-01` a `MS-06` e suítes completas validadas em ambiente isolado (`84` testes backend, `13` unitários frontend, build Vite OK, `6` E2E Playwright). Pronto para homologação manual pelo usuário e preparação da Fase 3 (motor de pesquisa).
 
 ---
 
@@ -35,22 +35,23 @@
   - Compatível com `Proposta_SICP`, `Proposta_DigitaGRP` e planilhas equivalentes (além de colunas opcionais `Fabricante`, `Modelo`, `Código Comercial`).
   - Diferencia itens cotados (`is_quoted`), dados incompletos (`has_incomplete_data`) e seleciona cotados por padrão (`selected_for_search`), permitindo ajuste manual quando ainda não há preços.
   - Exporta `.xlsx` (`Proposta_Conferida` e `Resumo_Conferencia`), protegendo contra formula injection e gravando números de regularização como texto (`data_type = "s"`).
-- **Pesquisa em lote (`src/services/conference_search_service.py`)**: execução assíncrona em thread dedicada (ou síncrona via `run_async=false`) com progresso persistido em banco (`search_total`, `search_processed`, `search_running`), sem confirmar candidatos automaticamente e sem sobrescrever decisões humanas.
+- **Pesquisa em lote (`src/services/conference_search_service.py`)**: execução assíncrona em thread dedicada (ou síncrona via `run_async=false`) com progresso persistido em banco (`search_total`, `search_processed`, `search_running`), suporte a retomada incremental (`only_unsearched=true`), sem confirmar candidatos automaticamente e sem sobrescrever decisões humanas.
+- **Importação externa (`src/services/external_import_service.py`)**: prévia e aplicação transacional/idempotente de planilhas externas (`.xlsx`) por `item_number` (`EXTERNAL_SPREADSHEET`), preservando números como texto, removendo apenas espaços/caracteres invisíveis, detectando armazenamento numérico no Excel e registrando rastreabilidade completa no histórico append-only sem gerar eventos artificiais de pesquisa.
 - **Decisões sanitárias e histórico (`src/services/conference_service.py`, `src/infra/db/entities/conference_entity.py`)**:
-  - Enquadramentos: `REGISTERED`, `NOTIFIED`, `EXEMPT`, `NOT_APPLICABLE`, `OTHER`, `PENDING`.
-  - `REGISTERED`/`NOTIFIED` exigem `registration_number` (candidato ou manual; `manual_unverified=True` se ausente na base local), aceitando opcionalmente `manufacturer_name` e `holder_name`.
+  - Enquadramentos: `REGISTERED`, `NOTIFIED`, `NUMBER_PROVIDED`, `EXEMPT`, `NOT_APPLICABLE`, `OTHER`, `PENDING`.
+  - `REGISTERED`/`NOTIFIED`/`NUMBER_PROVIDED` exigem `registration_number` (candidato, manual ou externo; `manual_unverified=True` se ausente nas bases locais), aceitando opcionalmente `manufacturer_name` e `holder_name`.
   - `EXEMPT`/`NOT_APPLICABLE` permitem gravação direta ou com referência normativa; `OTHER` exige texto descritivo/justificativa.
-  - Histórico persistente de buscas (`conference_search_events`) e decisões (`conference_decision_events`) consultável via `GET /conferences/{id}/items/{item_id}/history`.
+  - Histórico persistente de buscas (`conference_search_events`), decisões (`conference_decision_events`) e lotes externos (`conference_external_imports`) consultável via `GET /conferences/{id}/items/{item_id}/history`.
   - Gerenciamento de conferências: renomeação (`PATCH /conferences/{id}`) e exclusão (`DELETE /conferences/{id}`).
   - Finalização (`POST /conferences/{id}/finalize`) bloqueada se houver itens cotados `PENDING`; itens não cotados não bloqueiam. Exportação parcial sempre permitida.
 
 ### 1.5 Frontend Web (`frontend/`)
 - Implementado em **React 19 + TypeScript + Vite + Tailwind CSS v4**, com fontes locais `Inter` e `JetBrains Mono` (`@fontsource`, sem dependência de CDN) e suporte opcional a rede local via `VITE_DEV_HOST` e proxy `/api` em `frontend/vite.config.ts`.
 - Fluxo de conferência sequencial centralizado (**uma tarefa por vez**, coluna `max-w-[780px]`, sem barra lateral permanente e sem dashboards decorativos):
-  - `/` (`HomePage`): lista de conferências salvas, retomada e menu contextual para renomear/excluir conferências.
+  - `/` (`HomePage`): lista de conferências salvas com resumo de pendências de pesquisa/decisão, botão direto `Iniciar pesquisa` / `Retomar pesquisa`, menu contextual (`Abrir`, `Importar resultados`, `Renomear`, `Excluir`).
   - `/conferences/new` (`NewConferencePage`): importação `.xlsx` (SICP / DigitaGRP), resumo imediato, seleção opcional de itens antes dos preços e disparo da pesquisa em lote.
-  - `/conferences/:conferenceId` (`ConferenceWorkspacePage`): cabeçalho compacto com progresso efetivo separado da posição na sequência e do número original do item; barra real de progresso assíncrono não bloqueante; descrição predominante + marca ofertada; candidatos recolhidos por padrão sem numeração ou scores; expansão sob demanda (`Detalhes`) sem seleção automática; consulta oficial ANVISA em nova aba sem marcar verificação automática; escolha `Registro`/`Notificação` com ação `Selecionar e avançar`; pesquisa complementar; estado objetivo para 0 candidatos; ponto único `Definir manualmente` abaixo dos candidatos com modal contextual acessível; acesso sob demanda a `Ver lista de itens` (incluindo filtro `incomplete_only`).
-  - `/conferences/:conferenceId/review` (`ReviewExportPage`): contadores reais, atalho para itens cotados pendentes, exportação parcial e finalização/exportação completa `.xlsx`.
+  - `/conferences/:conferenceId` (`ConferenceWorkspacePage`): retomada de pesquisa em lote (`only_unsearched`), navegação direta (`Item anterior` / `Próximo item`) sem alterar decisões nem gerar `MARK_PENDING_REVISION`, salto exato por `item_number` (`Ir ao item`), destaque do `Item [número original]` com posição secundária, seleção direta via indicador circular ou card recolhido (salvamento imediato permanecendo no item atual, cópia sem seleção implícita e expansão sob demanda), pesquisa complementar sempre visível com termos/marca editáveis e fabricante/modelo separados, ponto único `Definir manualmente`, e `Ver lista de itens` (priorizando correspondência exata por número).
+  - `/conferences/:conferenceId/review` (`ReviewExportPage`): contadores reais, ação `Importar resultados` (`ExternalImportModal`), atalho para itens cotados pendentes e exportação `.xlsx`.
   - `/lookup` (`LookupPage`): consulta individual independente para dispositivos médicos e medicamentos.
 
 ---
@@ -180,11 +181,11 @@ npm run dev
 
 ## 7. Resultados de Testes, Formatação, Build e Pylint
 
-- **Backend (`poetry run pytest -vv`)**: **81 passed** (`testpaths = ["src", "tests"]` em `pyproject.toml`).
-- **Formatação Python (`poetry run black --check src tests run.py` e `poetry run isort --check src tests run.py`)**: aprovados (`80 files would be left unchanged`).
-- **Frontend unitário (`npm test` / `npm.cmd test` em `frontend/`)**: **3 arquivos / 11 testes aprovados** (Vitest + Testing Library, incluindo `HomePage.test.tsx`).
+- **Backend (`poetry run pytest -vv`)**: **84 passed** (`testpaths = ["src", "tests"]` em `pyproject.toml`).
+- **Formatação Python (`poetry run black --check src tests run.py` e `poetry run isort --check src tests run.py`)**: aprovados (`82 files would be left unchanged`).
+- **Frontend unitário (`npm test` / `npm.cmd test` em `frontend/`)**: **3 arquivos / 13 testes aprovados** (Vitest + Testing Library).
 - **Build do frontend (`npm run build` / `npm.cmd run build`)**: aprovado (`tsc -b && vite build`).
-- **Testes E2E (`npx playwright test` em `frontend/`, com banco SQLite temporário isolado em `frontend/e2e/.tmp/`)**: **4 passed** (`desktop-1366x768` e `desktop-1920x1080`). Caso o navegador Chromium do Playwright ainda não esteja instalado no novo computador, execute `npx playwright install chromium` dentro de `frontend/`.
+- **Testes E2E (`npx playwright test` em `frontend/`, com banco SQLite temporário isolado em `frontend/e2e/.tmp/`)**: **6 passed** (`desktop-1366x768` e `desktop-1920x1080`). Caso o navegador Chromium do Playwright ainda não esteja instalado no novo computador, execute `npx playwright install chromium` dentro de `frontend/`.
 - **Benchmark com base real (`TA_PRODUTO_SAUDE_SITE.csv`)**: `116.958` linhas / `101.471` registros distintos (`DT_ATUALIZACAO_DADO`: `11/30/2026 19:00:00`), e `207.374` registros em `drugs`.
 - **Avisos conhecidos do Pylint** (`poetry run pylint -rn -sn --rcfile=.pylintrc --load-plugins=pylint.extensions.docparams src tests`, mantidos sem refatorações adicionais):
   - `R0914 (too-many-locals)` em `src/repositories/conferences_repository.py:134` (`16/15`), `src/services/conference_search_service.py:102` (`18/15`) e `src/services/excel_proposal_service.py:424` (`16/15`), decorrentes das assinaturas amplas de filtros/exportação.
@@ -216,5 +217,28 @@ npm run dev
 
 1. **Links oficiais da ANVISA**: o portal `https://consultas.anvisa.gov.br/` apresenta desafio anti-bot Cloudflare em automação headless; `official_url_verified` permanece `false` e a confirmação ocorre manualmente pelo usuário no navegador.
 2. **Base auxiliar de modelos (`1,23 GB`)**: não ingerida por padrão; variações exclusivas de `DS_MODELO_PRODUTO_MEDICO` exigem busca por termo-núcleo, filtro de marca ou carga opcional da tabela de modelos.
-3. **Avisos pontuais do Pylint**: os 3 `R0914` marginais em `src/` e os `R0914`/`R0915`/`R0801` restantes permanecem para eventual limpeza antes de merge futuro na `main`.
+3. **Avisos pontuais do Pylint**: os avisos `R0914`/`R0915`/`R0801` restantes permanecem para eventual limpeza antes de merge futuro na `main`.
 4. **Sem autenticação**: aplicação destinada a execução local (`127.0.0.1`) até eventual etapa futura de autenticação.
+
+---
+
+## 10. Preparação da Fase 3 — Problemas do Motor de Pesquisa e Linha de Base
+
+O algoritmo atual de pesquisa (`src/utils/device_search_tokens.py`, `src/repositories/medical_devices_repository.py`, `src/services/conference_search_service.py`) foi preservado sem modificações na Fase 2. Os seguintes problemas estruturais ficam mapeados para correção na Fase 3:
+
+1. **Expressões administrativas contaminando os termos (`device_search_tokens.py`)**: tokens como `exclusivo` e `me` (em `80` itens numerados com prefixo `(Exclusivo ME) -`, `0/80` hits), `descartavel` (apenas o plural `descartaveis` estava na lista de ruído), `desc`, além de termos genéricos de edital (`embalagem`, `validade`, `fabricacao`, `lotes`, `conjunto`, `kit`).
+2. **Normalização inadequada de marcas**: separação estrita por tokens alfanuméricos impede correspondência entre grafias juntas/hifenizadas/separadas (`SOFTAID` vs `SOFT+AID`, `GTECH` vs `G-TECH`) e pequenas variações ortográficas (`MYKATOS`/`MIKATOS`, `DELAMED`/`DELLAMED`, `MEDLEWENSON`/`MEDLEVENSOHN`, `TERCHNOFIO`/`TECHNOFIO`).
+3. **Abandono prematuro da marca (`ConferenceSearchService._build_auto_search_attempts`)**: `211/559` (`37.7%`) itens com marca ofertada descartaram a marca (`sem_marca_produto` / `nucleo_sem_marca`), causando `121` falhas em itens presentes em `medical_devices`.
+4. **Consultas excessivamente genéricas**: fallback para `nucleo_sem_marca` com `1` termo amplo (`kit`, `conjunto`, `eletrodo`, `coletor`, `luvas`) gerou `86` itens com `>= 50` candidatos (máximo `10.697`).
+5. **Limitação alfabética anterior ao ranqueamento (`MedicalDevicesRepository.search`)**: o SQL aplica `ORDER BY MIN(commercial_name_normalized), registration_number LIMIT page_size` antes de `_rank_group` em Python, descartando candidatos relevantes quando há mais de `50` registros.
+6. **Ausência de `query_tokens_override` no cálculo de relevância (`_rank_group`)**: `_rank_group` consulta apenas `criteria.query_text` (que é `None` na busca automática via `query_tokens_override`), mantendo todos os candidatos no mesmo `tier=4` (ordem alfabética).
+
+### Linha de Base Preservada (`raw_data/fase1_diagnostico/benchmark_inicial_nova_ponte.json`)
+
+- **Recorte completo (`559` itens com número informado, excluindo `45` `ISENTO` e `227` vazios):** `Hit@1=37.39%` (`209/559`), `Hit@5=50.27%` (`281/559`), `Hit@10=53.31%` (`298/559`), `Hit@50=54.20%` (`303/559`), `MRR@50=0.4284`, média `129.17` encontrados (`12.75` armazenados).
+- **Recorte presente em `medical_devices` (`495` itens; `64` ausentes sendo `53` fora das bases e `11` em `drugs`):** `Hit@1=42.22%` (`209/495`), `Hit@5=56.77%` (`281/495`), `Hit@10=60.20%` (`298/495`), `Hit@50=61.21%` (`303/495`), `MRR@50=0.4838`, média `90.13` encontrados (`12.25` armazenados).
+- **Itens com divergência de marca entre a proposta importada (`mslookup.db`) e a planilha final (`Nova Ponte - Registros Lançados.xlsx`) — isolar na comparação metodológica da Fase 3:**
+  - **Item `5`:** banco `NATHY` vs planilha `ERIMAX` (`80698130001`)
+  - **Item `93`:** banco `MEDIX` vs planilha `SR` (`80026180009`)
+  - **Item `467`:** banco `PREMIUM` vs planilha `MYKATOS` (`80218930005`)
+  - **Item `799`:** banco `DESCARPACK` vs planilha `MEDIX` (`80495510020`)

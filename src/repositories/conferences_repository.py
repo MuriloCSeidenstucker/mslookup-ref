@@ -1,7 +1,7 @@
 import json
 from typing import Optional
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from src.core.models.conferences import (
@@ -12,6 +12,7 @@ from src.core.models.conferences import (
 from src.infra.db.entities.conference_entity import (
     ConferenceDecisionEventEntity,
     ConferenceEntity,
+    ConferenceExternalImportEntity,
     ConferenceItemCandidateEntity,
     ConferenceItemEntity,
     ConferenceSearchEventEntity,
@@ -48,6 +49,11 @@ class ConferencesRepository:
     def delete_conference(self, conference_id: str) -> None:
         item_ids_subq = select(ConferenceItemEntity.id).where(
             ConferenceItemEntity.conference_id == conference_id
+        )
+        self.session.execute(
+            delete(ConferenceExternalImportEntity).where(
+                ConferenceExternalImportEntity.conference_id == conference_id
+            )
         )
         self.session.execute(
             delete(ConferenceDecisionEventEntity).where(
@@ -111,6 +117,7 @@ class ConferencesRepository:
         selected_only: Optional[bool] = None,
         no_candidates_only: Optional[bool] = None,
         incomplete_only: Optional[bool] = None,
+        item_number: Optional[str] = None,
         query_text: Optional[str] = None,
     ) -> list:
         filters: list = [ConferenceItemEntity.conference_id == conference_id]
@@ -147,6 +154,8 @@ class ConferencesRepository:
             )
         if incomplete_only:
             filters.append(ConferenceItemEntity.has_incomplete_data.is_(True))
+        if item_number is not None and item_number.strip():
+            filters.append(ConferenceItemEntity.item_number == item_number.strip())
         if query_text:
             norm = normalize_text(query_text)
             if norm:
@@ -177,6 +186,7 @@ class ConferencesRepository:
         selected_only: Optional[bool] = None,
         no_candidates_only: Optional[bool] = None,
         incomplete_only: Optional[bool] = None,
+        item_number: Optional[str] = None,
         query_text: Optional[str] = None,
         page: int = 1,
         page_size: int = 50,
@@ -192,6 +202,7 @@ class ConferencesRepository:
             selected_only=selected_only,
             no_candidates_only=no_candidates_only,
             incomplete_only=incomplete_only,
+            item_number=item_number,
             query_text=query_text,
         )
         total = (
@@ -202,11 +213,21 @@ class ConferencesRepository:
             ).scalar()
             or 0
         )
+        order_clauses = []
+        clean_query = (query_text or "").strip()
+        if clean_query:
+            order_clauses.append(
+                case(
+                    (ConferenceItemEntity.item_number == clean_query, 0),
+                    else_=1,
+                )
+            )
+        order_clauses.append(ConferenceItemEntity.row_order)
         items = list(
             self.session.execute(
                 select(ConferenceItemEntity)
                 .where(*filters)
-                .order_by(ConferenceItemEntity.row_order)
+                .order_by(*order_clauses)
                 .offset((page - 1) * page_size)
                 .limit(page_size)
             )
@@ -331,6 +352,22 @@ class ConferencesRepository:
             .all()
         )
 
+    def add_external_import(self, entity: ConferenceExternalImportEntity) -> None:
+        self.session.add(entity)
+
+    def list_external_imports(
+        self, conference_id: str
+    ) -> list[ConferenceExternalImportEntity]:
+        return list(
+            self.session.execute(
+                select(ConferenceExternalImportEntity)
+                .where(ConferenceExternalImportEntity.conference_id == conference_id)
+                .order_by(ConferenceExternalImportEntity.imported_at.desc())
+            )
+            .scalars()
+            .all()
+        )
+
     def get_summary_counts(self, conference_id: str) -> dict:
         items = self.get_all_items(conference_id)
         by_search: dict[str, int] = {}
@@ -342,9 +379,16 @@ class ConferencesRepository:
         unquoted_items = 0
         official_verified = 0
         base_alerts = 0
+        selected_awaiting_search = 0
+        selected_search_error = 0
 
         for item in items:
             by_search[item.search_status] = by_search.get(item.search_status, 0) + 1
+            if item.selected_for_search:
+                if item.search_status == ItemSearchStatus.AWAITING_SEARCH.value:
+                    selected_awaiting_search += 1
+                elif item.search_status == ItemSearchStatus.SEARCH_ERROR.value:
+                    selected_search_error += 1
             by_review[item.review_status] = by_review.get(item.review_status, 0) + 1
             by_decision[item.decision_type] = by_decision.get(item.decision_type, 0) + 1
             if item.is_quoted:
@@ -370,6 +414,8 @@ class ConferencesRepository:
             "unquoted_items": unquoted_items,
             "official_verified": official_verified,
             "base_change_alerts": base_alerts,
+            "selected_awaiting_search": selected_awaiting_search,
+            "selected_search_error": selected_search_error,
             "by_search_status": by_search,
             "by_review_status": by_review,
             "by_decision_type": by_decision,

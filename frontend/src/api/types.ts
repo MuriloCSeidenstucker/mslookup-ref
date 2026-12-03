@@ -18,11 +18,15 @@ export type SanitaryDecisionType =
   | "PENDING"
   | "REGISTERED"
   | "NOTIFIED"
+  | "NUMBER_PROVIDED"
   | "EXEMPT"
   | "NOT_APPLICABLE"
   | "OTHER";
 
-export type DecisionSource = "CANDIDATE_SELECTION" | "MANUAL_ENTRY";
+export type DecisionSource =
+  | "CANDIDATE_SELECTION"
+  | "MANUAL_ENTRY"
+  | "EXTERNAL_SPREADSHEET";
 
 export interface ConferenceSummaryCounts {
   total_items: number;
@@ -32,6 +36,8 @@ export interface ConferenceSummaryCounts {
   unquoted_items?: number;
   official_verified: number;
   base_change_alerts: number;
+  selected_awaiting_search?: number;
+  selected_search_error?: number;
   by_search_status: Record<string, number>;
   by_review_status: Record<string, number>;
   by_decision_type: Record<string, number>;
@@ -246,4 +252,84 @@ export interface DrugAttributes {
 export interface DrugResponse {
   count: number;
   data: DrugAttributes[];
+}
+
+export interface ExternalImportIssue {
+  excel_row: number;
+  item_number: string;
+  item_id: string | null;
+  match_status: string;
+  external_kind: string;
+  base_match: string | null;
+  raw_sanitary: string;
+  normalized_sanitary: string;
+  had_invisible_chars: boolean;
+  stored_as_numeric: boolean;
+  numeric_warning: string | null;
+  spreadsheet_description: string;
+  conference_description: string | null;
+  spreadsheet_brand: string | null;
+  conference_brand: string | null;
+  existing_decision_type: string | null;
+  existing_registration_number: string | null;
+  existing_decision_source: string | null;
+  target_decision_type: string | null;
+  already_applied: boolean;
+}
+
+export interface ExternalImportPreviewSummary {
+  total_spreadsheet_rows: number;
+  matched_items: number;
+  exact_matches: number;
+  unmatched_items: number;
+  duplicate_items: number;
+  brand_divergences: number;
+  description_divergences: number;
+  decision_conflicts: number;
+  numbered_items: number;
+  in_medical_devices: number;
+  in_drugs: number;
+  absent_from_bases: number;
+  exempt_declarations: number;
+  other_text_items: number;
+  empty_sanitary_items: number;
+  invisible_char_occurrences: number;
+  numeric_storage_warnings: number;
+  already_applied_items: number;
+  ready_to_apply_directly: number;
+}
+
+export interface ExternalImportPreviewResponse {
+  conference_id: string;
+  conference_name: string;
+  filename: string;
+  sheet_name: string;
+  summary: ExternalImportPreviewSummary;
+  brand_divergences: ExternalImportIssue[];
+  description_divergences: ExternalImportIssue[];
+  decision_conflicts: ExternalImportIssue[];
+  unmatched_items: ExternalImportIssue[];
+  duplicate_items: ExternalImportIssue[];
+  numeric_warnings: ExternalImportIssue[];
+}
+
+export interface ExternalImportResolutions {
+  brand_divergence_policy: "skip" | "apply";
+  description_divergence_policy: "skip" | "apply";
+  conflict_policy: "skip" | "overwrite";
+  item_actions: Record<string, "apply" | "skip">;
+}
+
+export interface ExternalImportApplyResponse {
+  import_id: string;
+  conference_id: string;
+  filename: string;
+  imported_at: string;
+  applied_count: number;
+  skipped_unchanged: number;
+  skipped_empty: number;
+  skipped_conflict_or_divergence: number;
+  skipped_unmatched: number;
+  skipped_duplicate: number;
+  summary: ConferenceSummaryCounts;
 }

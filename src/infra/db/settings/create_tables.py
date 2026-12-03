@@ -8,6 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from src.infra.db.entities.conference_entity import (
     ConferenceDecisionEventEntity,
     ConferenceEntity,
+    ConferenceExternalImportEntity,
     ConferenceItemCandidateEntity,
     ConferenceItemEntity,
     ConferenceSearchEventEntity,
@@ -145,6 +146,25 @@ def ensure_conference_history_schema(engine) -> None:
                     "ALTER TABLE conference_items ADD COLUMN last_search_event_id VARCHAR"
                 )
             )
+        dec_cols = {
+            row[1]
+            for row in conn.execute(
+                text("PRAGMA table_info(conference_decision_events)")
+            ).fetchall()
+        }
+        if dec_cols:
+            for col_name, col_type in (
+                ("external_import_id", "VARCHAR"),
+                ("external_raw_value", "TEXT"),
+                ("external_normalized_value", "TEXT"),
+                ("external_metadata_json", "TEXT"),
+            ):
+                if col_name not in dec_cols:
+                    conn.execute(
+                        text(
+                            f"ALTER TABLE conference_decision_events ADD COLUMN {col_name} {col_type}"
+                        )
+                    )
 
 
 def create_tables() -> None:

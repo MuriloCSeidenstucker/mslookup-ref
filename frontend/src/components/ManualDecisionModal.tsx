@@ -17,6 +17,7 @@ interface ManualDecisionModalProps {
 }
 
 const FRAMING_OPTIONS: { value: SanitaryDecisionType; label: string }[] = [
+  { value: "NUMBER_PROVIDED", label: "Número informado" },
   { value: "REGISTERED", label: "Registro Anvisa" },
   { value: "NOTIFIED", label: "Notificação Anvisa" },
   { value: "EXEMPT", label: "Isento / Dispensado" },
@@ -94,7 +95,10 @@ export function ManualDecisionModal({
     }
   }, [open, item]);
 
-  const isRegOrNotif = decisionType === "REGISTERED" || decisionType === "NOTIFIED";
+  const isRegOrNotif =
+    decisionType === "REGISTERED" ||
+    decisionType === "NOTIFIED" ||
+    decisionType === "NUMBER_PROVIDED";
   const showNormativeField =
     decisionType === "EXEMPT" ||
     decisionType === "NOT_APPLICABLE" ||
@@ -166,7 +170,11 @@ export function ManualDecisionModal({
 
     await onSubmit({
       decision_type: decisionType,
-      candidate_id: isRegOrNotif ? item.selected_candidate_id : null,
+      candidate_id:
+        isRegOrNotif &&
+        registrationNumber.trim() === (item.selected_registration_number || "")
+          ? item.selected_candidate_id
+          : null,
       registration_number: isRegOrNotif ? registrationNumber.trim() : null,
       model: model.trim() || null,
       manufacturer_name: manufacturerName.trim() || null,

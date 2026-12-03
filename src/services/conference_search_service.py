@@ -45,6 +45,7 @@ class ConferenceSearchService:
         *,
         item_ids: Optional[list[str]] = None,
         only_selected: bool = True,
+        only_unsearched: bool = False,
         run_async: bool = True,
         candidate_limit: int = DEFAULT_STORED_CANDIDATES_LIMIT,
     ) -> dict:
@@ -67,8 +68,23 @@ class ConferenceSearchService:
         else:
             targets = all_items
 
+        if only_unsearched and item_ids is None:
+            targets = [
+                i
+                for i in targets
+                if i.search_status
+                in (
+                    ItemSearchStatus.AWAITING_SEARCH.value,
+                    ItemSearchStatus.SEARCH_ERROR.value,
+                )
+            ]
+
         if not targets:
-            raise InvalidFilterError("Nenhum item selecionado para pesquisa.")
+            raise InvalidFilterError(
+                "Nenhum item pendente de pesquisa encontrado."
+                if only_unsearched
+                else "Nenhum item selecionado para pesquisa."
+            )
 
         target_ids = [i.id for i in targets]
         for item in targets:

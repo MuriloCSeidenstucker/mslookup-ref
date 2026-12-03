@@ -128,7 +128,12 @@ class ConferenceService:
 
     def list_conferences(self) -> list[dict]:
         conferences = self.__repo.list_conferences()
-        return [self.serialize_conference(c) for c in conferences]
+        result: list[dict] = []
+        for c in conferences:
+            data = self.serialize_conference(c)
+            data["summary"] = self.__repo.get_summary_counts(c.id)
+            result.append(data)
+        return result
 
     def get_conference(self, conference_id: str) -> dict:
         conference = self.__require_conference(conference_id)
@@ -189,6 +194,7 @@ class ConferenceService:
         selected_only: Optional[bool] = None,
         no_candidates_only: Optional[bool] = None,
         incomplete_only: Optional[bool] = None,
+        item_number: Optional[str] = None,
         query_text: Optional[str] = None,
         page: int = 1,
         page_size: int = 50,
@@ -205,6 +211,7 @@ class ConferenceService:
             selected_only=selected_only,
             no_candidates_only=no_candidates_only,
             incomplete_only=incomplete_only,
+            item_number=item_number,
             query_text=query_text,
             page=page,
             page_size=page_size,
@@ -339,7 +346,11 @@ class ConferenceService:
         holder_override = self._clean_optional_text(payload.holder_name)
         chosen_candidate: Optional[ConferenceItemCandidateEntity] = None
 
-        if dtype in (SanitaryDecisionType.REGISTERED, SanitaryDecisionType.NOTIFIED):
+        if dtype in (
+            SanitaryDecisionType.REGISTERED,
+            SanitaryDecisionType.NOTIFIED,
+            SanitaryDecisionType.NUMBER_PROVIDED,
+        ):
             chosen_candidate = self._apply_registered_or_notified(
                 item=item,
                 payload=payload,
@@ -513,6 +524,7 @@ class ConferenceService:
                 in (
                     SanitaryDecisionType.REGISTERED.value,
                     SanitaryDecisionType.NOTIFIED.value,
+                    SanitaryDecisionType.NUMBER_PROVIDED.value,
                 )
                 and not item.selected_registration_number
             ):
@@ -664,6 +676,7 @@ class ConferenceService:
             in (
                 SanitaryDecisionType.REGISTERED.value,
                 SanitaryDecisionType.NOTIFIED.value,
+                SanitaryDecisionType.NUMBER_PROVIDED.value,
             )
         )
         snap = ConferenceDecisionEventEntity(
@@ -744,6 +757,7 @@ class ConferenceService:
             in (
                 SanitaryDecisionType.REGISTERED.value,
                 SanitaryDecisionType.NOTIFIED.value,
+                SanitaryDecisionType.NUMBER_PROVIDED.value,
             )
         )
 
@@ -751,6 +765,8 @@ class ConferenceService:
             decision_origin = DecisionOrigin.CLEAR_TO_PENDING.value
         elif action_type == DecisionEventAction.MARK_PENDING_REVISION.value:
             decision_origin = DecisionOrigin.MARK_REVISION.value
+        elif item.decision_source == DecisionSource.EXTERNAL_SPREADSHEET.value:
+            decision_origin = DecisionOrigin.EXTERNAL_SPREADSHEET.value
         elif candidate_chosen:
             decision_origin = (
                 DecisionOrigin.COMPLEMENTARY_CANDIDATE.value
@@ -896,6 +912,14 @@ class ConferenceService:
                 else None
             ),
             "base_source_updated_at": event.base_source_updated_at,
+            "external_import_id": event.external_import_id,
+            "external_raw_value": event.external_raw_value,
+            "external_normalized_value": event.external_normalized_value,
+            "external_metadata": (
+                json.loads(event.external_metadata_json)
+                if event.external_metadata_json
+                else None
+            ),
             "created_at": event.created_at.isoformat() if event.created_at else None,
         }
 

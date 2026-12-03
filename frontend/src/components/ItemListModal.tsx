@@ -19,7 +19,7 @@ interface ItemListModalProps {
   currentItemId?: string;
   initialFilter?: ItemListFilterKey;
   onClose: () => void;
-  onSelectItem: (itemId: string) => void;
+  onSelectItem: (itemId: string, filterKey: ItemListFilterKey) => void;
 }
 
 const FILTER_OPTIONS: { key: ItemListFilterKey; label: string }[] = [
@@ -181,7 +181,7 @@ export function ItemListModal({
                     key={item.id}
                     type="button"
                     onClick={() => {
-                      onSelectItem(item.id);
+                      onSelectItem(item.id, filter);
                       onClose();
                     }}
                     className={`flex w-full items-start justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-surface-low/60 ${

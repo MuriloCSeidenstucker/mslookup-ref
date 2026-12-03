@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   AlertCircle,
@@ -9,12 +9,13 @@ import {
   ChevronDown,
   ChevronUp,
   ClipboardList,
-  ExternalLink,
   FileCheck2,
+  Flag,
   ListChecks,
-  SkipForward,
+  Play,
   SlidersHorizontal,
   Trash2,
+  X,
 } from "lucide-react";
 import {
   clearItemDecision,
@@ -22,10 +23,12 @@ import {
   getConferenceItem,
   getConferenceProgress,
   listAllConferenceItems,
+  listConferenceItems,
   listItemCandidates,
   markItemPendingRevision,
   researchConferenceItem,
   saveItemDecision,
+  startConferenceSearch,
 } from "../api/conferences";
 import type {
   Candidate,
@@ -36,14 +39,40 @@ import type {
   ResearchItemRequest,
 } from "../api/types";
 import { CandidateCard } from "../components/CandidateCard";
-import { ComplementarySearchBox } from "../components/ComplementarySearchBox";
+import {
+  ComplementarySearchBox,
+  extractEditableSearchDefaults,
+} from "../components/ComplementarySearchBox";
 import { ItemListModal, type ItemListFilterKey } from "../components/ItemListModal";
 import { ManualDecisionModal } from "../components/ManualDecisionModal";
 import {
+  DECISION_SOURCE_LABELS,
   DECISION_TYPE_LABELS,
   REVIEW_STATUS_LABELS,
   SEARCH_STATUS_LABELS,
 } from "../utils/sanitary";
+
+const FILTER_LABELS: Record<ItemListFilterKey, string> = {
+  all: "Todos",
+  pending: "Pendentes",
+  decided: "Concluídos",
+  no_candidates: "Sem candidatos",
+  quoted: "Apenas cotados",
+  pending_revision: "Pendente de revisão",
+  incomplete: "Dados incompletos",
+};
+
+function matchesListFilter(item: ConferenceItem, filterKey: ItemListFilterKey): boolean {
+  if (filterKey === "pending") {
+    return item.decision_type === "PENDING" || item.review_status === "PENDING_REVISION";
+  }
+  if (filterKey === "decided") return item.decision_type !== "PENDING";
+  if (filterKey === "no_candidates") return item.search_status === "NOT_FOUND";
+  if (filterKey === "quoted") return item.is_quoted;
+  if (filterKey === "pending_revision") return item.review_status === "PENDING_REVISION";
+  if (filterKey === "incomplete") return item.has_incomplete_data;
+  return true;
+}
 
 export function ConferenceWorkspacePage() {
   const { conferenceId } = useParams<{ conferenceId: string }>();
@@ -54,6 +83,7 @@ export function ConferenceWorkspacePage() {
   const [progress, setProgress] = useState<ConferenceProgress | null>(null);
   const [orderedItems, setOrderedItems] = useState<ConferenceItem[]>([]);
   const [currentItem, setCurrentItem] = useState<ConferenceItem | null>(null);
+  const [activeNavFilter, setActiveNavFilter] = useState<ItemListFilterKey>("all");
 
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [totalFound, setTotalFound] = useState(0);
@@ -62,10 +92,13 @@ export function ConferenceWorkspacePage() {
   const [loadingMoreCandidates, setLoadingMoreCandidates] = useState(false);
 
   const [showSecondaryDetails, setShowSecondaryDetails] = useState(false);
+  const [jumpNumberInput, setJumpNumberInput] = useState("");
+  const [jumpError, setJumpError] = useState<string | null>(null);
 
   const [loadingPage, setLoadingPage] = useState(true);
   const [loadingCandidates, setLoadingCandidates] = useState(false);
   const [researching, setResearching] = useState(false);
+  const [startingBatchSearch, setStartingBatchSearch] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const [pageError, setPageError] = useState<string | null>(null);
@@ -82,6 +115,17 @@ export function ConferenceWorkspacePage() {
   currentItemRef.current = currentItem;
   const selectionEpochRef = useRef(0);
   const savingRef = useRef(false);
+
+  useEffect(() => {
+    function handleBeforeUnload(e: BeforeUnloadEvent) {
+      if (saving) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    }
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [saving]);
 
   const loadCandidatesForItem = useCallback(
     async (confId: string, itemId: string, page = 1, append = false) => {
@@ -110,10 +154,12 @@ export function ConferenceWorkspacePage() {
 
   const selectAndLoadItem = useCallback(
     async (confId: string, itemId: string) => {
+      if (savingRef.current) return;
       selectionEpochRef.current += 1;
       const epoch = selectionEpochRef.current;
 
       setSaveError(null);
+      setJumpError(null);
       setActionNotice(null);
       setShowSecondaryDetails(false);
       setCandidates([]);
@@ -161,6 +207,7 @@ export function ConferenceWorkspacePage() {
       const listParam = searchParams.get("list");
       if (listParam === "pending" || listParam === "incomplete") {
         setItemListInitialFilter(listParam);
+        setActiveNavFilter(listParam);
         setItemListOpen(true);
       }
 
@@ -224,6 +271,11 @@ export function ConferenceWorkspacePage() {
         if (!nextProg.search_running) {
           const all = await listAllConferenceItems(conferenceId);
           setOrderedItems(all);
+          if (activeItem) {
+            const refreshed = await getConferenceItem(conferenceId, activeItem.id);
+            setCurrentItem(refreshed);
+            await loadCandidatesForItem(conferenceId, refreshed.id, 1, false);
+          }
         }
       } catch {
         // Ignore transient polling failures
@@ -232,28 +284,27 @@ export function ConferenceWorkspacePage() {
     return () => window.clearInterval(timer);
   }, [conferenceId, progress?.search_running, loadCandidatesForItem]);
 
+  const navItems = useMemo(() => {
+    if (activeNavFilter === "all") return orderedItems;
+    const filtered = orderedItems.filter((item) =>
+      matchesListFilter(item, activeNavFilter),
+    );
+    if (currentItem && !filtered.some((i) => i.id === currentItem.id)) {
+      return orderedItems;
+    }
+    return filtered;
+  }, [orderedItems, activeNavFilter, currentItem]);
+
   const currentIndex = useMemo(() => {
     if (!currentItem) return -1;
-    return orderedItems.findIndex((i) => i.id === currentItem.id);
-  }, [orderedItems, currentItem]);
+    return navItems.findIndex((i) => i.id === currentItem.id);
+  }, [navItems, currentItem]);
 
-  const prevItem = currentIndex > 0 ? orderedItems[currentIndex - 1] : null;
+  const prevItem = currentIndex > 0 ? navItems[currentIndex - 1] : null;
   const nextItem =
-    currentIndex >= 0 && currentIndex < orderedItems.length - 1
-      ? orderedItems[currentIndex + 1]
+    currentIndex >= 0 && currentIndex < navItems.length - 1
+      ? navItems[currentIndex + 1]
       : null;
-
-  const nextPendingItem = useMemo(() => {
-    if (orderedItems.length === 0 || currentIndex < 0) return null;
-    for (let offset = 1; offset < orderedItems.length; offset += 1) {
-      const idx = (currentIndex + offset) % orderedItems.length;
-      const cand = orderedItems[idx];
-      if (cand.decision_type === "PENDING" || cand.review_status === "PENDING_REVISION") {
-        return cand;
-      }
-    }
-    return null;
-  }, [orderedItems, currentIndex]);
 
   async function refreshProgressAndSyncItem(updatedItem: ConferenceItem) {
     setCurrentItem(updatedItem);
@@ -266,9 +317,20 @@ export function ConferenceWorkspacePage() {
     }
   }
 
-  async function handleSelectAndAdvance(
+  function isCandidateSelected(cand: Candidate): boolean {
+    if (!currentItem || currentItem.decision_type === "PENDING") return false;
+    if (currentItem.selected_candidate_id) {
+      return currentItem.selected_candidate_id === cand.id;
+    }
+    return (
+      currentItem.decision_source === "CANDIDATE_SELECTION" &&
+      currentItem.selected_registration_number === cand.registration_number
+    );
+  }
+
+  async function handleSaveCandidateDecision(
     candidate: Candidate,
-    decisionType: "REGISTERED" | "NOTIFIED",
+    decisionType: "REGISTERED" | "NOTIFIED" | "NUMBER_PROVIDED",
   ) {
     if (!conferenceId || !currentItem || savingRef.current) return;
     savingRef.current = true;
@@ -283,24 +345,33 @@ export function ConferenceWorkspacePage() {
         official_verified: false,
       });
       await refreshProgressAndSyncItem(updated);
-
-      const targetNextId =
-        updated.next_pending_item_id || nextPendingItem?.id || nextItem?.id || null;
-      if (targetNextId && targetNextId !== updated.id) {
-        await selectAndLoadItem(conferenceId, targetNextId);
-        return;
-      }
-      setActionNotice("Decisão salva. Não há outros itens pendentes na sequência.");
+      setActionNotice(
+        `Seleção salva para o Item ${updated.item_number}: ${updated.selected_registration_number}.`,
+      );
     } catch (err) {
       setSaveError(
         err instanceof Error
           ? err.message
-          : "Falha ao salvar a decisão. Tente novamente.",
+          : "Falha ao salvar a seleção. A decisão anterior não foi alterada.",
       );
     } finally {
       savingRef.current = false;
       setSaving(false);
     }
+  }
+
+  async function handleToggleCandidateSelect(candidate: Candidate) {
+    if (!conferenceId || !currentItem || savingRef.current) return;
+    if (isCandidateSelected(candidate)) {
+      await handleClearDecision();
+      return;
+    }
+    const existingType = currentItem.decision_type;
+    const targetType: "REGISTERED" | "NOTIFIED" | "NUMBER_PROVIDED" =
+      existingType === "REGISTERED" || existingType === "NOTIFIED"
+        ? existingType
+        : "NUMBER_PROVIDED";
+    await handleSaveCandidateDecision(candidate, targetType);
   }
 
   async function handleSaveManualDecision(payload: ItemDecisionRequest) {
@@ -326,22 +397,20 @@ export function ConferenceWorkspacePage() {
     }
   }
 
-  async function handleSkipItem() {
+  async function handleMarkPendingRevision() {
     if (!conferenceId || !currentItem || savingRef.current) return;
     savingRef.current = true;
     setSaving(true);
     setSaveError(null);
+    setActionNotice(null);
     try {
       const updated = await markItemPendingRevision(conferenceId, currentItem.id);
       await refreshProgressAndSyncItem(updated);
-      const targetId = updated.next_pending_item_id || nextItem?.id || null;
-      if (targetId && targetId !== updated.id) {
-        await selectAndLoadItem(conferenceId, targetId);
-      } else {
-        setActionNotice("Item marcado como pendente de revisão.");
-      }
+      setActionNotice(`Item ${updated.item_number} marcado como pendente de revisão.`);
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : "Erro ao pular item.");
+      setSaveError(
+        err instanceof Error ? err.message : "Erro ao marcar item para revisão.",
+      );
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -357,9 +426,13 @@ export function ConferenceWorkspacePage() {
     try {
       const updated = await clearItemDecision(conferenceId, currentItem.id);
       await refreshProgressAndSyncItem(updated);
-      setActionNotice("Decisão removida. Item retornou para pendente.");
+      setActionNotice("Seleção removida. O item retornou para pendente.");
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : "Erro ao limpar decisão.");
+      setSaveError(
+        err instanceof Error
+          ? err.message
+          : "Erro ao remover a seleção. Tente novamente.",
+      );
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -385,6 +458,71 @@ export function ConferenceWorkspacePage() {
     }
   }
 
+  async function handleStartRemainingBatchSearch() {
+    if (!conferenceId || startingBatchSearch || progress?.search_running) return;
+    setStartingBatchSearch(true);
+    setPageError(null);
+    try {
+      await startConferenceSearch(conferenceId, {
+        only_selected: true,
+        only_unsearched: true,
+        run_async: true,
+      });
+      const nextProg = await getConferenceProgress(conferenceId);
+      setProgress(nextProg);
+      setActionNotice("Pesquisa em lote iniciada para os itens pendentes.");
+    } catch (err) {
+      setPageError(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível iniciar a pesquisa em lote.",
+      );
+    } finally {
+      setStartingBatchSearch(false);
+    }
+  }
+
+  async function handleJumpToItem(e: FormEvent) {
+    e.preventDefault();
+    if (!conferenceId || savingRef.current) return;
+    const rawTarget = jumpNumberInput.trim();
+    if (!rawTarget) {
+      setJumpError("Informe o número original do item.");
+      return;
+    }
+    setJumpError(null);
+
+    let match = orderedItems.find(
+      (item) => item.item_number.trim().toLowerCase() === rawTarget.toLowerCase(),
+    );
+
+    if (!match) {
+      try {
+        const res = await listConferenceItems(conferenceId, {
+          item_number: rawTarget,
+          page: 1,
+          page_size: 1,
+        });
+        match = res.items.find(
+          (item) => item.item_number.trim().toLowerCase() === rawTarget.toLowerCase(),
+        );
+      } catch {
+        // Handled below as not found
+      }
+    }
+
+    if (!match) {
+      setJumpError(`Item "${rawTarget}" não encontrado nesta conferência.`);
+      return;
+    }
+
+    if (activeNavFilter !== "all" && !matchesListFilter(match, activeNavFilter)) {
+      setActiveNavFilter("all");
+    }
+    setJumpNumberInput("");
+    await selectAndLoadItem(conferenceId, match.id);
+  }
+
   const summary = progress?.summary;
   const totalDenominator =
     summary && summary.quoted_items > 0
@@ -397,11 +535,30 @@ export function ConferenceWorkspacePage() {
   const completionPct =
     totalDenominator > 0 ? Math.round((decidedNumerator / totalDenominator) * 100) : 0;
 
+  const bySearch = summary?.by_search_status || {};
+  const awaitingSearchCount =
+    summary?.selected_awaiting_search ?? bySearch.AWAITING_SEARCH ?? 0;
+  const searchErrorsCount =
+    summary?.selected_search_error ?? bySearch.SEARCH_ERROR ?? 0;
+  const searchedCount =
+    (bySearch.CANDIDATES_AVAILABLE ?? 0) +
+    (bySearch.INSUFFICIENT_MATCH ?? 0) +
+    (bySearch.NOT_FOUND ?? 0);
+
   const hasExtraProposalMetadata = Boolean(
     currentItem?.extra_manufacturer ||
       currentItem?.extra_model ||
       currentItem?.extra_commercial_code,
   );
+
+  const searchDefaults = useMemo(() => {
+    if (!currentItem) return { query: "", brand: "" };
+    return extractEditableSearchDefaults(
+      currentItem.search_terms_used,
+      currentItem.description,
+      currentItem.offered_brand,
+    );
+  }, [currentItem]);
 
   return (
     <div className="min-h-screen bg-surface pb-16">
@@ -441,7 +598,7 @@ export function ConferenceWorkspacePage() {
             <button
               type="button"
               onClick={() => {
-                setItemListInitialFilter("all");
+                setItemListInitialFilter(activeNavFilter);
                 setItemListOpen(true);
               }}
               className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-on-surface-variant transition-colors hover:bg-surface-low hover:text-on-surface"
@@ -495,6 +652,46 @@ export function ConferenceWorkspacePage() {
         </div>
       )}
 
+      {!progress?.search_running && (awaitingSearchCount > 0 || searchErrorsCount > 0) && (
+        <div className="border-b border-outline-variant bg-surface-low/80 px-4 py-2.5">
+          <div className="mx-auto flex max-w-[780px] flex-wrap items-center justify-between gap-3 text-[12px]">
+            <div className="flex flex-wrap items-center gap-2 text-on-surface-variant">
+              {awaitingSearchCount > 0 && (
+                <span className="rounded bg-amber-100 px-2 py-0.5 font-semibold text-amber-900">
+                  {awaitingSearchCount} aguardando pesquisa
+                </span>
+              )}
+              {searchedCount > 0 && (
+                <span className="rounded bg-surface-lowest px-2 py-0.5">
+                  {searchedCount} já pesquisados
+                </span>
+              )}
+              {searchErrorsCount > 0 && (
+                <span className="rounded bg-error-container px-2 py-0.5 font-semibold text-on-error-container">
+                  {searchErrorsCount} com falha
+                </span>
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={startingBatchSearch}
+              onClick={handleStartRemainingBatchSearch}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-[12px] font-semibold text-white hover:bg-primary-container disabled:opacity-50"
+            >
+              <Play className="h-3.5 w-3.5" />
+              <span>
+                {startingBatchSearch
+                  ? "Iniciando pesquisa..."
+                  : awaitingSearchCount > 0 && searchedCount === 0
+                    ? "Executar pesquisa em lote"
+                    : "Retomar pesquisa pendente"}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
+
       <main className="mx-auto max-w-[780px] px-4 py-7 md:px-6">
         {pageError && (
           <div
@@ -535,39 +732,35 @@ export function ConferenceWorkspacePage() {
           <div className="space-y-6">
             <nav
               aria-label="Navegação entre itens"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-outline-variant bg-surface-lowest px-4 py-2.5 text-[13px] text-on-surface-variant shadow-xs"
+              className="space-y-2 rounded-xl border border-outline-variant bg-surface-lowest px-4 py-3 text-[13px] text-on-surface-variant shadow-xs"
             >
-              <button
-                type="button"
-                disabled={!prevItem || saving}
-                onClick={() =>
-                  prevItem && conferenceId && selectAndLoadItem(conferenceId, prevItem.id)
-                }
-                className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium transition-colors hover:bg-surface-low hover:text-primary disabled:opacity-40"
-              >
-                <ArrowLeft className="h-4 w-4" />
-                <span>Item anterior</span>
-              </button>
-
-              <div
-                data-testid="sequence-position"
-                className="font-mono-tabular rounded-full border border-outline-variant bg-surface-low px-3 py-1 text-[12px] text-on-surface-variant"
-              >
-                Posição{" "}
-                <strong className="text-on-surface">{currentIndex + 1}</strong> /{" "}
-                {orderedItems.length}
-              </div>
-
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
                   type="button"
-                  disabled={saving}
-                  onClick={handleSkipItem}
-                  className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium text-on-surface-variant transition-colors hover:bg-surface-low hover:text-on-surface disabled:opacity-40"
+                  disabled={!prevItem || saving}
+                  onClick={() =>
+                    prevItem && conferenceId && selectAndLoadItem(conferenceId, prevItem.id)
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant bg-surface-lowest px-3 py-1.5 font-medium text-on-surface transition-colors hover:bg-surface-low disabled:opacity-40"
                 >
-                  <SkipForward className="h-4 w-4" />
-                  <span>Pular item</span>
+                  <ArrowLeft className="h-4 w-4" />
+                  <span>Item anterior</span>
                 </button>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    data-testid="nav-item-number"
+                    className="font-mono-tabular rounded-md border border-primary/25 bg-primary-fixed/70 px-2.5 py-1 text-[13px] font-semibold text-primary"
+                  >
+                    Item {currentItem.item_number}
+                  </span>
+                  <span
+                    data-testid="sequence-position"
+                    className="font-mono-tabular text-[11px] text-on-surface-variant"
+                  >
+                    Posição {currentIndex + 1} de {navItems.length}
+                  </span>
+                </div>
 
                 <button
                   type="button"
@@ -575,50 +768,111 @@ export function ConferenceWorkspacePage() {
                   onClick={() =>
                     nextItem && conferenceId && selectAndLoadItem(conferenceId, nextItem.id)
                   }
-                  className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-medium transition-colors hover:bg-surface-low hover:text-primary disabled:opacity-40"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-1.5 font-semibold text-white transition-colors hover:bg-primary-container disabled:opacity-40"
                 >
-                  <span>Próximo</span>
+                  <span>Próximo item</span>
                   <ArrowRight className="h-4 w-4" />
                 </button>
               </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-outline-variant/50 pt-2">
+                <form
+                  onSubmit={handleJumpToItem}
+                  className="flex flex-wrap items-center gap-1.5"
+                >
+                  <label className="inline-flex items-center gap-1.5 text-[12px] text-on-surface-variant">
+                    <span>Ir ao item</span>
+                    <input
+                      type="text"
+                      value={jumpNumberInput}
+                      disabled={saving}
+                      onChange={(e) => {
+                        setJumpNumberInput(e.target.value);
+                        if (jumpError) setJumpError(null);
+                      }}
+                      placeholder="Nº original"
+                      aria-label="Ir ao item"
+                      className="font-mono-tabular w-24 rounded-md border border-outline-variant bg-surface-lowest px-2 py-1 text-[12px] text-on-surface focus:border-primary focus:outline-none"
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="rounded-md border border-outline-variant bg-surface-low px-2.5 py-1 text-[12px] font-medium text-on-surface hover:bg-surface-container disabled:opacity-40"
+                  >
+                    Ir
+                  </button>
+                </form>
+
+                {activeNavFilter !== "all" && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveNavFilter("all")}
+                    className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary-fixed/50 px-2.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary-fixed"
+                  >
+                    <span>
+                      Filtro: {FILTER_LABELS[activeNavFilter]} ({navItems.length})
+                    </span>
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+
+              {jumpError && (
+                <p role="alert" className="text-[12px] font-medium text-error">
+                  {jumpError}
+                </p>
+              )}
             </nav>
 
             <section className="rounded-xl border border-outline-variant bg-surface-lowest p-7 shadow-xs">
               <div className="space-y-4">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    data-testid="hero-item-number"
-                    className="font-mono-tabular rounded border border-primary/20 bg-primary-fixed/60 px-2.5 py-0.5 text-[12px] font-semibold tracking-wider text-primary uppercase"
-                  >
-                    Item {currentItem.item_number}
-                  </span>
-
-                  <span
-                    className={`rounded px-2 py-0.5 text-[11px] font-medium ${
-                      currentItem.is_quoted
-                        ? "bg-surface-container text-on-surface"
-                        : "bg-surface-low text-outline"
-                    }`}
-                  >
-                    {currentItem.is_quoted ? "Cotado" : "Não cotado"}
-                  </span>
-
-                  <span
-                    className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
-                      currentItem.decision_type === "PENDING"
-                        ? "bg-amber-100 text-amber-900"
-                        : "bg-tertiary-fixed text-tertiary"
-                    }`}
-                  >
-                    {DECISION_TYPE_LABELS[currentItem.decision_type] ||
-                      currentItem.decision_type}
-                  </span>
-
-                  {currentItem.review_status === "PENDING_REVISION" && (
-                    <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
-                      {REVIEW_STATUS_LABELS.PENDING_REVISION}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      data-testid="hero-item-number"
+                      className="font-mono-tabular rounded border border-primary/25 bg-primary-fixed/70 px-3 py-1 text-[13px] font-semibold tracking-wider text-primary uppercase"
+                    >
+                      Item {currentItem.item_number}
                     </span>
-                  )}
+
+                    <span
+                      className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                        currentItem.is_quoted
+                          ? "bg-surface-container text-on-surface"
+                          : "bg-surface-low text-outline"
+                      }`}
+                    >
+                      {currentItem.is_quoted ? "Cotado" : "Não cotado"}
+                    </span>
+
+                    <span
+                      className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
+                        currentItem.decision_type === "PENDING"
+                          ? "bg-amber-100 text-amber-900"
+                          : "bg-tertiary-fixed text-tertiary"
+                      }`}
+                    >
+                      {DECISION_TYPE_LABELS[currentItem.decision_type] ||
+                        currentItem.decision_type}
+                    </span>
+
+                    {currentItem.review_status === "PENDING_REVISION" && (
+                      <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                        {REVIEW_STATUS_LABELS.PENDING_REVISION}
+                      </span>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={handleMarkPendingRevision}
+                    className="inline-flex items-center gap-1 rounded-lg border border-outline-variant bg-surface-lowest px-2.5 py-1 text-[12px] font-medium text-on-surface-variant hover:bg-surface-low disabled:opacity-40"
+                  >
+                    <Flag className="h-3.5 w-3.5" />
+                    <span>Marcar para revisão</span>
+                  </button>
                 </div>
 
                 {currentItem.base_change_alert && (
@@ -723,6 +977,12 @@ export function ConferenceWorkspacePage() {
                         {DECISION_TYPE_LABELS[currentItem.decision_type] ||
                           currentItem.decision_type}
                       </span>
+                      {currentItem.decision_source && (
+                        <span className="rounded bg-surface-low px-2 py-0.5 text-[11px] font-medium text-on-surface-variant">
+                          {DECISION_SOURCE_LABELS[currentItem.decision_source] ||
+                            currentItem.decision_source}
+                        </span>
+                      )}
                       {currentItem.official_verified && (
                         <span className="rounded bg-primary-fixed px-2 py-0.5 text-[11px] font-semibold text-primary">
                           Consulta oficial confirmada
@@ -730,7 +990,7 @@ export function ConferenceWorkspacePage() {
                       )}
                       {currentItem.manual_unverified && (
                         <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
-                          Registro manual não localizado na base local
+                          Número não localizado na base local
                         </span>
                       )}
                     </div>
@@ -747,7 +1007,7 @@ export function ConferenceWorkspacePage() {
                       className="inline-flex items-center gap-1 rounded-lg border border-outline-variant bg-surface-lowest px-2.5 py-1.5 text-[12px] font-medium text-on-surface-variant hover:bg-surface-low disabled:opacity-40"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                      <span>Limpar</span>
+                      <span>Remover seleção</span>
                     </button>
                     <button
                       type="button"
@@ -776,7 +1036,7 @@ export function ConferenceWorkspacePage() {
                   </h2>
                   <p className="mt-0.5 text-[13px] text-on-surface-variant">
                     {totalFound > 0
-                      ? `Expanda um candidato e clique em "Selecionar e avançar" para registrar diretamente.${
+                      ? `Clique no círculo ou no card de um candidato para selecioná-lo imediatamente.${
                           totalFound > candidates.length
                             ? ` Exibindo ${candidates.length} de ${totalFound} encontrados.`
                             : ""
@@ -789,6 +1049,15 @@ export function ConferenceWorkspacePage() {
                 </div>
               </div>
 
+              <ComplementarySearchBox
+                key={`${currentItem.id}-${currentItem.search_terms_used || ""}`}
+                initialQuery={searchDefaults.query}
+                initialBrand={searchDefaults.brand}
+                searchTermsUsed={currentItem.search_terms_used}
+                loading={researching}
+                onSearch={handleComplementaryResearch}
+              />
+
               {loadingCandidates ? (
                 <div className="rounded-xl border border-outline-variant bg-surface-lowest p-6 text-center text-[13px] text-on-surface-variant shadow-xs">
                   Carregando registros candidatos...
@@ -796,12 +1065,16 @@ export function ConferenceWorkspacePage() {
               ) : candidates.length > 0 ? (
                 <div className="space-y-3">
                   {candidates.map((cand) => {
-                    const isSelected = currentItem.selected_candidate_id === cand.id;
-                    const defaultDecisionType: "REGISTERED" | "NOTIFIED" =
-                      currentItem.selected_candidate_id === cand.id &&
-                      currentItem.decision_type === "NOTIFIED"
-                        ? "NOTIFIED"
-                        : "REGISTERED";
+                    const isSelected = isCandidateSelected(cand);
+                    const defaultDecisionType:
+                      | "REGISTERED"
+                      | "NOTIFIED"
+                      | "NUMBER_PROVIDED" =
+                      isSelected &&
+                      (currentItem.decision_type === "REGISTERED" ||
+                        currentItem.decision_type === "NOTIFIED")
+                        ? currentItem.decision_type
+                        : "NUMBER_PROVIDED";
                     return (
                       <CandidateCard
                         key={cand.id}
@@ -809,7 +1082,8 @@ export function ConferenceWorkspacePage() {
                         isSelected={isSelected}
                         saving={saving}
                         defaultDecisionType={defaultDecisionType}
-                        onSelectAndAdvance={handleSelectAndAdvance}
+                        onToggleSelect={handleToggleCandidateSelect}
+                        onSaveWithFraming={handleSaveCandidateDecision}
                       />
                     );
                   })}
@@ -838,7 +1112,7 @@ export function ConferenceWorkspacePage() {
                   )}
                 </div>
               ) : (
-                <div className="space-y-4 rounded-xl border border-outline-variant bg-surface-lowest p-6 text-center shadow-xs">
+                <div className="space-y-3 rounded-xl border border-outline-variant bg-surface-lowest p-6 text-center shadow-xs">
                   <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-surface-low text-primary">
                     <ListChecks className="h-5 w-5" />
                   </div>
@@ -847,29 +1121,11 @@ export function ConferenceWorkspacePage() {
                       Nenhum candidato encontrado.
                     </h3>
                     <p className="mx-auto max-w-lg text-[13px] text-on-surface-variant">
-                      A ausência de candidatos na base local não significa isenção nem irregularidade sanitária. Utilize a pesquisa complementar, consulte diretamente o portal da Anvisa ou defina o enquadramento manualmente.
+                      A ausência de candidatos na base local não significa isenção nem irregularidade sanitária. Ajuste os termos acima, consulte o portal oficial da Anvisa ou defina o enquadramento manualmente.
                     </p>
-                  </div>
-                  <div className="flex justify-center">
-                    <a
-                      href="https://consultas.anvisa.gov.br/#/saude/"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant bg-surface-lowest px-3.5 py-2 text-[13px] font-medium text-secondary hover:bg-surface-low hover:text-primary"
-                    >
-                      <span>Consultar na Anvisa</span>
-                      <ExternalLink className="h-4 w-4" />
-                    </a>
                   </div>
                 </div>
               )}
-
-              <ComplementarySearchBox
-                key={currentItem.id}
-                defaultExpanded={currentItem.candidate_count === 0}
-                loading={researching}
-                onSearch={handleComplementaryResearch}
-              />
 
               <button
                 type="button"
@@ -924,7 +1180,10 @@ export function ConferenceWorkspacePage() {
               setSearchParams(nextParams, { replace: true });
             }
           }}
-          onSelectItem={(itemId) => selectAndLoadItem(conferenceId, itemId)}
+          onSelectItem={(itemId, filterKey) => {
+            setActiveNavFilter(filterKey);
+            selectAndLoadItem(conferenceId, itemId);
+          }}
         />
       )}
     </div>

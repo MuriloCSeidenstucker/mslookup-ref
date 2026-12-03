@@ -13,6 +13,8 @@ class ConferenceSummaryCountsSchema(BaseModel):
     unquoted_items: int = 0
     official_verified: int
     base_change_alerts: int
+    selected_awaiting_search: int = 0
+    selected_search_error: int = 0
     by_search_status: dict[str, int]
     by_review_status: dict[str, int]
     by_decision_type: dict[str, int]
@@ -141,6 +143,7 @@ class CandidateListResponseSchema(BaseModel):
 class StartSearchRequestSchema(BaseModel):
     item_ids: Optional[list[str]] = None
     only_selected: bool = True
+    only_unsearched: bool = False
     run_async: bool = True
 
 
@@ -198,6 +201,7 @@ class ConferenceItemFilterQuerySchema(BaseModel):
     selected_only: Optional[bool] = None
     no_candidates_only: Optional[bool] = None
     incomplete_only: Optional[bool] = None
+    item_number: Optional[str] = None
     q: Optional[str] = None
     page: int = Field(1, ge=1)
     page_size: int = Field(50, ge=1, le=200)
@@ -214,3 +218,10 @@ class UpdateConferenceRequestSchema(BaseModel):
 class DeleteConferenceResponseSchema(BaseModel):
     deleted: bool
     id: str
+
+
+class ExternalImportResolutionsSchema(BaseModel):
+    brand_divergence_policy: str = "skip"
+    description_divergence_policy: str = "skip"
+    conflict_policy: str = "skip"
+    item_actions: dict[str, str] = Field(default_factory=dict)

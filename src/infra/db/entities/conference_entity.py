@@ -241,7 +241,27 @@ class ConferenceDecisionEventEntity(Base):
         DateTime(timezone=True), nullable=True
     )
     base_source_updated_at: Mapped[str | None] = mapped_column(String, nullable=True)
+    external_import_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    external_raw_value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    external_normalized_value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    external_metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class ConferenceExternalImportEntity(Base):
+    __tablename__ = "conference_external_imports"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    conference_id: Mapped[str] = mapped_column(
+        String, ForeignKey("conferences.id", ondelete="CASCADE"), nullable=False
+    )
+    filename: Mapped[str] = mapped_column(String, nullable=False)
+    applied_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    skipped_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    summary_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    imported_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 
@@ -276,4 +296,9 @@ Index(
     "ix_cde_item_seq",
     ConferenceDecisionEventEntity.item_id,
     ConferenceDecisionEventEntity.event_sequence,
+)
+Index(
+    "ix_cei_conf_imported_at",
+    ConferenceExternalImportEntity.conference_id,
+    ConferenceExternalImportEntity.imported_at,
 )

@@ -1,3 +1,4 @@
+import json
 from typing import Annotated, Optional
 
 from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
@@ -11,6 +12,7 @@ from src.api.conference_schemas import (
     ConferenceProgressSchema,
     ConferenceSchema,
     DeleteConferenceResponseSchema,
+    ExternalImportResolutionsSchema,
     ItemDecisionRequestSchema,
     MarkPendingRevisionRequestSchema,
     ResearchItemRequestSchema,
@@ -20,9 +22,14 @@ from src.api.conference_schemas import (
     UpdateSearchSelectionRequestSchema,
     UpdateSearchSelectionResponseSchema,
 )
+from src.core.errors.domain_errors import InvalidExcelProposalError
 from src.infra.db.settings.connection import get_session
 from src.services.conference_search_service import ConferenceSearchService
 from src.services.conference_service import ConferenceService, DecisionPayload
+from src.services.external_import_service import (
+    ExternalImportResolutions,
+    ExternalImportService,
+)
 
 
 def get_conference_service(
@@ -37,10 +44,19 @@ def get_conference_search_service(
     return ConferenceSearchService(session)
 
 
+def get_external_import_service(
+    session: Annotated[Session, Depends(get_session)],
+) -> ExternalImportService:
+    return ExternalImportService(session)
+
+
 conferences_router = APIRouter(prefix="/conferences", tags=["conferences"])
 ConferenceServiceDep = Annotated[ConferenceService, Depends(get_conference_service)]
 ConferenceSearchServiceDep = Annotated[
     ConferenceSearchService, Depends(get_conference_search_service)
+]
+ExternalImportServiceDep = Annotated[
+    ExternalImportService, Depends(get_external_import_service)
 ]
 
 
@@ -104,6 +120,7 @@ def start_conference_search(
         conference_id,
         item_ids=req.item_ids,
         only_selected=req.only_selected,
+        only_unsearched=req.only_unsearched,
         run_async=req.run_async,
     )
 
@@ -127,6 +144,7 @@ def list_conference_items(
         selected_only=filters.selected_only,
         no_candidates_only=filters.no_candidates_only,
         incomplete_only=filters.incomplete_only,
+        item_number=filters.item_number,
         query_text=filters.q,
         page=filters.page,
         page_size=filters.page_size,
@@ -277,6 +295,60 @@ def finalize_conference(
     service: ConferenceServiceDep,
 ):
     return service.finalize_conference(conference_id)
+
+
+@conferences_router.post("/{conference_id}/external-import/preview")
+async def preview_external_results_import(
+    conference_id: str,
+    service: ExternalImportServiceDep,
+    file: UploadFile = File(...),
+):
+    content = await file.read()
+    return service.preview_external_import(
+        conference_id,
+        file_bytes=content,
+        filename=file.filename or "resultados.xlsx",
+    )
+
+
+@conferences_router.post("/{conference_id}/external-import/apply")
+async def apply_external_results_import(
+    conference_id: str,
+    service: ExternalImportServiceDep,
+    file: UploadFile = File(...),
+    resolutions_json: Optional[str] = Form(None),
+):
+    content = await file.read()
+    if resolutions_json and resolutions_json.strip():
+        try:
+            raw_res = json.loads(resolutions_json)
+            parsed_res = ExternalImportResolutionsSchema.model_validate(raw_res)
+        except Exception as exc:
+            raise InvalidExcelProposalError(
+                "Configuração de resolução de conflitos inválida."
+            ) from exc
+    else:
+        parsed_res = ExternalImportResolutionsSchema()
+
+    return service.apply_external_import(
+        conference_id,
+        file_bytes=content,
+        filename=file.filename or "resultados.xlsx",
+        resolutions=ExternalImportResolutions(
+            brand_divergence_policy=parsed_res.brand_divergence_policy,
+            description_divergence_policy=parsed_res.description_divergence_policy,
+            conflict_policy=parsed_res.conflict_policy,
+            item_actions=parsed_res.item_actions,
+        ),
+    )
+
+
+@conferences_router.get("/{conference_id}/external-imports")
+def list_external_results_imports(
+    conference_id: str,
+    service: ExternalImportServiceDep,
+):
+    return service.list_external_imports(conference_id)
 
 
 @conferences_router.get("/{conference_id}/export")

@@ -5,6 +5,9 @@ import type {
   ConferenceItem,
   ConferenceItemListResponse,
   ConferenceProgress,
+  ExternalImportApplyResponse,
+  ExternalImportPreviewResponse,
+  ExternalImportResolutions,
   ItemDecisionRequest,
   ResearchItemRequest,
 } from "./types";
@@ -19,6 +22,7 @@ export interface ListItemsFilters {
   selected_only?: boolean;
   no_candidates_only?: boolean;
   incomplete_only?: boolean;
+  item_number?: string;
   q?: string;
   page?: number;
   page_size?: number;
@@ -67,11 +71,17 @@ export function importConferenceExcel(file: File, name?: string): Promise<Confer
 
 export function startConferenceSearch(
   conferenceId: string,
-  options: { item_ids?: string[] | null; only_selected?: boolean; run_async?: boolean } = {},
+  options: {
+    item_ids?: string[] | null;
+    only_selected?: boolean;
+    only_unsearched?: boolean;
+    run_async?: boolean;
+  } = {},
 ): Promise<{ conference_id: string; search_total: number; search_running: boolean }> {
   return apiJson(`/conferences/${encodeURIComponent(conferenceId)}/search`, "POST", {
     item_ids: options.item_ids ?? null,
     only_selected: options.only_selected ?? true,
+    only_unsearched: options.only_unsearched ?? false,
     run_async: options.run_async ?? true,
   });
 }
@@ -207,5 +217,37 @@ export function exportConferenceExcel(
   return apiDownloadFile(
     `/conferences/${encodeURIComponent(conferenceId)}/export${qs ? `?${qs}` : ""}`,
     `Conferencia_${safeBase}.xlsx`,
+  );
+}
+
+export function previewExternalResultsImport(
+  conferenceId: string,
+  file: File,
+): Promise<ExternalImportPreviewResponse> {
+  const form = new FormData();
+  form.append("file", file);
+  return apiRequest<ExternalImportPreviewResponse>(
+    `/conferences/${encodeURIComponent(conferenceId)}/external-import/preview`,
+    {
+      method: "POST",
+      body: form,
+    },
+  );
+}
+
+export function applyExternalResultsImport(
+  conferenceId: string,
+  file: File,
+  resolutions: ExternalImportResolutions,
+): Promise<ExternalImportApplyResponse> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("resolutions_json", JSON.stringify(resolutions));
+  return apiRequest<ExternalImportApplyResponse>(
+    `/conferences/${encodeURIComponent(conferenceId)}/external-import/apply`,
+    {
+      method: "POST",
+      body: form,
+    },
   );
 }

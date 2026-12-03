@@ -24,6 +24,13 @@ describe("buildExportPreviewText", () => {
         registration_number: "80000000001",
       }),
     ).toBe("Notificação ANVISA nº 80000000001");
+
+    expect(
+      buildExportPreviewText({
+        decision_type: "NUMBER_PROVIDED",
+        registration_number: "08003400137",
+      }),
+    ).toBe("Regularização ANVISA nº 08003400137");
   });
 
   it("formats exempt and not applicable decisions cleanly", () => {
