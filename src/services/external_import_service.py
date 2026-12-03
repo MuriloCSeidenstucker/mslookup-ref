@@ -12,6 +12,7 @@ from src.core.errors.domain_errors import (
     InvalidExcelProposalError,
 )
 from src.core.models.conferences import (
+    BrandDivergenceStatus,
     ConferenceStatus,
     DecisionEventAction,
     DecisionOrigin,
@@ -356,6 +357,12 @@ class ExternalImportService:
     @staticmethod
     def _serialize_preview_issue(ev: _EvaluatedRow) -> dict:
         item = ev.item
+        base_comm = (ev.base_metadata or {}).get("commercial_name") or (
+            item.selected_commercial_name if item else None
+        )
+        base_holder = (ev.base_metadata or {}).get("holder_name") or (
+            item.selected_holder_name if item else None
+        )
         return {
             "excel_row": ev.row.excel_row,
             "item_number": ev.row.item_number,
@@ -366,12 +373,17 @@ class ExternalImportService:
             "raw_sanitary": ev.row.raw_sanitary,
             "normalized_sanitary": ev.row.normalized_sanitary,
             "had_invisible_chars": ev.row.had_invisible_chars,
+            "stored_as_text": ev.row.stored_as_text,
             "stored_as_numeric": ev.row.stored_as_numeric,
             "numeric_warning": ev.row.numeric_warning,
             "spreadsheet_description": ev.row.description,
             "conference_description": item.description if item else None,
             "spreadsheet_brand": ev.row.brand,
             "conference_brand": item.offered_brand if item else None,
+            "original_offered_brand": (item.original_offered_brand if item else None),
+            "brand_divergence_status": (item.brand_divergence_status if item else None),
+            "base_commercial_name": base_comm,
+            "base_holder_name": base_holder,
             "existing_decision_type": item.decision_type if item else None,
             "existing_registration_number": (
                 item.selected_registration_number if item else None
@@ -463,26 +475,53 @@ class ExternalImportService:
         }
 
     @staticmethod
-    def _should_apply_row(
+    def _effective_brand_action(
         ev: _EvaluatedRow, resolutions: ExternalImportResolutions
+    ) -> Optional[str]:
+        if not ev.brand_divergent:
+            return None
+        override = resolutions.item_actions.get(ev.row.item_number)
+        if override == "skip":
+            return "skip"
+        if override == "update_brand_and_apply":
+            return "update_brand_and_apply"
+        if override in ("apply_keep_brand", "apply"):
+            return "apply_keep_brand"
+        policy = resolutions.brand_divergence_policy
+        if policy == "update_brand_and_apply":
+            return "update_brand_and_apply"
+        if policy in ("apply_keep_brand", "apply"):
+            return "apply_keep_brand"
+        return "skip"
+
+    @classmethod
+    def _should_apply_row(
+        cls, ev: _EvaluatedRow, resolutions: ExternalImportResolutions
     ) -> bool:
         if ev.item is None or ev.external_kind == "EMPTY":
-            return False
-        if ev.already_applied:
             return False
 
         override = resolutions.item_actions.get(ev.row.item_number)
         if override == "skip":
             return False
-        if override == "apply":
+
+        brand_action = cls._effective_brand_action(ev, resolutions)
+        if ev.brand_divergent and brand_action == "skip":
+            return False
+
+        if ev.already_applied:
+            return bool(
+                ev.brand_divergent
+                and brand_action in ("update_brand_and_apply", "apply_keep_brand")
+            )
+
+        if override in ("apply", "apply_keep_brand", "update_brand_and_apply"):
             return True
 
         if (
             ev.description_divergent
             and resolutions.description_divergence_policy != "apply"
         ):
-            return False
-        if ev.brand_divergent and resolutions.brand_divergence_policy != "apply":
             return False
         if ev.has_conflict and resolutions.conflict_policy != "overwrite":
             return False
@@ -514,6 +553,7 @@ class ExternalImportService:
         )
 
         applied_count = 0
+        updated_brands_count = 0
         skipped_unchanged = 0
         skipped_empty = 0
         skipped_conflict_or_divergence = 0
@@ -531,19 +571,38 @@ class ExternalImportService:
                 if ev.external_kind == "EMPTY":
                     skipped_empty += 1
                     continue
-                if ev.already_applied:
-                    skipped_unchanged += 1
-                    continue
                 if not self._should_apply_row(ev, resolutions):
-                    skipped_conflict_or_divergence += 1
+                    if ev.already_applied and not (
+                        ev.brand_divergent
+                        and self._effective_brand_action(ev, resolutions) == "skip"
+                    ):
+                        skipped_unchanged += 1
+                    elif ev.already_applied:
+                        skipped_unchanged += 1
+                    else:
+                        skipped_conflict_or_divergence += 1
                     continue
 
                 item = ev.item
+                brand_action = self._effective_brand_action(ev, resolutions)
+                previous_brand = item.offered_brand
+
                 self._snapshot_existing_if_needed(
                     item=item,
                     conference_base_updated_at=conference.last_base_updated_at,
                     fallback_now=now,
                 )
+
+                brand_resolution_label = self._apply_brand_resolution(
+                    item=item,
+                    ev=ev,
+                    brand_action=brand_action,
+                )
+                if (
+                    brand_resolution_label
+                    == BrandDivergenceStatus.UPDATED_TO_SPREADSHEET.value
+                ):
+                    updated_brands_count += 1
 
                 self._apply_external_decision_to_item(
                     item=item,
@@ -557,6 +616,8 @@ class ExternalImportService:
                     filename=filename,
                     base_updated_at=base_updated_at,
                     now=now,
+                    previous_brand=previous_brand,
+                    brand_resolution_label=brand_resolution_label,
                 )
                 applied_count += 1
 
@@ -576,6 +637,7 @@ class ExternalImportService:
             )
             summary_payload = {
                 "applied_count": applied_count,
+                "updated_brands_count": updated_brands_count,
                 "skipped_unchanged": skipped_unchanged,
                 "skipped_empty": skipped_empty,
                 "skipped_conflict_or_divergence": skipped_conflict_or_divergence,
@@ -609,6 +671,7 @@ class ExternalImportService:
             "filename": filename,
             "imported_at": now.isoformat(),
             "applied_count": applied_count,
+            "updated_brands_count": updated_brands_count,
             "skipped_unchanged": skipped_unchanged,
             "skipped_empty": skipped_empty,
             "skipped_conflict_or_divergence": skipped_conflict_or_divergence,
@@ -616,6 +679,39 @@ class ExternalImportService:
             "skipped_duplicate": skipped_duplicate,
             "summary": self.__repo.get_summary_counts(conference.id),
         }
+
+    @staticmethod
+    def _apply_brand_resolution(
+        *,
+        item: ConferenceItemEntity,
+        ev: _EvaluatedRow,
+        brand_action: Optional[str],
+    ) -> Optional[str]:
+        if not ev.brand_divergent:
+            return None
+        if brand_action == "update_brand_and_apply":
+            previous_brand = item.offered_brand
+            if item.original_offered_brand is None:
+                item.original_offered_brand = previous_brand
+            new_brand = (ev.row.brand or "").strip() or None
+            item.offered_brand = new_brand
+            item.brand_divergence_status = (
+                BrandDivergenceStatus.UPDATED_TO_SPREADSHEET.value
+            )
+            if item.candidate_count > 0 or item.last_searched_at is not None:
+                item.candidates_brand_warning = (
+                    f"Marca atualizada de '{previous_brand or '—'}' para '{new_brand or '—'}' "
+                    "na importação externa. Os candidatos existentes foram gerados para a marca "
+                    "anterior e permanecem no histórico."
+                )
+            return BrandDivergenceStatus.UPDATED_TO_SPREADSHEET.value
+        if brand_action == "apply_keep_brand":
+            item.brand_divergence_status = (
+                BrandDivergenceStatus.KEPT_ORIGINAL_CONSCIOUSLY.value
+            )
+            return BrandDivergenceStatus.KEPT_ORIGINAL_CONSCIOUSLY.value
+        item.brand_divergence_status = BrandDivergenceStatus.UNRESOLVED.value
+        return BrandDivergenceStatus.UNRESOLVED.value
 
     def list_external_imports(self, conference_id: str) -> list[dict]:
         conference = self.__repo.get_conference(conference_id)
@@ -714,6 +810,8 @@ class ExternalImportService:
         filename: str,
         base_updated_at: Optional[str],
         now: datetime,
+        previous_brand: Optional[str] = None,
+        brand_resolution_label: Optional[str] = None,
     ) -> None:
         prev = self.__repo.get_latest_decision_event(item.id)
         search_event = self.__repo.get_search_event(item.last_search_event_id)
@@ -730,10 +828,14 @@ class ExternalImportService:
             "item_number": ev.row.item_number,
             "spreadsheet_description": ev.row.description,
             "spreadsheet_brand": ev.row.brand,
+            "previous_brand": previous_brand,
             "conference_brand": item.offered_brand,
+            "original_offered_brand": item.original_offered_brand,
+            "brand_divergence_resolution": brand_resolution_label,
             "match_status": ev.match_status,
             "base_match": ev.base_match,
             "had_invisible_chars": ev.row.had_invisible_chars,
+            "stored_as_text": ev.row.stored_as_text,
             "stored_as_numeric": ev.row.stored_as_numeric,
             "numeric_warning": ev.row.numeric_warning,
             "base_metadata": ev.base_metadata,

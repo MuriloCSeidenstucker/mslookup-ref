@@ -344,6 +344,9 @@ _EXPORT_WIDTHS = [
 ]
 
 
+_EXPORT_TEXT_IDENTIFIER_COLS = {1, 9}
+
+
 def _build_export_row_values(item: ConferenceItemEntity) -> list[str]:
     return [
         sanitize_excel_text(item.item_number),
@@ -453,11 +456,16 @@ def export_conference_excel(
         for col_idx, val in enumerate(_build_export_row_values(item), start=1):
             c = ws.cell(row=row_idx, column=col_idx, value=val)
             c.data_type = "s"
+            if col_idx in _EXPORT_TEXT_IDENTIFIER_COLS:
+                c.number_format = "@"
             c.border = thin_border
             c.alignment = Alignment(vertical="center")
 
     for idx, width in enumerate(_EXPORT_WIDTHS, start=1):
-        ws.column_dimensions[get_column_letter(idx)].width = width
+        col_dim = ws.column_dimensions[get_column_letter(idx)]
+        col_dim.width = width
+        if idx in _EXPORT_TEXT_IDENTIFIER_COLS:
+            col_dim.number_format = "@"
     ws.freeze_panes = "A2"
 
     _write_summary_sheet(wb, conference, items, header_style)
@@ -479,6 +487,7 @@ class ExternalResultRow:
     raw_sanitary: str
     normalized_sanitary: str
     had_invisible_chars: bool
+    stored_as_text: bool
     stored_as_numeric: bool
     numeric_warning: Optional[str]
 
@@ -491,23 +500,25 @@ class ParsedExternalWorkbook:
 
 def _map_external_columns(headers: list[str]) -> dict[str, int]:
     col_map = _map_columns(headers)
-    for idx, name in enumerate(headers):
-        if "sanitary" in col_map:
-            break
-        if any(
-            token in name
-            for token in (
+    if "sanitary" not in col_map:
+        priority_groups = (
+            (
+                "número de regularização",
+                "numero de regularizacao",
+                "número do registro",
+                "numero do registro",
                 "registro anvisa",
-                "informação anvisa",
-                "informacao anvisa",
-                "regularização",
-                "regularizacao",
-                "anvisa",
-                "registro",
-                "sanit",
-            )
-        ):
-            col_map["sanitary"] = idx
+            ),
+            ("regularização", "regularizacao", "registro"),
+            ("informação anvisa", "informacao anvisa", "anvisa", "sanit"),
+        )
+        for group in priority_groups:
+            for idx, name in enumerate(headers):
+                if any(token in name for token in group):
+                    col_map["sanitary"] = idx
+                    break
+            if "sanitary" in col_map:
+                break
     if "sanitary" not in col_map:
         for idx, name in enumerate(headers):
             if name.strip() == "ms":
@@ -516,12 +527,14 @@ def _map_external_columns(headers: list[str]) -> dict[str, int]:
     return col_map
 
 
-def _clean_external_sanitary_cell(cell) -> tuple[str, str, bool, bool, Optional[str]]:
+def _clean_external_sanitary_cell(
+    cell,
+) -> tuple[str, str, bool, bool, bool, Optional[str]]:
     val = cell.value
-    stored_as_numeric = cell.data_type == "n" or isinstance(val, (int, float))
     if val is None:
-        return "", "", False, False, None
+        return "", "", False, False, False, None
 
+    stored_as_numeric = cell.data_type == "n" or isinstance(val, (int, float))
     numeric_warning: Optional[str] = None
     if isinstance(val, float):
         raw_str = str(val)
@@ -555,7 +568,15 @@ def _clean_external_sanitary_cell(cell) -> tuple[str, str, bool, bool, Optional[
     else:
         normalized = collapsed
 
-    return raw_str, normalized, had_invisible, stored_as_numeric, numeric_warning
+    stored_as_text = bool(normalized) and not stored_as_numeric
+    return (
+        raw_str,
+        normalized,
+        had_invisible,
+        stored_as_text,
+        stored_as_numeric,
+        numeric_warning,
+    )
 
 
 def parse_external_results_excel(file_bytes: bytes) -> ParsedExternalWorkbook:
@@ -618,6 +639,7 @@ def parse_external_results_excel(file_bytes: bytes) -> ParsedExternalWorkbook:
                 raw_san,
                 norm_san,
                 had_inv,
+                stored_txt,
                 stored_num,
                 num_warn,
             ) = _clean_external_sanitary_cell(row_cells[col_map["sanitary"]])
@@ -631,6 +653,7 @@ def parse_external_results_excel(file_bytes: bytes) -> ParsedExternalWorkbook:
                     raw_sanitary=raw_san,
                     normalized_sanitary=norm_san,
                     had_invisible_chars=had_inv,
+                    stored_as_text=stored_txt,
                     stored_as_numeric=stored_num,
                     numeric_warning=num_warn,
                 )

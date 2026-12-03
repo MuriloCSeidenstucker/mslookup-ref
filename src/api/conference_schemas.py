@@ -58,6 +58,9 @@ class ConferenceItemSchema(BaseModel):
     unit: Optional[str] = None
     quantity: Optional[str] = None
     offered_brand: Optional[str] = None
+    original_offered_brand: Optional[str] = None
+    brand_divergence_status: Optional[str] = None
+    candidates_brand_warning: Optional[str] = None
     unit_price: Optional[str] = None
     extra_manufacturer: Optional[str] = None
     extra_model: Optional[str] = None
@@ -218,6 +221,11 @@ class UpdateConferenceRequestSchema(BaseModel):
 class DeleteConferenceResponseSchema(BaseModel):
     deleted: bool
     id: str
+
+
+class ResolveBrandDivergenceRequestSchema(BaseModel):
+    action: str
+    target_brand: Optional[str] = None
 
 
 class ExternalImportResolutionsSchema(BaseModel):

@@ -16,6 +16,7 @@ from src.api.conference_schemas import (
     ItemDecisionRequestSchema,
     MarkPendingRevisionRequestSchema,
     ResearchItemRequestSchema,
+    ResolveBrandDivergenceRequestSchema,
     StartSearchRequestSchema,
     StartSearchResponseSchema,
     UpdateConferenceRequestSchema,
@@ -286,6 +287,24 @@ def mark_conference_item_pending(
         conference_id,
         item_id,
         notes=payload.notes if payload else None,
+    )
+
+
+@conferences_router.post(
+    "/{conference_id}/items/{item_id}/resolve-brand",
+    response_model=ConferenceItemSchema,
+)
+def resolve_conference_item_brand(
+    conference_id: str,
+    item_id: str,
+    payload: ResolveBrandDivergenceRequestSchema,
+    service: ConferenceServiceDep,
+):
+    return service.resolve_item_brand_divergence(
+        conference_id,
+        item_id,
+        action=payload.action,
+        target_brand=payload.target_brand,
     )
 
 

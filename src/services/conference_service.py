@@ -17,6 +17,7 @@ from src.core.errors.domain_errors import (
     InvalidDecisionError,
 )
 from src.core.models.conferences import (
+    BrandDivergenceStatus,
     ConferenceStatus,
     DecisionEventAction,
     DecisionOrigin,
@@ -465,6 +466,80 @@ class ConferenceService:
         )
         return result
 
+    def resolve_item_brand_divergence(
+        self,
+        conference_id: str,
+        item_id: str,
+        *,
+        action: str,
+        target_brand: Optional[str] = None,
+    ) -> dict:
+        if action not in ("update_brand", "keep_brand"):
+            raise BadRequestDomainError(
+                "Ação inválida para divergência de marca. Use 'update_brand' ou 'keep_brand'."
+            )
+        conference = self.__require_conference(conference_id)
+        item = self.__require_item(conference_id, item_id)
+        now = datetime.now(timezone.utc)
+
+        self._snapshot_existing_decision_if_needed(
+            item=item,
+            conference_base_updated_at=conference.last_base_updated_at,
+            fallback_now=now,
+        )
+
+        previous_brand = item.offered_brand
+        if action == "update_brand":
+            cleaned_target = (target_brand or "").strip() or None
+            if not cleaned_target:
+                raise BadRequestDomainError(
+                    "Informe a nova marca para atualizar o item."
+                )
+            if item.original_offered_brand is None:
+                item.original_offered_brand = item.offered_brand
+            item.offered_brand = cleaned_target
+            item.brand_divergence_status = (
+                BrandDivergenceStatus.UPDATED_TO_SPREADSHEET.value
+            )
+            if item.candidate_count > 0 or item.last_searched_at is not None:
+                item.candidates_brand_warning = (
+                    f"Marca atualizada de '{previous_brand or '—'}' para '{cleaned_target}'. "
+                    "Os candidatos abaixo foram gerados para a marca anterior e permanecem "
+                    "preservados no histórico; pesquise novamente o item para atualizar os candidatos."
+                )
+            resolution_label = BrandDivergenceStatus.UPDATED_TO_SPREADSHEET.value
+        else:
+            item.brand_divergence_status = (
+                BrandDivergenceStatus.KEPT_ORIGINAL_CONSCIOUSLY.value
+            )
+            resolution_label = BrandDivergenceStatus.KEPT_ORIGINAL_CONSCIOUSLY.value
+
+        chosen_candidate = (
+            self.__repo.get_candidate(item.id, item.selected_candidate_id)
+            if item.selected_candidate_id
+            else None
+        )
+        self._record_decision_event(
+            item=item,
+            action_type=DecisionEventAction.RESOLVE_BRAND_DIVERGENCE.value,
+            chosen_candidate=chosen_candidate,
+            conference_base_updated_at=conference.last_base_updated_at,
+            now=now,
+            external_metadata={
+                "resolution": resolution_label,
+                "previous_brand": previous_brand,
+                "current_brand": item.offered_brand,
+                "original_offered_brand": item.original_offered_brand
+                or item.offered_brand,
+            },
+        )
+        self.__session.commit()
+        result = self.serialize_item(item)
+        result["next_pending_item_id"] = self.__repo.find_next_pending_item_id(
+            conference_id, item.row_order
+        )
+        return result
+
     def get_item_history(self, conference_id: str, item_id: str) -> dict:
         self.__require_conference(conference_id)
         item = self.__require_item(conference_id, item_id)
@@ -737,6 +812,7 @@ class ConferenceService:
         chosen_candidate: Optional[ConferenceItemCandidateEntity],
         conference_base_updated_at: Optional[str],
         now: datetime,
+        external_metadata: Optional[dict] = None,
     ) -> None:
         prev = self.__repo.get_latest_decision_event(item.id)
         search_event = self.__repo.get_search_event(item.last_search_event_id)
@@ -826,6 +902,11 @@ class ConferenceService:
             official_verified_at=item.official_verified_at,
             base_source_updated_at=self._current_base_source_updated_at(
                 conference_base_updated_at
+            ),
+            external_metadata_json=(
+                json.dumps(external_metadata, ensure_ascii=False)
+                if external_metadata is not None
+                else None
             ),
             created_at=now,
         )
@@ -969,6 +1050,9 @@ class ConferenceService:
             "unit": item.unit,
             "quantity": item.quantity,
             "offered_brand": item.offered_brand,
+            "original_offered_brand": item.original_offered_brand,
+            "brand_divergence_status": item.brand_divergence_status,
+            "candidates_brand_warning": item.candidates_brand_warning,
             "unit_price": item.unit_price,
             "extra_manufacturer": item.extra_manufacturer,
             "extra_model": item.extra_model,

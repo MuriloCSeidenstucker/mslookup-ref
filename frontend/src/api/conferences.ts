@@ -198,6 +198,19 @@ export function markItemPendingRevision(
   );
 }
 
+export function resolveItemBrandDivergence(
+  conferenceId: string,
+  itemId: string,
+  action: "update_brand" | "keep_brand",
+  targetBrand?: string | null,
+): Promise<ConferenceItem> {
+  return apiJson<ConferenceItem>(
+    `/conferences/${encodeURIComponent(conferenceId)}/items/${encodeURIComponent(itemId)}/resolve-brand`,
+    "POST",
+    { action, target_brand: targetBrand ?? null },
+  );
+}
+
 export function finalizeConference(conferenceId: string): Promise<Conference> {
   return apiJson<Conference>(
     `/conferences/${encodeURIComponent(conferenceId)}/finalize`,

@@ -130,6 +130,49 @@ def ensure_fts_index(engine) -> None:
         ensure_fts_triggers(conn)
 
 
+def ensure_dataset_generation_tracking(engine) -> None:
+    if engine.dialect.name != "sqlite":
+        return
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                CREATE TABLE IF NOT EXISTS dataset_generations (
+                    dataset_key TEXT PRIMARY KEY,
+                    generation INTEGER NOT NULL DEFAULT 0
+                )
+                """
+            )
+        )
+        conn.execute(
+            text(
+                """
+                INSERT OR IGNORE INTO dataset_generations(dataset_key, generation)
+                VALUES ('medical_devices', 0)
+                """
+            )
+        )
+        for trig, event_op in (
+            ("medical_devices_gen_ai", "INSERT"),
+            ("medical_devices_gen_ad", "DELETE"),
+            ("medical_devices_gen_au", "UPDATE"),
+        ):
+            conn.execute(
+                text(
+                    f"""
+                    CREATE TRIGGER IF NOT EXISTS {trig}
+                    AFTER {event_op} ON medical_devices
+                    BEGIN
+                        INSERT INTO dataset_generations(dataset_key, generation)
+                        VALUES ('medical_devices', 1)
+                        ON CONFLICT(dataset_key)
+                        DO UPDATE SET generation = generation + 1;
+                    END;
+                    """
+                )
+            )
+
+
 def ensure_conference_history_schema(engine) -> None:
     if engine.dialect.name != "sqlite":
         return
@@ -140,12 +183,19 @@ def ensure_conference_history_schema(engine) -> None:
                 text("PRAGMA table_info(conference_items)")
             ).fetchall()
         }
-        if cols and "last_search_event_id" not in cols:
-            conn.execute(
-                text(
-                    "ALTER TABLE conference_items ADD COLUMN last_search_event_id VARCHAR"
-                )
-            )
+        if cols:
+            for col_name, col_type in (
+                ("last_search_event_id", "VARCHAR"),
+                ("original_offered_brand", "VARCHAR"),
+                ("brand_divergence_status", "VARCHAR"),
+                ("candidates_brand_warning", "TEXT"),
+            ):
+                if col_name not in cols:
+                    conn.execute(
+                        text(
+                            f"ALTER TABLE conference_items ADD COLUMN {col_name} {col_type}"
+                        )
+                    )
         dec_cols = {
             row[1]
             for row in conn.execute(
@@ -173,6 +223,7 @@ def create_tables() -> None:
 
         Base.metadata.create_all(engine)
         ensure_fts_index(engine)
+        ensure_dataset_generation_tracking(engine)
         ensure_conference_history_schema(engine)
         logger.debug("Database schema successfully created.")
 

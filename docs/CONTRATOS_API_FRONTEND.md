@@ -252,7 +252,8 @@ Retorna os detalhes de um registro específico (`MedicalDeviceGroupSchema`, `200
     - `page` (`>= 1`, padrão `1`), `page_size` (`1..200`, padrão `50`)
   - **Resposta:** `{"total": 320, "page": 1, "page_size": 50, "count": 50, "items": [ConferenceItemSchema, ...]}`
 - **`GET /conferences/{conference_id}/items/{item_id}`** -> `ConferenceItemSchema` (inclui `export_preview_text` e `next_pending_item_id`).
-- **`GET /conferences/{conference_id}/items/{item_id}/history`** -> histórico de eventos de busca (`search_events`) e decisão (`decision_events`) do item.
+  - Retorna `offered_brand`, `original_offered_brand`, `brand_divergence_status` (`UNRESOLVED | UPDATED_TO_SPREADSHEET | KEPT_ORIGINAL_CONSCIOUSLY`) e `candidates_brand_warning` (alerta quando a marca foi atualizada após a última pesquisa, preservando candidatos históricos).
+  - **`GET /conferences/{conference_id}/items/{item_id}/history`** -> histórico de eventos de busca (`search_events`) e decisão (`decision_events`) do item.
 
 ### 5.5 Candidatos e Pesquisa Complementar do Item
 - **`GET /conferences/{conference_id}/items/{item_id}/candidates`** (`CandidateListResponseSchema`):
@@ -303,12 +304,16 @@ Retorna os detalhes de um registro específico (`MedicalDeviceGroupSchema`, `200
 - **`POST /conferences/{conference_id}/items/{item_id}/mark-pending`** -> `ConferenceItemSchema`:
   - **Body opcional (`MarkPendingRevisionRequestSchema`):** `{"notes": "Verificar lote/modelo com fabricante"}`.
   - Marca `review_status = "PENDING_REVISION"` sem apagar eventual decisão anterior.
+- **`POST /conferences/{conference_id}/items/{item_id}/resolve-brand`** -> `ConferenceItemSchema`:
+  - **Body (`ResolveBrandDivergenceRequestSchema`):** `{"action": "update_brand" | "keep_brand", "target_brand": "ERIMAX"}`.
+  - Atualiza `offered_brand` (preservando `original_offered_brand`) ou registra manutenção consciente da marca (`KEPT_ORIGINAL_CONSCIOUSLY`), grava evento em `conference_decision_events` e sinaliza `candidates_brand_warning` se havia candidatos prévios, sem executar pesquisa automática.
 
 ### 5.7 Importação Externa de Resultados (`EXTERNAL_SPREADSHEET`)
 - **`POST /conferences/{conference_id}/external-import/preview`** (`multipart/form-data`, campo `file` `.xlsx`):
-  - Associa itens exclusivamente por `item_number`, valida descrição/marca, remove apenas espaços/caracteres invisíveis sem completar zeros e retorna prévia com contagens, divergências de marca/descrição, conflitos, duplicados, ausentes e alertas numéricos.
+  - Associa itens exclusivamente por `item_number`, valida descrição/marca, remove apenas espaços/caracteres invisíveis sem completar zeros e retorna prévia com contagens, divergências de marca/descrição com contexto completo (`conference_description`, `spreadsheet_description`, `conference_brand`, `spreadsheet_brand`, `original_offered_brand`, `brand_divergence_status`, `base_commercial_name`, `base_holder_name`), conflitos, duplicados, ausentes, `stored_as_text`, `stored_as_numeric` e `numeric_warning`.
 - **`POST /conferences/{conference_id}/external-import/apply`** (`multipart/form-data`, campos `file` e `resolutions_json` opcional):
-  - Aplica de forma transacional e idempotente decisões externas (`NUMBER_PROVIDED`, `EXEMPT` sem justificativa obrigatória, `OTHER`), gravando eventos append-only em `conference_decision_events` com `decision_origin = "EXTERNAL_SPREADSHEET"`, `external_import_id`, `external_raw_value` e `external_normalized_value`.
+  - Políticas de divergência de marca suportadas em `brand_divergence_policy` e `item_actions[item_number]`: `"skip"`, `"update_brand_and_apply"` (atualiza marca preservando histórico e sinalizando candidatos prévios), `"apply_keep_brand"` (mantém marca atual conscientemente; `"apply"` mantido por retrocompatibilidade).
+  - Quando há resolução explícita de divergência de marca (`update_brand_and_apply` / `apply_keep_brand`), a importação aplica a resolução mesmo para itens cuja decisão sanitária já havia sido aplicada (`already_applied: true`), registrando `updated_brands_count` no retorno e eventos append-only em `conference_decision_events`.
 - **`GET /conferences/{conference_id}/external-imports`**: lista os lotes de importação externa aplicados à conferência.
 
 ### 5.8 Finalização e Exportação Excel
@@ -316,6 +321,7 @@ Retorna os detalhes de um registro específico (`MedicalDeviceGroupSchema`, `200
   - Bloqueia com `400 BadRequest` se houver qualquer item **cotado** (`is_quoted: true`) com `decision_type == "PENDING"`. Itens não cotados não bloqueiam.
   - Marca `status = "COMPLETED"`.
 - **`GET /conferences/{conference_id}/export`** (`200 OK`, arquivo binário `.xlsx`):
+  - **Células de identificadores sanitários (`Item` e `Número de Regularização`):** exportadas como string (`data_type = "s"`) com formato explícito Texto (`number_format = "@"`), inclusive em células vazias e dimensões de coluna, preservando zeros à esquerda.
   - **Query params:**
     - `only_quoted` (`bool`, padrão `false`): exporta somente itens cotados se `true`.
     - `require_complete` (`bool`, padrão `false`): se `true` e houver itens cotados pendentes, retorna `400 BadRequest`; se `false`, permite exportação parcial sinalizada na aba `Resumo_Conferencia`.

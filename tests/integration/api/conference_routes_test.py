@@ -537,7 +537,7 @@ def test_search_and_decision_history_preservation_and_non_destructive_migration(
 
     assert len(search_events) == 2
     assert search_events[0]["search_origin"] == "BATCH_AUTO"
-    assert search_events[0]["algorithm_version"] == "medical_devices_waterfall_v1"
+    assert search_events[0]["algorithm_version"] == "medical_devices_search_v2"
     assert search_events[0]["base_source_updated_at"] == "11/30/2026 19:00:00"
     assert search_events[0]["results"][0]["registration_number"] == "10237610014"
     assert search_events[0]["results"][0]["rank_order"] == 1

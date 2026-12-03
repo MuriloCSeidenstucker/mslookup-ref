@@ -242,3 +242,106 @@ O algoritmo atual de pesquisa (`src/utils/device_search_tokens.py`, `src/reposit
   - **Item `93`:** banco `MEDIX` vs planilha `SR` (`80026180009`)
   - **Item `467`:** banco `PREMIUM` vs planilha `MYKATOS` (`80218930005`)
   - **Item `799`:** banco `DESCARPACK` vs planilha `MEDIX` (`80495510020`)
+
+---
+
+## 11. Fase 3 — Evolução Estrutural do Mecanismo de Pesquisa (`v2`)
+
+**Estado atual:** implementada na branch `feat/medical-devices-conference` sobre o checkpoint da Fase 2 (`f75b2df`), pendente de homologação manual pelo usuário antes de commit/push.
+
+### 11.1. Metodologia Experimental e Prevenção de Sobreajuste
+
+- Backup pré-Fase 3 preservado em `raw_data/backups/mslookup_pre_fase3_20261203.db` (`205,361,152` bytes, `PRAGMA integrity_check = ok`). A conferência operacional `70199983-e53d-4843-a486-c4671b256b58` e suas decisões externas (`45 EXEMPT`, `559 NUMBER_PROVIDED` via `EXTERNAL_SPREADSHEET`, `3 PENDING`) não foram alteradas.
+- Separados conjuntos disjuntos `dev` e `eval` via componentes conexos (`Union-Find` sobre `expected_reg` e descrição-núcleo normalizada de 6 tokens, isolando prefixos `(Exclusivo ME)`) em `raw_data/fase3_experimentos/splits_nova_ponte.json` (`171` componentes, zero vazamento entre splits):
+  - `dev`: `279` itens (`250` em `medical_devices`, `36` `Exclusivo ME`).
+  - `eval`: `280` itens (`245` em `medical_devices`, `44` `Exclusivo ME`).
+- Nova Ponte não é tratada como validação externa totalmente independente por já ter sido parcialmente examinada no diagnóstico da Fase 1/2.
+
+### 11.2. Mudanças Implementadas (`medical_devices_search_v2`)
+
+1. **Normalização de editais e traços técnicos (`src/utils/device_search_tokens.py`, `desc_norm_v2`):**
+   - Remoção de cláusulas administrativas (`(Exclusivo ME)`, `COTA RESERVADA`, `DEVERA CONSTAR...`, `REGISTRO ANVISA`, `GMS`, `CATMAT`, `DESC:`), expansão de `DESC.` para `descartavel`, separação de unidades coladas (`13x45mm`, `20ml`) e restauração de substantivos clínicos essenciais (`agulha`, `fios`, `balao`).
+   - Extração de `TechnicalTraits` (esterilidade, finalidade cirúrgica/não cirúrgica, látex/isento de látex, pó/powder-free, faixa adulto/pediátrico, reusabilidade e especificações numéricas) verificando negações antes dos positivos e mantendo atributos ausentes neutros na ordenação.
+2. **Índice e normalização comercial de marcas (`src/repositories/device_brand_index.py`, `BrandVocabIndex`):**
+   - Cache thread-safe em memória por instância de `Engine` e identidade de banco (`WeakKeyDictionary[Engine, _EngineCacheState]` + `build_lock`), chaveado por geração do dataset (`dataset_generations` via triggers, metadados de ingestão, `COUNT`/`MAX(id)`/`MIN(id)` e checksum de conteúdo no fallback), indexando `commercial_name`, `holder_name` e `manufacturer_name` normalizados (`101.471` registros distintos).
+   - Resolução em três camadas: correspondência exata de tokens (com proteção de fronteira de palavra para marcas curtas `len <= 3` como `SR`, `BD`, `ABC`), correspondência compacta (`len >= 4`, ex.: `SOFTAID` ↔ `SOFT+AID`, `GTECH` ↔ `G-TECH`), e correspondência fonética/aproximada controlada (`len >= 5`, ex.: `DELAMED` ↔ `DELLAMED`, `MEDLEWENSON` ↔ `MEDLEVENSOHN`, `TERCHNOFIO` ↔ `TECHNOFIO`, `MYKATOS` ↔ `MIKATOS`).
+3. **Recuperação multi-estratégia, correção de truncamento e ranqueamento (`src/repositories/medical_devices_repository.py`, `src/services/conference_search_service.py`):**
+   - `MedicalDevicesRepository.search` corrige o truncamento alfabético pré-ranqueamento, ranqueando candidatos compatíveis antes de aplicar paginação (`GET /medical-devices/search` preservado).
+   - `MedicalDevicesRepository.search_conference_auto` combina estratégias com marca (`brand_and_4`, `brand_and_2`, `brand_head_or`, `brand_syn_or`, `brand_portfolio` controlado para marcas até `120` registros), fallback por produto (`prod_and_4`, `prod_and_2`, `prod_syn_or`) e fallback de modelo somente quando necessário, classificando `CANDIDATES_AVAILABLE`, `INSUFFICIENT_MATCH` ou `NOT_FOUND`.
+   - Ordenação hierárquica: `b_tier` → presença de produto/sinônimo principal → cobertura ponderada no nome comercial e técnico → contradição de traços técnicos (nunca rebaixando um produto compatível abaixo de um produto não relacionado) → traços compatíveis → cobertura descritiva → especificidade do nome comercial → BM25 / nome / registro.
+4. **Interface da conferência (`frontend/src/pages/ConferenceWorkspacePage.tsx`):**
+   - Exibição inicial dos `5` primeiros candidatos ordenados por relevância, mantendo o botão `Carregar mais registros` para expandir gradualmente os demais candidatos armazenados.
+
+### 11.3. Resultados Comparativos (`v1_baseline` vs `v2_production`)
+
+Medições isoladas em leitura sobre `raw_data/backups/mslookup_pre_fase3_20261203.db` (`raw_data/fase3_experimentos/benchmark_v2_production.json`, índice construído em `9.13s` para `101.471` registros):
+
+| Universo | `Hit@1` (v1 → v2) | `Hit@3` (v1 → v2) | `Hit@5` (v1 → v2) | `Hit@10` (v1 → v2) | `Hit@50` (v1 → v2) | `MRR@50` (v1 → v2) | `avg_ms` (v2) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `all_559` | `37.39%` → `35.60%` | `47.41%` → `48.12%` | `50.27%` → `54.74%` | `53.31%` → `61.00%` | `54.20%` → `74.06%` | `0.4284` → `0.4427` | `23.21 ms` |
+| `in_med_495` | `42.22%` → `40.20%` | `53.54%` → `54.34%` | `56.77%` → `61.82%` | `60.20%` → `68.89%` | `61.21%` → `83.64%` | `0.4838` → `0.5000` | `21.61 ms` |
+| `consistent_brand_all_555` | `37.48%` → `35.50%` | — → `47.93%` | `50.27%` → `54.59%` | — → `60.90%` | `54.23%` → `73.87%` | `0.4288` → `0.4413` | `23.21 ms` |
+| `consistent_brand_med_491` | `42.36%` → `40.12%` | — → `54.18%` | `56.82%` → `61.71%` | — → `68.84%` | `61.30%` → `83.50%` | `0.4847` → `0.4988` | `21.60 ms` |
+| `dev_med` (`250`) | `40.00%` → `35.60%` | `44.40%` → `50.00%` | `50.40%` → `54.00%` | `55.60%` → `62.80%` | `56.40%` → `90.00%` | `0.4374` → `0.4571` | `21.41 ms` |
+| `eval_med` (`245`) | `44.49%` → `44.90%` | `62.86%` → `58.78%` | `63.27%` → `69.80%` | `64.90%` → `75.10%` | `66.12%` → `77.14%` | `0.5311` → `0.5437` | `21.81 ms` |
+
+- **Recortes críticos (`in_med_495`):**
+  - `Exclusivo ME` (`66`): `0.00%` → `Hit@1=50.00%`, `Hit@5=75.76%`, `Hit@50=86.36%`, `MRR@50=0.6052`.
+  - `Luvas` (`16`): `Hit@1=6.25%` → `12.50%`, `Hit@5=12.50%` → `25.00%`, `Hit@50=43.75%` → `87.50%`, `MRR@50=0.1206` → `0.2105`.
+  - `SOFT AID` (`6`): `Hit@5=0.00%` → `33.33%`, `Hit@50=16.67%` → `100.00%`, `MRR@50=0.0051` → `0.1863`.
+  - `Termos genéricos / famílias` (`81`): `Hit@5=61.73%` → `80.25%`, `Hit@50=65.43%` → `91.36%`, `MRR@50=0.5815` → `0.6089`.
+- **Itens divergentes de marca (`5, 93, 467, 799`):** Item `5` (`1 → 1`), Item `93` (`2 → 19`), Item `467` (`None → 2`), Item `799` (`None → 1`).
+- **Saldo líquido em `in_med_495`:** `142` itens recuperados de `None` para Top-50 vs `31` perdidos de Top-50 (saldo `+111` itens recuperados; falhas de recuperação reduzidas de `192` para `81`).
+
+---
+
+## 12. Consolidação das Fases 2 e 3
+
+Backup de consolidação preservado em `raw_data/backups/mslookup_pre_consolidacao_20261203.db` (`205,361,152` bytes, `PRAGMA integrity_check = ok`). Conferência operacional de Nova Ponte (`70199983-e53d-4843-a486-c4671b256b58`) e resultados do benchmark preservados integralmente sem alterações automáticas.
+
+### 12.1. Pendências Resolvidas da Fase 2
+
+1. **Formatação textual explícita no Excel (`src/services/excel_proposal_service.py`):**
+   - Colunas identificadoras (`Item` e `Número de Regularização`) gravam `data_type = "s"`, `number_format = "@"` em **todas** as células (preenchidas e vazias `""`) e no estilo da coluna (`ws.column_dimensions[...].number_format = "@"`), preservando zeros à esquerda sem conversão numérica silenciosa.
+   - Na importação externa (`parse_external_results_excel`), células originalmente em texto (`stored_as_text = True`) são distinguidas de células numéricas no Excel (`stored_as_numeric = True`) que podem ter perdido zeros à esquerda anteriormente — sem jamais inventar zeros ausentes.
+2. **Contexto completo nas divergências (`ExternalImportService.preview_external_import` e `ExternalImportModal.tsx`):**
+   - Exibição simultânea de número original do item, descrição do produto (resumida quando extensa com expansão no modal), marca atual na conferência, marca na planilha externa, informação sanitária externa e `base_commercial_name` recuperado da base local (além de detentor quando disponível).
+3. **Resolução explícita de divergências de marca (`ExternalImportService`, `ConferenceService.resolve_item_brand_divergence` e UI):**
+   - Disponibilizadas ações explícitas por item e em lote:
+     - **Ignorar resultado externo** (`skip`).
+     - **Atualizar a marca e importar o resultado** (`update_brand_and_apply` / `resolve-brand action="update_brand"`).
+     - **Manter a marca atual e importar conscientemente** (`apply_keep_brand` / `resolve-brand action="keep_brand"`).
+   - A atualização de marca preserva `original_offered_brand` no item, registra o histórico completo no `conference_decision_events`, sinaliza `candidates_brand_warning` para os candidatos gerados com a marca anterior (sem apagá-los nem executar nova busca automática) e desbloqueia a idempotência especificamente quando o usuário solicita resolução explícita de divergência já importada (casos pendentes como os itens `5`, `93`, `467` e `799`, mantidos intocados na base operacional até ação explícita do usuário).
+   - Campo `brand_divergence_status` (`UNRESOLVED`, `UPDATED_TO_SPREADSHEET`, `KEPT_ORIGINAL_CONSCIOUSLY`) impede que associações com divergência comercial não resolvida sejam reutilizadas automaticamente em futuros catálogos.
+
+### 12.2. Auditoria Técnica do `BrandVocabIndex`
+
+Riscos identificados e corrigidos em [`src/repositories/device_brand_index.py`](../src/repositories/device_brand_index.py), [`src/infra/db/settings/create_tables.py`](../src/infra/db/settings/create_tables.py) e [`src/tasks/medical_devices_loader.py`](../src/tasks/medical_devices_loader.py):
+- **Risco anterior:** cache indexado por `id(bind)` bruto (sujeito a reuso de endereço de memória após GC e sem distinguir arquivos distintos com mesmo endereço) e assinatura restrita a `(COUNT, MAX(id), MIN(id))` (cega a `UPDATE` in-place ou re-ingestão preservando contagem/range de `rowid`), além de lock externo à construção permitindo inicialização concorrente duplicada.
+- **Correção aplicada (sem alterar pesos/ranking v2):**
+  - Registro por instância via `WeakKeyDictionary[Engine, _EngineCacheState]` combinado com `(dialect, str(engine.url), PRAGMA database_list main)`.
+  - Assinatura composta por `COUNT/MAX/MIN`, metadados de `ingestion_metadata`, contador transacional `dataset_generations` atualizado via triggers SQLite (`AFTER INSERT/UPDATE/DELETE` em `medical_devices`) e checksum de comprimento como fallback quando `dataset_generations` não existe ou `row_count <= 2000`.
+  - Invalidação explícita `invalidate_brand_vocab_cache(bind)` após `load_medical_devices_csv`.
+  - Double-checked locking por `state.build_lock` garantindo build único sob concorrência.
+
+### 12.3. Limitações Metodológicas, Metas Não Alcançadas e Registro de Regressões
+
+- **Hit@1 e metas:** `Hit@1` em `in_med_495` variou de `42.22%` (`v1`) para `40.20%` (`v2`, `-2.02 pp`), e em `all_559` de `37.39%` para `35.60%` (`-1.79 pp`), enquanto `Hit@5` subiu `+5.05 pp` (`56.77% → 61.82%`), `Hit@10` subiu `+8.69 pp` (`60.20% → 68.89%`), `Hit@50` subiu `+22.43 pp` (`61.21% → 83.64%`) e `MRR@50` subiu para `0.5000`. Parte da queda pontual de `Hit@1` decorre de empates em famílias numerosas (ex.: seringas/luvas/instrumentais sem subtipo explícito na descrição) que em `v1` venciam ou perdiam por ordenação alfabética acidental.
+- **Limitação metodológica:** Nova Ponte foi analisada nas Fases 1 e 2; apesar da separação em `dev` e `eval` sem vazamento, não substitui uma amostra externa independente de novos pregões/órgãos.
+- **Artefatos de evidência preservados localmente (sem nova rodada de ajuste):**
+  - [`raw_data/fase3_experimentos/regressoes_v1_para_v2.json`](../raw_data/fase3_experimentos/regressoes_v1_para_v2.json): **`31` regressões** (Top-50 no `v1` → ausentes no Top-50 do `v2`). Em **`26/31`** (`83.9%`), o registro esperado na ANVISA não contém a marca informada na proposta (marcas comerciais/distribuidores ausentes no detentor/fabricante ou equívocos na planilha original, onde `v1` acertou apenas por fallback genérico sem marca ou ordenação ASCII como `'-> Bolsa Coletora'`); os **`5/31`** restantes decorrem de desencontro específico entre tokens do produto e família/subconjunto estrito sob a marca.
+  - [`raw_data/fase3_experimentos/recuperados_v1_para_v2.json`](../raw_data/fase3_experimentos/recuperados_v1_para_v2.json): **`142` itens recuperados** pelo `v2` que não constavam no Top-50 do `v1` (saldo líquido `+111` itens).
+
+---
+
+## 13. Diretrizes Futuras para a Base de Conhecimento (Fase 4 — Planejamento)
+
+Com base nos problemas observados em campo (`26/31` regressões por vínculo marca/distribuidor-detentor ausente na base oficial, famílias amplas como `ABC`/`CASEX`, variações ortográficas) e no pacote em preparação a partir do conhecimento legado (`112` laboratórios catalogados, `300` abreviações comerciais, `49` relacionamentos empresariais legados, cache de `203` apresentações farmacêuticas, `6` planilhas de teste e lições sobre extração de substâncias/concentração), a arquitetura da próxima fase deverá observar os seguintes princípios:
+
+1. **Separação estrita entre dado oficial e conhecimento operacional:** tabelas oficiais da ANVISA (`medical_devices`, `drugs`, `medical_device_models`) permanecem somente-leitura pela ingestão oficial; dicionários, aliases de marcas/abreviaturas, relacionamentos empresariais e catálogos operacionais vivem em camada desacoplada com `origin`, `confidence`, `verified_by` e `valid_from`/`valid_to`.
+2. **Vocabulários especializados derivados de fontes oficiais:** consolidação de sinônimos clínicos, formas farmacêuticas, unidades e abreviações técnicas a partir de `ANVISA` + curadoria controlada do legado (`300` abreviações e `112` laboratórios após recebimento do pacote de transferência).
+3. **Resolução de identidade comercial por CNPJ, nomes e aliases:** normalização de razão social, radical de marca fantasia, CNPJ raiz/filial e mapeamento explícito marca-comercial ↔ detentor/fabricante, sempre mantendo rastreabilidade.
+4. **Relacionamentos empresariais com natureza, origem e vigência:** registrar tipo do vínculo (`GRUPO_ECONOMICO`, `IMPORTADOR_DISTRIBUIDOR`, `SUBMARCA`, `OEM`), fonte (`LEGACY_TRANSFER`, `CNPJ_ROOT`, `OPERATOR_CURATION`), evidência e vigência (`active`, `valid_from`, `valid_until`).
+5. **Interpretadores especializados por domínio regulatório:** pipelines distintos para **medicamentos** (princípio ativo, sal, concentração, forma farmacêutica, apresentação) e **dispositivos médicos** (família técnica, dimensões/calibre, esterilidade, uso único, composição, modelo).
+6. **Histórico de conferências como evidência complementar segura:** associações passadas de conferências podem atuar exclusivamente como *sinal complementar auditável* após revisão humana, **nunca** reutilizando automaticamente itens com `brand_divergence_status == "UNRESOLVED"`, decisões `manual_unverified` não verificadas ou itens fora da base oficial.
+7. **Princípio regulatório inegociável:** relacionamentos empresariais, aliases comerciais ou histórico prévio **nunca constituem confirmação automática de equivalência regulatória**, exigindo validação e seleção explícita do conferente sanitário.

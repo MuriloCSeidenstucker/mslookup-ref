@@ -120,6 +120,9 @@ export interface ConferenceItem {
   unit: string | null;
   quantity: string | null;
   offered_brand: string | null;
+  original_offered_brand?: string | null;
+  brand_divergence_status?: string | null;
+  candidates_brand_warning?: string | null;
   unit_price: string | null;
   extra_manufacturer: string | null;
   extra_model: string | null;
@@ -264,12 +267,17 @@ export interface ExternalImportIssue {
   raw_sanitary: string;
   normalized_sanitary: string;
   had_invisible_chars: boolean;
+  stored_as_text?: boolean;
   stored_as_numeric: boolean;
   numeric_warning: string | null;
   spreadsheet_description: string;
   conference_description: string | null;
   spreadsheet_brand: string | null;
   conference_brand: string | null;
+  original_offered_brand?: string | null;
+  brand_divergence_status?: string | null;
+  base_commercial_name?: string | null;
+  base_holder_name?: string | null;
   existing_decision_type: string | null;
   existing_registration_number: string | null;
   existing_decision_source: string | null;
@@ -313,11 +321,17 @@ export interface ExternalImportPreviewResponse {
   numeric_warnings: ExternalImportIssue[];
 }
 
+export type ExternalItemAction =
+  | "skip"
+  | "apply"
+  | "apply_keep_brand"
+  | "update_brand_and_apply";
+
 export interface ExternalImportResolutions {
-  brand_divergence_policy: "skip" | "apply";
+  brand_divergence_policy: "skip" | "apply" | "apply_keep_brand" | "update_brand_and_apply";
   description_divergence_policy: "skip" | "apply";
   conflict_policy: "skip" | "overwrite";
-  item_actions: Record<string, "apply" | "skip">;
+  item_actions: Record<string, ExternalItemAction>;
 }
 
 export interface ExternalImportApplyResponse {
@@ -326,6 +340,7 @@ export interface ExternalImportApplyResponse {
   filename: string;
   imported_at: string;
   applied_count: number;
+  updated_brands_count?: number;
   skipped_unchanged: number;
   skipped_empty: number;
   skipped_conflict_or_divergence: number;

@@ -9,6 +9,7 @@ import type {
   ExternalImportIssue,
   ExternalImportPreviewResponse,
   ExternalImportResolutions,
+  ExternalItemAction,
 } from "../api/types";
 import { DECISION_TYPE_LABELS } from "../utils/sanitary";
 
@@ -33,6 +34,9 @@ export function ExternalImportModal({
   const [appliedResult, setAppliedResult] = useState<ExternalImportApplyResponse | null>(
     null,
   );
+  const [expandedDescriptions, setExpandedDescriptions] = useState<
+    Record<string, boolean>
+  >({});
   const [resolutions, setResolutions] = useState<ExternalImportResolutions>({
     brand_divergence_policy: "skip",
     description_divergence_policy: "skip",
@@ -52,6 +56,7 @@ export function ExternalImportModal({
     setPreview(null);
     setAppliedResult(null);
     setError(null);
+    setExpandedDescriptions({});
     setResolutions({
       brand_divergence_policy: "skip",
       description_divergence_policy: "skip",
@@ -75,6 +80,7 @@ export function ExternalImportModal({
     try {
       const res = await previewExternalResultsImport(conferenceId, file);
       setPreview(res);
+      setExpandedDescriptions({});
       setResolutions({
         brand_divergence_policy: "skip",
         description_divergence_policy: "skip",
@@ -111,7 +117,7 @@ export function ExternalImportModal({
     }
   }
 
-  function setItemAction(itemNumber: string, action: "apply" | "skip") {
+  function setItemAction(itemNumber: string, action: ExternalItemAction) {
     setResolutions((prev) => ({
       ...prev,
       item_actions: {
@@ -121,14 +127,34 @@ export function ExternalImportModal({
     }));
   }
 
-  function renderIssueRow(issue: ExternalImportIssue, allowDecision: boolean) {
+  function toggleDescription(key: string) {
+    setExpandedDescriptions((prev) => ({
+      ...prev,
+      [key]: !prev[key],
+    }));
+  }
+
+  function renderIssueRow(
+    issue: ExternalImportIssue,
+    mode: "brand" | "other" | "readonly",
+  ) {
     const override = resolutions.item_actions[issue.item_number];
+    const descKey = `${mode}-${issue.item_number}-${issue.excel_row}`;
+    const mainDescription =
+      issue.conference_description || issue.spreadsheet_description || "";
+    const isLongDesc = mainDescription.length > 140;
+    const isExpanded = Boolean(expandedDescriptions[descKey]);
+    const displayedDesc =
+      isLongDesc && !isExpanded
+        ? `${mainDescription.slice(0, 140).trim()}...`
+        : mainDescription;
+
     return (
       <div
         key={`${issue.item_number}-${issue.excel_row}`}
         className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-outline-variant/60 bg-surface-lowest p-3 text-[12px]"
       >
-        <div className="min-w-0 flex-1 space-y-1">
+        <div className="min-w-0 flex-1 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono-tabular rounded bg-primary-fixed/60 px-2 py-0.5 font-semibold text-primary">
               Item {issue.item_number}
@@ -147,19 +173,68 @@ export function ExternalImportModal({
                     : "Ausente nas bases locais"}
               </span>
             )}
+            {issue.already_applied && (
+              <span className="rounded bg-surface-container px-1.5 py-0.5 text-[11px] font-medium text-on-surface-variant">
+                Registro já importado
+              </span>
+            )}
+            {issue.brand_divergence_status === "KEPT_ORIGINAL_CONSCIOUSLY" && (
+              <span className="rounded bg-tertiary-fixed px-1.5 py-0.5 text-[11px] font-medium text-tertiary">
+                Marca mantida conscientemente
+              </span>
+            )}
           </div>
+
+          {mainDescription && (
+            <div className="text-[12px] text-on-surface">
+              <span className="font-medium text-on-surface-variant">Produto: </span>
+              <span>{displayedDesc}</span>
+              {isLongDesc && (
+                <button
+                  type="button"
+                  onClick={() => toggleDescription(descKey)}
+                  className="ml-1.5 text-[11px] font-semibold text-primary hover:underline"
+                >
+                  {isExpanded ? "Recolher" : "Ver descrição completa"}
+                </button>
+              )}
+              {issue.spreadsheet_description &&
+                issue.conference_description &&
+                issue.match_status.includes("DESCRIPTION") && (
+                  <p className="mt-0.5 text-[11px] text-on-surface-variant">
+                    Descrição na planilha: {issue.spreadsheet_description}
+                  </p>
+                )}
+            </div>
+          )}
+
+          {issue.base_commercial_name && (
+            <p className="text-on-surface-variant">
+              Nome comercial na base:{" "}
+              <strong className="text-on-surface">{issue.base_commercial_name}</strong>
+              {issue.base_holder_name ? ` (${issue.base_holder_name})` : ""}
+            </p>
+          )}
+
           {(issue.conference_brand !== null || issue.spreadsheet_brand !== null) && (
             <p className="text-on-surface-variant">
-              Marca conferência:{" "}
+              Marca atual:{" "}
               <strong className="text-on-surface">
                 {issue.conference_brand || "—"}
               </strong>{" "}
-              • Marca planilha:{" "}
+              • Marca na planilha:{" "}
               <strong className="text-on-surface">
                 {issue.spreadsheet_brand || "—"}
               </strong>
+              {issue.original_offered_brand &&
+                issue.original_offered_brand !== issue.conference_brand && (
+                  <span className="ml-1.5 text-[11px]">
+                    (Original da proposta: {issue.original_offered_brand})
+                  </span>
+                )}
             </p>
           )}
+
           {issue.existing_decision_type && issue.existing_decision_type !== "PENDING" && (
             <p className="text-on-surface-variant">
               Decisão atual:{" "}
@@ -172,12 +247,51 @@ export function ExternalImportModal({
                 : ""}
             </p>
           )}
+
           {issue.numeric_warning && (
             <p className="text-amber-800">{issue.numeric_warning}</p>
           )}
         </div>
 
-        {allowDecision && (
+        {mode === "brand" && (
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setItemAction(issue.item_number, "skip")}
+              className={`rounded border px-2.5 py-1 text-[11px] font-medium ${
+                override === "skip"
+                  ? "border-primary bg-primary text-white"
+                  : "border-outline-variant bg-surface-low text-on-surface-variant"
+              }`}
+            >
+              Ignorar resultado externo
+            </button>
+            <button
+              type="button"
+              onClick={() => setItemAction(issue.item_number, "update_brand_and_apply")}
+              className={`rounded border px-2.5 py-1 text-[11px] font-medium ${
+                override === "update_brand_and_apply"
+                  ? "border-primary bg-primary text-white"
+                  : "border-outline-variant bg-surface-low text-on-surface-variant"
+              }`}
+            >
+              Atualizar marca e importar
+            </button>
+            <button
+              type="button"
+              onClick={() => setItemAction(issue.item_number, "apply_keep_brand")}
+              className={`rounded border px-2.5 py-1 text-[11px] font-medium ${
+                override === "apply_keep_brand" || override === "apply"
+                  ? "border-primary bg-primary text-white"
+                  : "border-outline-variant bg-surface-low text-on-surface-variant"
+              }`}
+            >
+              Manter marca atual e importar
+            </button>
+          </div>
+        )}
+
+        {mode === "other" && (
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
@@ -363,19 +477,25 @@ export function ExternalImportModal({
                       onChange={(e) =>
                         setResolutions((prev) => ({
                           ...prev,
-                          brand_divergence_policy: e.target.value as "skip" | "apply",
+                          brand_divergence_policy: e.target.value as
+                            | "skip"
+                            | "update_brand_and_apply"
+                            | "apply_keep_brand",
                         }))
                       }
                       className="rounded border border-amber-400 bg-surface-lowest px-2.5 py-1 text-[12px]"
                     >
-                      <option value="skip">Pular itens com marca divergente</option>
-                      <option value="apply">
-                        Importar registro (preservar marca original da conferência)
+                      <option value="skip">Ignorar resultado externo</option>
+                      <option value="update_brand_and_apply">
+                        Atualizar marca para planilha e importar resultado
+                      </option>
+                      <option value="apply_keep_brand">
+                        Manter marca atual e importar conscientemente
                       </option>
                     </select>
                   </div>
-                  <div className="max-h-48 space-y-2 overflow-y-auto">
-                    {preview.brand_divergences.map((issue) => renderIssueRow(issue, true))}
+                  <div className="max-h-64 space-y-2 overflow-y-auto">
+                    {preview.brand_divergences.map((issue) => renderIssueRow(issue, "brand"))}
                   </div>
                 </section>
               )}
@@ -403,7 +523,7 @@ export function ExternalImportModal({
                   </div>
                   <div className="max-h-48 space-y-2 overflow-y-auto">
                     {preview.description_divergences.map((issue) =>
-                      renderIssueRow(issue, true),
+                      renderIssueRow(issue, "other"),
                     )}
                   </div>
                 </section>
@@ -431,7 +551,7 @@ export function ExternalImportModal({
                     </select>
                   </div>
                   <div className="max-h-48 space-y-2 overflow-y-auto">
-                    {preview.decision_conflicts.map((issue) => renderIssueRow(issue, true))}
+                    {preview.decision_conflicts.map((issue) => renderIssueRow(issue, "other"))}
                   </div>
                 </section>
               )}
@@ -442,7 +562,7 @@ export function ExternalImportModal({
                     Numerações duplicadas ou ambíguas ({preview.duplicate_items.length}) — não serão importadas
                   </h3>
                   <div className="max-h-36 space-y-2 overflow-y-auto">
-                    {preview.duplicate_items.map((issue) => renderIssueRow(issue, false))}
+                    {preview.duplicate_items.map((issue) => renderIssueRow(issue, "readonly"))}
                   </div>
                 </section>
               )}
@@ -457,6 +577,9 @@ export function ExternalImportModal({
               </div>
               <ul className="font-mono-tabular space-y-1 text-on-surface">
                 <li>Decisões aplicadas: {appliedResult.applied_count}</li>
+                {(appliedResult.updated_brands_count ?? 0) > 0 && (
+                  <li>Marcas atualizadas: {appliedResult.updated_brands_count}</li>
+                )}
                 <li>Ignoradas por idempotência (já iguais): {appliedResult.skipped_unchanged}</li>
                 <li>Células vazias preservadas: {appliedResult.skipped_empty}</li>
                 <li>

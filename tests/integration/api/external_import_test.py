@@ -489,3 +489,164 @@ def test_resume_batch_search_only_unsearched_preserves_decisions_and_exact_item_
     assert q_res.status_code == 200
     q_items = q_res.json()["items"]
     assert q_items[0]["item_number"] == "5"
+
+
+def test_brand_divergence_context_and_reimport_resolution_preserves_history(
+    db: Session, client: TestClient
+):
+    _seed_bases(db)
+    svc = ConferenceService(db)
+    conf = svc.import_proposal(
+        file_bytes=_proposal_bytes(
+            [
+                [
+                    5,
+                    "Atadura crepe tecido natural extensivel",
+                    "PC",
+                    "20",
+                    "NATHY",
+                    "3.00",
+                ],
+                [
+                    93,
+                    "Agulha hipodermica descartavel 25x6",
+                    "UN",
+                    "50",
+                    "MEDIX",
+                    "0.20",
+                ],
+                [467, "Laringoscopio laminas inox", "CJ", "1", "PREMIUM", "400.00"],
+            ]
+        ),
+        filename="divergencia.xlsx",
+    )
+    conf_id = conf["id"]
+    ConferenceSearchService(db).start_batch_search(conf_id, run_async=False)
+
+    ext_bytes = _external_results_bytes(
+        [
+            [
+                5,
+                "Atadura crepe tecido natural extensivel",
+                "PC",
+                "20",
+                "ERIMAX",
+                "80698130001",
+            ],
+            [
+                93,
+                "Agulha hipodermica descartavel 25x6",
+                "UN",
+                "50",
+                "SR",
+                "08003400137",
+            ],
+            [467, "Laringoscopio laminas inox", "CJ", "1", "MYKATOS", "80698130001"],
+        ]
+    )
+
+    prev = client.post(
+        f"/conferences/{conf_id}/external-import/preview",
+        files={
+            "file": (
+                "ext.xlsx",
+                ext_bytes,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+    ).json()
+    assert prev["summary"]["brand_divergences"] == 3
+    issue_5 = next(x for x in prev["brand_divergences"] if x["item_number"] == "5")
+    assert (
+        issue_5["conference_description"] == "Atadura crepe tecido natural extensivel"
+    )
+    assert issue_5["conference_brand"] == "NATHY"
+    assert issue_5["spreadsheet_brand"] == "ERIMAX"
+    assert issue_5["normalized_sanitary"] == "80698130001"
+    assert issue_5["base_commercial_name"] == "ATADURA ERIMAX"
+    assert issue_5["stored_as_text"] is True
+
+    # Simulate earlier import keeping old brands
+    first_apply = client.post(
+        f"/conferences/{conf_id}/external-import/apply",
+        files={
+            "file": (
+                "ext.xlsx",
+                ext_bytes,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+        data={"resolutions_json": '{"brand_divergence_policy":"apply"}'},
+    )
+    assert first_apply.status_code == 200
+    assert first_apply.json()["applied_count"] == 3
+
+    # Re-open preview: item 5 still shows brand divergence & can now be resolved explicitly
+    prev2 = client.post(
+        f"/conferences/{conf_id}/external-import/preview",
+        files={
+            "file": (
+                "ext.xlsx",
+                ext_bytes,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+    ).json()
+    issue_5_b = next(x for x in prev2["brand_divergences"] if x["item_number"] == "5")
+    assert issue_5_b["already_applied"] is True
+
+    # Apply: item 5 updated to ERIMAX, item 93 kept consciously as MEDIX, item 467 skipped
+    resolve_apply = client.post(
+        f"/conferences/{conf_id}/external-import/apply",
+        files={
+            "file": (
+                "ext.xlsx",
+                ext_bytes,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+        data={
+            "resolutions_json": (
+                '{"brand_divergence_policy":"skip",'
+                '"item_actions":{"5":"update_brand_and_apply","93":"apply_keep_brand","467":"skip"}}'
+            )
+        },
+    )
+    assert resolve_apply.status_code == 200
+    res_body = resolve_apply.json()
+    assert res_body["applied_count"] == 2
+    assert res_body["updated_brands_count"] == 1
+
+    items_map = {
+        it["item_number"]: it for it in svc.list_items(conf_id, page_size=50)["items"]
+    }
+    assert items_map["5"]["offered_brand"] == "ERIMAX"
+    assert items_map["5"]["original_offered_brand"] == "NATHY"
+    assert items_map["5"]["brand_divergence_status"] == "UPDATED_TO_SPREADSHEET"
+    assert items_map["93"]["offered_brand"] == "MEDIX"
+    assert items_map["93"]["brand_divergence_status"] == "KEPT_ORIGINAL_CONSCIOUSLY"
+    assert items_map["467"]["offered_brand"] == "PREMIUM"
+
+    hist_5 = svc.get_item_history(conf_id, items_map["5"]["id"])
+    assert len(hist_5["decision_events"]) == 2
+    assert (
+        hist_5["decision_events"][-1]["external_metadata"]["previous_brand"] == "NATHY"
+    )
+
+    # Also test direct resolve-brand endpoint on item 467 without running search automatically
+    prev_search_count = len(
+        svc.get_item_history(conf_id, items_map["467"]["id"])["search_events"]
+    )
+    direct = client.post(
+        f"/conferences/{conf_id}/items/{items_map['467']['id']}/resolve-brand",
+        json={"action": "update_brand", "target_brand": "MYKATOS"},
+    )
+    assert direct.status_code == 200
+    d_item = direct.json()
+    assert d_item["offered_brand"] == "MYKATOS"
+    assert d_item["original_offered_brand"] == "PREMIUM"
+    assert d_item["brand_divergence_status"] == "UPDATED_TO_SPREADSHEET"
+    assert (
+        len(svc.get_item_history(conf_id, items_map["467"]["id"])["search_events"])
+        == prev_search_count
+    )

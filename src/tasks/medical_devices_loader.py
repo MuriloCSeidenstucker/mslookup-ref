@@ -19,6 +19,7 @@ from src.infra.db.entities.medical_device_entity import (
 )
 from src.infra.db.settings.connection import get_session
 from src.infra.db.settings.create_tables import ensure_fts_triggers
+from src.repositories.device_brand_index import invalidate_brand_vocab_cache
 from src.utils.normalizer import normalize_text
 
 logger = logging.getLogger(__name__)
@@ -276,7 +277,26 @@ def load_medical_devices_csv(
                 )
 
             _reconcile_conference_items(db_session)
+            bind = db_session.get_bind()
+            if bind is not None and bind.dialect.name == "sqlite":
+                has_gen = db_session.execute(
+                    text(
+                        "SELECT name FROM sqlite_master WHERE type='table' AND name='dataset_generations'"
+                    )
+                ).scalar()
+                if has_gen:
+                    db_session.execute(
+                        text(
+                            """
+                            INSERT INTO dataset_generations(dataset_key, generation)
+                            VALUES ('medical_devices', 1)
+                            ON CONFLICT(dataset_key)
+                            DO UPDATE SET generation = generation + 1
+                            """
+                        )
+                    )
             db_session.commit()
+            invalidate_brand_vocab_cache(bind)
         except Exception:
             db_session.rollback()
             raise

@@ -14,12 +14,19 @@ from src.infra.db.entities.medical_device_entity import (
     MedicalDeviceEntity,
     MedicalDeviceModelEntity,
 )
+from src.repositories.device_brand_index import get_brand_vocab_index
 from src.utils.device_search_tokens import (
+    TOKEN_RE,
     build_official_urls,
+    expand_head_synonyms,
     extract_brand_tokens,
     extract_general_tokens,
+    extract_product_tokens_v2,
+    extract_technical_traits,
     normalize_digits,
     stem_pt_token,
+    tokens_match_stem,
+    trait_compatibility,
 )
 from src.utils.normalizer import normalize_text
 
@@ -308,6 +315,105 @@ class MedicalDevicesRepository:
             grouped_rows.setdefault(row.registration_number, []).append(row)
         return grouped_rows
 
+    def _rank_candidates_before_pagination(
+        self,
+        filters: list,
+        criteria: DeviceSearchCriteria,
+        total_regs: int,
+        offset: int,
+    ) -> list[str]:
+        if total_regs > 2500 and offset >= 2500:
+            return list(
+                self.session.execute(
+                    select(MedicalDeviceEntity.registration_number)
+                    .where(*filters)
+                    .group_by(MedicalDeviceEntity.registration_number)
+                    .order_by(
+                        func.min(MedicalDeviceEntity.commercial_name_normalized),
+                        MedicalDeviceEntity.registration_number,
+                    )
+                    .offset(offset)
+                    .limit(criteria.page_size)
+                )
+                .scalars()
+                .all()
+            )
+
+        rows = self.session.execute(
+            select(
+                MedicalDeviceEntity.registration_number,
+                func.min(MedicalDeviceEntity.commercial_name_normalized),
+                func.min(MedicalDeviceEntity.technical_name_normalized),
+            )
+            .where(*filters)
+            .group_by(MedicalDeviceEntity.registration_number)
+            .limit(2500)
+        ).all()
+
+        phrase = normalize_text(
+            criteria.query_text
+            or criteria.commercial_name
+            or criteria.technical_name
+            or ""
+        )
+        raw_q_tokens = (
+            list(criteria.query_tokens_override)
+            if criteria.query_tokens_override is not None
+            else extract_general_tokens(
+                criteria.query_text
+                or criteria.commercial_name
+                or criteria.technical_name
+            )
+        )
+        q_stems = [stem_pt_token(t) for t in raw_q_tokens if t]
+        req_traits = extract_technical_traits(
+            criteria.query_text or criteria.commercial_name
+        )
+        b_tokens = extract_brand_tokens(criteria.brand) if criteria.brand else []
+
+        def reg_rank_key(row: tuple) -> tuple:
+            reg, comm_val, tech_val = row
+            comm_norm = comm_val or ""
+            tech_norm = tech_val or ""
+            c_toks = tuple(TOKEN_RE.findall(comm_norm))
+            a_toks = c_toks + tuple(TOKEN_RE.findall(tech_norm))
+
+            if phrase and comm_norm == phrase:
+                tier = 0
+            elif phrase and phrase in comm_norm:
+                tier = 1
+            elif phrase and tech_norm == phrase:
+                tier = 2
+            elif phrase and phrase in tech_norm:
+                tier = 3
+            else:
+                tier = 4
+
+            cov_comm = sum(1 for st in q_stems if tokens_match_stem(c_toks, st))
+            cov_all = sum(1 for st in q_stems if tokens_match_stem(a_toks, st))
+            cand_traits = extract_technical_traits(f"{comm_norm} {tech_norm}")
+            t_match, t_contra, _ = trait_compatibility(req_traits, cand_traits)
+            brand_in_comm = (
+                0
+                if (b_tokens and all(tokens_match_stem(c_toks, bt) for bt in b_tokens))
+                else 1
+            )
+            extra_words = max(0, len(c_toks) - cov_comm - len(b_tokens))
+            return (
+                tier,
+                -cov_comm,
+                -cov_all,
+                t_contra,
+                -t_match,
+                brand_in_comm,
+                extra_words,
+                comm_norm,
+                reg,
+            )
+
+        ranked_regs = [r[0] for r in sorted(rows, key=reg_rank_key)]
+        return ranked_regs[offset : offset + criteria.page_size]
+
     def search(self, criteria: DeviceSearchCriteria) -> DeviceSearchPage:
         filters = self._build_filters(criteria)
         if not filters:
@@ -347,20 +453,8 @@ class MedicalDevicesRepository:
             )
 
         offset = (criteria.page - 1) * criteria.page_size
-        page_regs = list(
-            self.session.execute(
-                select(MedicalDeviceEntity.registration_number)
-                .where(*filters)
-                .group_by(MedicalDeviceEntity.registration_number)
-                .order_by(
-                    func.min(MedicalDeviceEntity.commercial_name_normalized),
-                    MedicalDeviceEntity.registration_number,
-                )
-                .offset(offset)
-                .limit(criteria.page_size)
-            )
-            .scalars()
-            .all()
+        page_regs = self._rank_candidates_before_pagination(
+            filters, criteria, total_regs, offset
         )
         if not page_regs:
             return DeviceSearchPage(
@@ -373,6 +467,7 @@ class MedicalDevicesRepository:
 
         grouped_rows = self._fetch_page_rows(page_regs)
         models_map = self._load_models_for_registrations(set(page_regs))
+        order_pos = {reg: idx for idx, reg in enumerate(page_regs)}
         items = [
             self._rows_to_group(
                 grouped_rows[reg],
@@ -385,9 +480,7 @@ class MedicalDevicesRepository:
             if grouped_rows.get(reg)
         ]
 
-        items.sort(
-            key=lambda g: self._rank_group(g, criteria),
-        )
+        items.sort(key=lambda g: order_pos.get(g.registration_number, 999999))
 
         return DeviceSearchPage(
             total_registrations=total_regs,
@@ -397,27 +490,369 @@ class MedicalDevicesRepository:
             items=items,
         )
 
-    @staticmethod
-    def _rank_group(group: MedicalDeviceGroup, criteria: DeviceSearchCriteria) -> tuple:
-        phrase = normalize_text(
-            criteria.query_text
-            or criteria.commercial_name
-            or criteria.technical_name
-            or ""
+    def _query_product_pool(
+        self,
+        tokens: list[str],
+        *,
+        operator: str = "AND",
+        limit: int = 300,
+    ) -> list[tuple[str, float]]:
+        clean_stems = [stem_pt_token(tok) for tok in tokens if tok and tok.isalnum()]
+        if not clean_stems:
+            return []
+
+        if self._can_use_fts():
+            expr = f" {operator} ".join(
+                f'{{commercial_name_normalized technical_name_normalized}} : "{st}"*'
+                for st in clean_stems
+            )
+            sql = text(
+                """
+                SELECT md.registration_number, MIN(f.score) AS best_score
+                FROM (
+                    SELECT rowid, bm25(medical_devices_fts, 4.0, 2.5, 1.0, 1.0) AS score
+                    FROM medical_devices_fts
+                    WHERE medical_devices_fts MATCH :expr
+                    ORDER BY score ASC
+                    LIMIT 2500
+                ) AS f
+                JOIN medical_devices md ON md.id = f.rowid
+                GROUP BY md.registration_number
+                ORDER BY best_score ASC
+                LIMIT :lim
+                """
+            )
+            return [
+                (r[0], float(r[1]))
+                for r in self.session.execute(
+                    sql, {"expr": expr, "lim": limit}
+                ).fetchall()
+            ]
+
+        term_clauses = [
+            or_(
+                MedicalDeviceEntity.commercial_name_normalized.like(f"%{st}%"),
+                MedicalDeviceEntity.technical_name_normalized.like(f"%{st}%"),
+            )
+            for st in clean_stems
+        ]
+        cond = and_(*term_clauses) if operator == "AND" else or_(*term_clauses)
+        regs = (
+            self.session.execute(
+                select(MedicalDeviceEntity.registration_number)
+                .where(cond)
+                .group_by(MedicalDeviceEntity.registration_number)
+                .limit(limit)
+            )
+            .scalars()
+            .all()
         )
-        comm_norm = normalize_text(group.commercial_name) or ""
-        tech_norm = normalize_text(group.technical_name) or ""
-        if phrase and comm_norm == phrase:
-            tier = 0
-        elif phrase and phrase in comm_norm:
-            tier = 1
-        elif phrase and tech_norm == phrase:
-            tier = 2
-        elif phrase and phrase in tech_norm:
-            tier = 3
-        else:
-            tier = 4
-        return (tier, comm_norm, group.registration_number)
+        return [(r, 0.0) for r in regs]
+
+    def search_conference_auto(
+        self,
+        *,
+        description: str,
+        offered_brand: Optional[str] = None,
+        extra_manufacturer: Optional[str] = None,
+        extra_model: Optional[str] = None,
+        candidate_limit: int = 50,
+    ) -> dict:
+        head_tokens, all_tokens = extract_product_tokens_v2(description)
+        req_traits = extract_technical_traits(description)
+        brand_clean = (offered_brand or "").strip() or None
+        b_tokens = extract_brand_tokens(brand_clean) if brand_clean else []
+        primary_syns, syn_all = expand_head_synonyms(head_tokens)
+
+        if not head_tokens and not all_tokens and not b_tokens and not extra_model:
+            return {
+                "total_found": 0,
+                "groups": [],
+                "attempt_mode": "sem_termos_validos",
+                "terms_used": "sem_termos_validos",
+                "is_generic_fallback": False,
+                "has_product_match": False,
+                "head_tokens": [],
+                "all_tokens": [],
+                "primary_synonyms": [],
+                "strategies_used": [],
+                "traits": req_traits,
+            }
+
+        brand_idx = get_brand_vocab_index(self.session)
+        exact_b, compact_b, approx_b = brand_idx.resolve_brand(brand_clean)
+        all_b_regs = exact_b | compact_b | approx_b
+
+        if brand_clean and not all_b_regs and extra_manufacturer:
+            ex_m, cp_m, ap_m = brand_idx.resolve_brand(extra_manufacturer)
+            exact_b, compact_b, approx_b = ex_m, cp_m, ap_m
+            all_b_regs = exact_b | compact_b | approx_b
+
+        pool_bm25: dict[str, float] = {}
+        strategies_used: list[str] = []
+
+        def add_hits(hits_list: list[tuple[str, float]], tag: str) -> None:
+            if hits_list:
+                strategies_used.append(tag)
+            for reg, sc in hits_list:
+                if reg not in pool_bm25 or sc < pool_bm25[reg]:
+                    pool_bm25[reg] = sc
+
+        if brand_clean and all_b_regs:
+            if len(all_b_regs) <= 1500:
+                if len(head_tokens) >= 2:
+                    add_hits(
+                        brand_idx.match_in_memory(
+                            all_b_regs, head_tokens[:4], operator="AND"
+                        ),
+                        "brand_and_4",
+                    )
+                    if len(pool_bm25) < 10:
+                        add_hits(
+                            brand_idx.match_in_memory(
+                                all_b_regs, head_tokens[:2], operator="AND"
+                            ),
+                            "brand_and_2",
+                        )
+                if primary_syns and (len(pool_bm25) < 30 or len(all_b_regs) <= 120):
+                    add_hits(
+                        brand_idx.match_in_memory(
+                            all_b_regs, primary_syns[:5], operator="OR"
+                        ),
+                        "brand_head_or",
+                    )
+                if len(pool_bm25) < 10 and syn_all:
+                    add_hits(
+                        brand_idx.match_in_memory(
+                            all_b_regs, syn_all[:6], operator="OR"
+                        ),
+                        "brand_syn_or",
+                    )
+            else:
+                for tag, toks, op in (
+                    ("brand_and_4", head_tokens[:4], "AND"),
+                    ("brand_and_2", head_tokens[:2], "AND"),
+                ):
+                    if len(toks) >= 2 and (tag == "brand_and_4" or len(pool_bm25) < 10):
+                        raw_fts = self._query_product_pool(
+                            toks, operator=op, limit=1000
+                        )
+                        add_hits([(r, sc) for r, sc in raw_fts if r in all_b_regs], tag)
+                if len(pool_bm25) < 30 and primary_syns:
+                    raw_fts = self._query_product_pool(
+                        primary_syns[:5], operator="OR", limit=1500
+                    )
+                    add_hits(
+                        [(r, sc) for r, sc in raw_fts if r in all_b_regs],
+                        "brand_head_or",
+                    )
+
+            if len(all_b_regs) <= 120 and len(pool_bm25) < 25:
+                for reg in all_b_regs:
+                    pool_bm25.setdefault(reg, 0.0)
+                strategies_used.append("brand_portfolio")
+
+        is_generic_fb = False
+        if len(pool_bm25) < 3:
+            is_generic_fb = bool(brand_clean) and not bool(all_b_regs)
+            if len(head_tokens) >= 2:
+                add_hits(
+                    self._query_product_pool(
+                        head_tokens[:4], operator="AND", limit=300
+                    ),
+                    "prod_and_4",
+                )
+            if len(pool_bm25) < 5 and len(head_tokens) >= 2:
+                add_hits(
+                    self._query_product_pool(
+                        head_tokens[:2], operator="AND", limit=300
+                    ),
+                    "prod_and_2",
+                )
+            if len(pool_bm25) < 5 and primary_syns:
+                add_hits(
+                    self._query_product_pool(
+                        primary_syns[:3], operator="OR", limit=250
+                    ),
+                    "prod_syn_or",
+                )
+            if len(pool_bm25) == 0 and extra_model:
+                model_regs = self._find_registrations_by_model_tokens(
+                    extract_general_tokens(extra_model)
+                )
+                if model_regs:
+                    add_hits([(r, 0.0) for r in model_regs], "model_fallback")
+
+        if not pool_bm25:
+            return {
+                "total_found": 0,
+                "groups": [],
+                "attempt_mode": "not_found",
+                "terms_used": self._format_auto_terms(
+                    head_tokens, brand_clean, "not_found"
+                ),
+                "is_generic_fallback": is_generic_fb,
+                "has_product_match": False,
+                "head_tokens": head_tokens,
+                "all_tokens": all_tokens,
+                "primary_synonyms": primary_syns,
+                "strategies_used": strategies_used,
+                "traits": req_traits,
+            }
+
+        stem_primary = [stem_pt_token(t) for t in primary_syns[:4]]
+        stem_head = [stem_pt_token(t) for t in head_tokens[:6]]
+        stem_all = [stem_pt_token(t) for t in all_tokens[:10]]
+        stem_syn = [stem_pt_token(t) for t in syn_all[:6] if t not in head_tokens]
+
+        reg_scores: dict[str, tuple[tuple, list[str], bool]] = {}
+
+        def score_reg(reg: str) -> tuple:
+            cached_score = reg_scores.get(reg)
+            if cached_score is not None:
+                return cached_score[0]
+
+            entry = brand_idx.reg_data.get(reg)
+            if entry is None:
+                return (3, 1, 1, 0, 0, 0, 0, 0, 0, 1, 0.0, "", reg)
+
+            b_tier = (
+                0
+                if reg in exact_b
+                else (1 if reg in compact_b else (2 if reg in approx_b else 3))
+            )
+            c_toks = entry["comm_toks"]
+            a_toks = entry["all_toks"]
+
+            matched_head_comm = [
+                tok
+                for tok, st in zip(head_tokens[:6], stem_head)
+                if tokens_match_stem(c_toks, st)
+            ]
+            head_cov_comm = len(matched_head_comm)
+            head_cov_all = sum(1 for st in stem_head if tokens_match_stem(a_toks, st))
+            syn_cov_comm = sum(1 for st in stem_syn if tokens_match_stem(c_toks, st))
+            syn_cov_all = sum(1 for st in stem_syn if tokens_match_stem(a_toks, st))
+            prim_hit = (
+                1 if any(tokens_match_stem(a_toks, st) for st in stem_primary) else 0
+            )
+            any_prod_match = head_cov_all > 0 or syn_cov_all > 0 or prim_hit > 0
+
+            weighted_comm = head_cov_comm * 2 + syn_cov_comm
+            weighted_all = head_cov_all * 2 + syn_cov_all
+
+            cand_traits = brand_idx.get_traits(reg)
+            t_match, t_contra, t_evs = trait_compatibility(req_traits, cand_traits)
+
+            cov_all = sum(1 for st in stem_all if tokens_match_stem(a_toks, st))
+            extra_words = max(
+                0, entry["comm_word_count"] - head_cov_comm - len(b_tokens)
+            )
+            brand_in_comm = (
+                0
+                if (b_tokens and all(tokens_match_stem(c_toks, bt) for bt in b_tokens))
+                else 1
+            )
+
+            key = (
+                b_tier,
+                0 if any_prod_match else 1,
+                0 if prim_hit else 1,
+                -weighted_comm,
+                -weighted_all,
+                t_contra,
+                -t_match,
+                -cov_all,
+                extra_words,
+                brand_in_comm,
+                round(pool_bm25.get(reg, 0.0), 3),
+                entry["comm"],
+                reg,
+            )
+
+            evidences: list[str] = []
+            if head_tokens:
+                matched_all = [
+                    tok
+                    for tok, st in zip(head_tokens[:6], stem_head)
+                    if tokens_match_stem(a_toks, st)
+                ]
+                if matched_all:
+                    evidences.append(f"tokens_produto({','.join(matched_all)})")
+            if syn_cov_all > 0:
+                matched_syn = [
+                    tok
+                    for tok, st in zip(
+                        [t for t in syn_all[:6] if t not in head_tokens], stem_syn
+                    )
+                    if tokens_match_stem(a_toks, st)
+                ]
+                if matched_syn:
+                    evidences.append(f"sinonimos_produto({','.join(matched_syn)})")
+
+            places = brand_idx.brand_field_places(reg, brand_clean)
+            if reg in exact_b:
+                evidences.append(
+                    "marca_em:" + "+".join(places) if places else "marca_correspondente"
+                )
+            elif reg in compact_b:
+                evidences.append(
+                    "marca_variante_normalizada:"
+                    + ("+".join(places) if places else "cadastro")
+                )
+            elif reg in approx_b:
+                evidences.append("marca_aproximada")
+            elif brand_clean:
+                evidences.append("fallback_produto_sem_marca")
+
+            evidences.extend(t_evs)
+            if not any_prod_match and reg in all_b_regs:
+                evidences.append("portfolio_marca")
+
+            reg_scores[reg] = (key, evidences, any_prod_match)
+            return key
+
+        ranked_regs = sorted(pool_bm25.keys(), key=score_reg)
+        top_regs = ranked_regs[:candidate_limit]
+        grouped_rows = self._fetch_page_rows(top_regs)
+        models_map = self._load_models_for_registrations(set(top_regs))
+
+        groups = [
+            self._rows_to_group(
+                grouped_rows[reg],
+                models_map.get(reg, []),
+                reg_scores[reg][1] or ["criterio_correspondente"],
+            )
+            for reg in top_regs
+            if grouped_rows.get(reg)
+        ]
+
+        any_top_prod_match = any(reg_scores[reg][2] for reg in top_regs)
+        mode_str = "+".join(strategies_used) if strategies_used else "not_found"
+        return {
+            "total_found": len(ranked_regs),
+            "groups": groups,
+            "attempt_mode": mode_str,
+            "terms_used": self._format_auto_terms(head_tokens, brand_clean, mode_str),
+            "is_generic_fallback": is_generic_fb,
+            "has_product_match": any_top_prod_match,
+            "head_tokens": head_tokens,
+            "all_tokens": all_tokens,
+            "primary_synonyms": primary_syns,
+            "strategies_used": strategies_used,
+            "traits": req_traits,
+        }
+
+    @staticmethod
+    def _format_auto_terms(
+        head_tokens: list[str], brand: Optional[str], mode: str
+    ) -> str:
+        terms = f"produto=[{', '.join(head_tokens[:6])}]"
+        if brand:
+            terms += f"; marca=[{brand}]"
+        if mode:
+            terms += f"; modo={mode}"
+        return terms
 
     @staticmethod
     def _brand_evidence(

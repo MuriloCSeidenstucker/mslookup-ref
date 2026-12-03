@@ -1,5 +1,6 @@
 import json
 import threading
+from dataclasses import asdict
 from datetime import datetime, timezone
 from typing import Optional
 from uuid import uuid4
@@ -25,11 +26,11 @@ from src.repositories.medical_devices_repository import (
     MedicalDevicesRepository,
 )
 from src.services.conference_service import ConferenceService
-from src.utils.device_search_tokens import extract_brand_tokens, extract_product_tokens
+from src.utils.device_search_tokens import DESC_NORM_VERSION, extract_brand_tokens
 from src.utils.normalizer import normalize_text
 
 DEFAULT_STORED_CANDIDATES_LIMIT = 50
-AUTO_SEARCH_ALGORITHM_VERSION = "medical_devices_waterfall_v1"
+AUTO_SEARCH_ALGORITHM_VERSION = "medical_devices_search_v2"
 COMPLEMENTARY_SEARCH_ALGORITHM_VERSION = "medical_devices_criteria_v1"
 
 
@@ -381,100 +382,6 @@ class ConferenceSearchService:
                 session.commit()
             raise
 
-    @staticmethod
-    def _build_auto_search_attempts(
-        item: ConferenceItemEntity,
-        desc_tokens: list[str],
-        brand_tokens: list[str],
-        model_val: Optional[str],
-    ) -> list[tuple[str, list[str], Optional[str], Optional[str], Optional[str]]]:
-        attempts: list[
-            tuple[str, list[str], Optional[str], Optional[str], Optional[str]]
-        ] = [
-            (
-                "completo",
-                desc_tokens[:4],
-                item.offered_brand,
-                item.extra_manufacturer,
-                model_val,
-            )
-        ]
-        if model_val:
-            attempts.append(
-                (
-                    "sem_modelo",
-                    desc_tokens[:4],
-                    item.offered_brand,
-                    item.extra_manufacturer,
-                    None,
-                )
-            )
-        if len(desc_tokens[:4]) > 2:
-            attempts.append(
-                (
-                    "reduzido_2_tokens",
-                    desc_tokens[:2],
-                    item.offered_brand,
-                    item.extra_manufacturer,
-                    None,
-                )
-            )
-        if desc_tokens and brand_tokens:
-            attempts.append(
-                (
-                    "nucleo_com_marca",
-                    [desc_tokens[0]],
-                    item.offered_brand,
-                    item.extra_manufacturer,
-                    None,
-                )
-            )
-            attempts.append(
-                (
-                    "sem_marca_produto",
-                    desc_tokens[:4],
-                    None,
-                    item.extra_manufacturer,
-                    None,
-                )
-            )
-            if len(desc_tokens) > 1:
-                attempts.append(
-                    ("nucleo_sem_marca", [desc_tokens[0]], None, None, None)
-                )
-        elif len(desc_tokens) > 1:
-            attempts.append(
-                ("nucleo_1_token", [desc_tokens[0]], item.offered_brand, None, None)
-            )
-        return attempts
-
-    @staticmethod
-    def _run_search_attempts(
-        dev_repo: MedicalDevicesRepository,
-        attempts: list[
-            tuple[str, list[str], Optional[str], Optional[str], Optional[str]]
-        ],
-        candidate_limit: int,
-    ):
-        chosen = attempts[0]
-        page_res = None
-        for attempt in attempts:
-            chosen = attempt
-            page_res = dev_repo.search(
-                DeviceSearchCriteria(
-                    query_tokens_override=attempt[1],
-                    brand=attempt[2],
-                    manufacturer=attempt[3],
-                    model=attempt[4],
-                    page=1,
-                    page_size=candidate_limit,
-                )
-            )
-            if page_res.total_registrations > 0:
-                break
-        assert page_res is not None
-        return chosen[0], chosen[1], chosen[2], page_res
-
     @classmethod
     def _search_for_item_auto(
         cls,
@@ -482,70 +389,56 @@ class ConferenceSearchService:
         item: ConferenceItemEntity,
         candidate_limit: int,
     ) -> tuple[str, str, int, list[MedicalDeviceGroup], dict]:
-        desc_tokens = extract_product_tokens(item.description)
-        brand_tokens = extract_brand_tokens(item.offered_brand)
         model_val = item.extra_model or item.extra_commercial_code
-
-        if not desc_tokens and not brand_tokens and not model_val:
-            return (
-                ItemSearchStatus.INSUFFICIENT_MATCH.value,
-                "sem_termos_validos",
-                0,
-                [],
-                {
-                    "desc_tokens_all": [],
-                    "used_tokens": [],
-                    "brand_tokens": [],
-                    "used_brand": None,
-                    "extra_manufacturer": item.extra_manufacturer,
-                    "extra_model": item.extra_model,
-                    "extra_commercial_code": item.extra_commercial_code,
-                    "attempt_mode": "sem_termos_validos",
-                    "candidate_limit": candidate_limit,
-                },
-            )
-
-        attempts = cls._build_auto_search_attempts(
-            item, desc_tokens, brand_tokens, model_val
+        brand_tokens = extract_brand_tokens(item.offered_brand)
+        res = dev_repo.search_conference_auto(
+            description=item.description,
+            offered_brand=item.offered_brand,
+            extra_manufacturer=item.extra_manufacturer,
+            extra_model=model_val,
+            candidate_limit=candidate_limit,
         )
-        mode, used_tokens, used_brand, page_res = cls._run_search_attempts(
-            dev_repo, attempts, candidate_limit
-        )
-        weak_modes = {
-            "sem_marca_produto",
-            "nucleo_sem_marca",
-            "nucleo_1_token",
-            "reduzido_2_tokens",
-        }
-        if page_res.total_registrations == 0:
+
+        total_found = res["total_found"]
+        head_tokens = res["head_tokens"]
+        attempt_mode = res["attempt_mode"]
+        is_generic_fallback = res["is_generic_fallback"]
+        has_product_match = res["has_product_match"]
+
+        if attempt_mode == "sem_termos_validos":
+            status = ItemSearchStatus.INSUFFICIENT_MATCH.value
+        elif total_found == 0:
             status = ItemSearchStatus.NOT_FOUND.value
-        elif mode in weak_modes or (len(desc_tokens) <= 1 and not brand_tokens):
+        elif (
+            is_generic_fallback
+            or not has_product_match
+            or (len(head_tokens) <= 1 and not brand_tokens and not model_val)
+        ):
             status = ItemSearchStatus.INSUFFICIENT_MATCH.value
         else:
             status = ItemSearchStatus.CANDIDATES_AVAILABLE.value
 
-        terms_str = f"produto=[{', '.join(used_tokens)}]"
-        if used_brand:
-            terms_str += f"; marca=[{used_brand}]"
-        if mode != "completo":
-            terms_str += f"; modo={mode}"
-
         original_criteria = {
-            "desc_tokens_all": desc_tokens,
-            "used_tokens": used_tokens,
+            "algorithm_version": AUTO_SEARCH_ALGORITHM_VERSION,
+            "norm_version": DESC_NORM_VERSION,
+            "head_tokens": head_tokens,
+            "desc_tokens_all": res["all_tokens"],
+            "primary_synonyms": res["primary_synonyms"],
             "brand_tokens": brand_tokens,
-            "used_brand": used_brand,
+            "used_brand": (item.offered_brand or "").strip() or None,
             "extra_manufacturer": item.extra_manufacturer,
             "extra_model": item.extra_model,
             "extra_commercial_code": item.extra_commercial_code,
-            "attempt_mode": mode,
+            "attempt_mode": attempt_mode,
+            "strategies_used": res["strategies_used"],
+            "traits": asdict(res["traits"]),
             "candidate_limit": candidate_limit,
         }
         return (
             status,
-            terms_str,
-            page_res.total_registrations,
-            page_res.items,
+            res["terms_used"],
+            total_found,
+            res["groups"],
             original_criteria,
         )
 
@@ -634,6 +527,7 @@ class ConferenceSearchService:
         item.search_terms_used = terms_used
         item.search_error = None
         item.candidate_count = total_found
+        item.candidates_brand_warning = None
         item.last_searched_at = now
 
         candidates: list[ConferenceItemCandidateEntity] = []

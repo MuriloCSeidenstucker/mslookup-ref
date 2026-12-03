@@ -88,7 +88,6 @@ export function ConferenceWorkspacePage() {
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [totalFound, setTotalFound] = useState(0);
   const [storedCandidates, setStoredCandidates] = useState(0);
-  const [candidatePage, setCandidatePage] = useState(1);
   const [loadingMoreCandidates, setLoadingMoreCandidates] = useState(false);
 
   const [showSecondaryDetails, setShowSecondaryDetails] = useState(false);
@@ -128,18 +127,22 @@ export function ConferenceWorkspacePage() {
   }, [saving]);
 
   const loadCandidatesForItem = useCallback(
-    async (confId: string, itemId: string, page = 1, append = false) => {
+    async (
+      confId: string,
+      itemId: string,
+      targetLimit = 5,
+      append = false,
+    ) => {
       if (append) {
         setLoadingMoreCandidates(true);
       } else {
         setLoadingCandidates(true);
       }
       try {
-        const res = await listItemCandidates(confId, itemId, page, 20);
+        const res = await listItemCandidates(confId, itemId, 1, targetLimit);
         setTotalFound(res.total_found);
         setStoredCandidates(res.stored_candidates);
-        setCandidatePage(res.page);
-        setCandidates((prev) => (append ? [...prev, ...res.candidates] : res.candidates));
+        setCandidates(res.candidates);
       } catch (err) {
         setPageError(
           err instanceof Error ? err.message : "Erro ao carregar candidatos do item.",
@@ -174,7 +177,7 @@ export function ConferenceWorkspacePage() {
         setOrderedItems((prev) =>
           prev.map((row) => (row.id === detail.id ? detail : row)),
         );
-        await loadCandidatesForItem(confId, itemId, 1, false);
+        await loadCandidatesForItem(confId, itemId, 5, false);
       } catch (err) {
         if (selectionEpochRef.current !== epoch) return;
         setPageError(
@@ -230,7 +233,7 @@ export function ConferenceWorkspacePage() {
         return;
       }
       setCurrentItem(detail);
-      await loadCandidatesForItem(conferenceId, target.id, 1, false);
+      await loadCandidatesForItem(conferenceId, target.id, 5, false);
     } catch (err) {
       setPageError(
         err instanceof Error ? err.message : "Erro ao carregar a conferência.",
@@ -264,7 +267,7 @@ export function ConferenceWorkspacePage() {
             setOrderedItems((prev) =>
               prev.map((row) => (row.id === refreshed.id ? refreshed : row)),
             );
-            await loadCandidatesForItem(conferenceId, refreshed.id, 1, false);
+            await loadCandidatesForItem(conferenceId, refreshed.id, 5, false);
           }
         }
 
@@ -274,7 +277,7 @@ export function ConferenceWorkspacePage() {
           if (activeItem) {
             const refreshed = await getConferenceItem(conferenceId, activeItem.id);
             setCurrentItem(refreshed);
-            await loadCandidatesForItem(conferenceId, refreshed.id, 1, false);
+            await loadCandidatesForItem(conferenceId, refreshed.id, 5, false);
           }
         }
       } catch {
@@ -447,7 +450,7 @@ export function ConferenceWorkspacePage() {
     try {
       const updated = await researchConferenceItem(conferenceId, currentItem.id, payload);
       await refreshProgressAndSyncItem(updated);
-      await loadCandidatesForItem(conferenceId, currentItem.id, 1, false);
+      await loadCandidatesForItem(conferenceId, currentItem.id, 5, false);
       setActionNotice("Pesquisa complementar concluída.");
     } catch (err) {
       setPageError(
@@ -893,7 +896,20 @@ export function ConferenceWorkspacePage() {
                   <span className="text-[16px] font-semibold text-on-surface">
                     {currentItem.offered_brand || "Não informada"}
                   </span>
+                  {currentItem.original_offered_brand &&
+                    currentItem.original_offered_brand !== currentItem.offered_brand && (
+                      <span className="rounded bg-surface-container px-2 py-0.5 text-[11px] font-medium text-on-surface-variant">
+                        Marca original da proposta: {currentItem.original_offered_brand}
+                      </span>
+                    )}
                 </div>
+
+                {currentItem.candidates_brand_warning && (
+                  <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-[12px] text-amber-950">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                    <span>{currentItem.candidates_brand_warning}</span>
+                  </div>
+                )}
 
                 {(currentItem.quantity ||
                   currentItem.unit ||
@@ -1098,7 +1114,7 @@ export function ConferenceWorkspacePage() {
                           loadCandidatesForItem(
                             conferenceId,
                             currentItem.id,
-                            candidatePage + 1,
+                            Math.min(storedCandidates, candidates.length + 20),
                             true,
                           )
                         }

@@ -15,6 +15,7 @@ from src.infra.db.entities.conference_entity import (
 )
 from src.services.excel_proposal_service import (
     export_conference_excel,
+    parse_external_results_excel,
     parse_proposal_excel,
     sanitize_excel_text,
 )
@@ -157,6 +158,10 @@ def test_export_preserves_leading_zeros_and_marks_partial():
     assert ws.cell(row=2, column=2).value == "'=FIXADOR POLAR"
     assert ws.cell(row=2, column=9).value == "08003400137"
     assert ws.cell(row=2, column=9).data_type == "s"
+    assert ws.cell(row=2, column=9).number_format == "@"
+    assert ws.cell(row=3, column=9).value in (None, "")
+    assert ws.cell(row=3, column=9).number_format == "@"
+    assert ws.column_dimensions["I"].number_format == "@"
     assert ws.cell(row=3, column=18).value == "Pendente"
 
     ws_sum = wb["Resumo_Conferencia"]
@@ -164,3 +169,89 @@ def test_export_preserves_leading_zeros_and_marks_partial():
         str(ws_sum.cell(r, 2).value) for r in range(1, ws_sum.max_row + 1)
     )
     assert "Exportação parcial" in summary_text
+
+
+def test_round_trip_leading_zero_text_vs_numeric_excel_cells():
+    conf = ConferenceEntity(
+        id="c-rt",
+        name="Round Trip 0",
+        source_filename="rt.xlsx",
+        source_system="digitagrp",
+        status="IN_REVIEW",
+        total_items=2,
+        quoted_items=2,
+        incomplete_items=0,
+    )
+    items = [
+        ConferenceItemEntity(
+            id="i-zero-1",
+            conference_id="c-rt",
+            row_order=1,
+            item_number="007",
+            description="CATETER COM ZERO A ESQUERDA",
+            unit="UN",
+            quantity="10",
+            offered_brand="MEDIX",
+            unit_price="5.00",
+            is_quoted=True,
+            has_incomplete_data=False,
+            selected_for_search=True,
+            search_status=ItemSearchStatus.CANDIDATES_AVAILABLE.value,
+            candidate_count=1,
+            review_status=ItemReviewStatus.DECISION_RECORDED.value,
+            decision_type=SanitaryDecisionType.REGISTERED.value,
+            selected_registration_number="00123456789",
+            manual_unverified=False,
+            official_verified=False,
+        ),
+        ConferenceItemEntity(
+            id="i-zero-2",
+            conference_id="c-rt",
+            row_order=2,
+            item_number="010",
+            description="ITEM PENDENTE VAZIO",
+            unit="UN",
+            quantity="2",
+            offered_brand="SR",
+            unit_price="2.00",
+            is_quoted=True,
+            has_incomplete_data=False,
+            selected_for_search=True,
+            search_status=ItemSearchStatus.NOT_FOUND.value,
+            candidate_count=0,
+            review_status=ItemReviewStatus.AWAITING_REVIEW.value,
+            decision_type=SanitaryDecisionType.PENDING.value,
+            manual_unverified=False,
+            official_verified=False,
+        ),
+    ]
+
+    exported = export_conference_excel(conf, items)
+    parsed_rt = parse_external_results_excel(exported)
+    assert len(parsed_rt.rows) == 2
+    row0 = parsed_rt.rows[0]
+    assert row0.item_number == "007"
+    assert row0.normalized_sanitary == "00123456789"
+    assert row0.stored_as_text is True
+    assert row0.stored_as_numeric is False
+    assert row0.numeric_warning is None
+
+    wb_num = Workbook()
+    ws_num = wb_num.active
+    ws_num.title = "Proposta_DigitaGRP"
+    ws_num.append(["Item", "Descrição", "Marca", "Registro Anvisa"])
+    ws_num.append(["1", "Item texto", "A", "08003400137"])
+    ws_num.append(["2", "Item numerico", "B", 8003400137])
+    ws_num.cell(row=2, column=4).number_format = "@"
+    out_num = io.BytesIO()
+    wb_num.save(out_num)
+
+    parsed_mixed = parse_external_results_excel(out_num.getvalue())
+    r_txt, r_num = parsed_mixed.rows[0], parsed_mixed.rows[1]
+    assert r_txt.stored_as_text is True
+    assert r_txt.stored_as_numeric is False
+    assert r_txt.normalized_sanitary == "08003400137"
+    assert r_num.stored_as_text is False
+    assert r_num.stored_as_numeric is True
+    assert r_num.normalized_sanitary == "8003400137"
+    assert r_num.numeric_warning is not None
