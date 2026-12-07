@@ -77,6 +77,9 @@ def _serialize_association(assoc: OperationalSanitaryAssociationEntity) -> dict:
         "evidence": assoc.evidence,
         "notes": assoc.notes,
         "supersedes_association_id": assoc.supersedes_association_id,
+        "related_presentation_registration": assoc.related_presentation_registration,
+        "related_presentation_description": assoc.related_presentation_description,
+        "sanitary_domain": assoc.sanitary_domain,
         "confirmed_at": assoc.confirmed_at.isoformat() if assoc.confirmed_at else None,
         "confirmed_by": assoc.confirmed_by,
         "is_active": assoc.is_active,
@@ -580,6 +583,9 @@ class OperationalMemoryService:
         confirmed_by: Optional[str] = None,
         check_official: bool = True,
         idempotency_key: Optional[str] = None,
+        related_presentation_registration: Optional[str] = None,
+        related_presentation_description: Optional[str] = None,
+        sanitary_domain: Optional[str] = None,
         actor: Optional[str] = None,
     ) -> tuple[OperationalSanitaryAssociationEntity, bool]:
         self._require_tables()
@@ -667,6 +673,9 @@ class OperationalMemoryService:
                 decision_event_id=decision_event_id,
                 source_observation_id=source_observation_id,
                 brand_divergence_status=brand_divergence_status,
+                related_presentation_registration=related_presentation_registration,
+                related_presentation_description=related_presentation_description,
+                sanitary_domain=sanitary_domain,
                 evidence=evidence,
                 notes=notes,
                 confirmed_at=confirmed_at,
@@ -875,6 +884,9 @@ class OperationalMemoryService:
                 decision_event_id=old_assoc.decision_event_id,
                 source_observation_id=old_assoc.source_observation_id,
                 brand_divergence_status=old_assoc.brand_divergence_status,
+                related_presentation_registration=old_assoc.related_presentation_registration,
+                related_presentation_description=old_assoc.related_presentation_description,
+                sanitary_domain=old_assoc.sanitary_domain,
                 evidence=(evidence or reason).strip(),
                 supersedes_association_id=old_assoc.id,
                 confirmed_at=now if confirm_new else None,
@@ -1423,6 +1435,17 @@ class OperationalMemoryService:
                         description=item.description,
                         brand=item.offered_brand,
                         manufacturer=item.extra_manufacturer,
+                        domain=(
+                            "DRUGS"
+                            if (
+                                item.item_domain == "MEDICATION"
+                                or (
+                                    not item.item_domain
+                                    and conference.conference_domain == "MEDICATIONS"
+                                )
+                            )
+                            else None
+                        ),
                         source=OperationalCatalogSource.CONFERENCE_HISTORY,
                         source_reference=f"conference:{conference.id}:item:{item.item_number}",
                         conference_id=conference.id,
@@ -1520,6 +1543,17 @@ class OperationalMemoryService:
             description=item.description,
             brand=item.offered_brand,
             manufacturer=item.extra_manufacturer,
+            domain=(
+                "DRUGS"
+                if (
+                    item.item_domain == "MEDICATION"
+                    or (
+                        not item.item_domain
+                        and conference.conference_domain == "MEDICATIONS"
+                    )
+                )
+                else None
+            ),
             source=(
                 OperationalCatalogSource.EXTERNAL_SPREADSHEET
                 if origin == AssociationOrigin.EXTERNAL_SPREADSHEET
@@ -1629,6 +1663,9 @@ class OperationalMemoryService:
                 decision_event_id=decision_event.id if decision_event else None,
                 source_observation_id=obs.id,
                 brand_divergence_status=item.brand_divergence_status,
+                related_presentation_registration=item.selected_presentation_registration_number,
+                related_presentation_description=item.selected_presentation_description,
+                sanitary_domain=item.item_domain or conference.conference_domain,
                 evidence=(
                     confirmation_evidence
                     or item.justification
@@ -1641,6 +1678,15 @@ class OperationalMemoryService:
                 idempotency_key=assoc_key,
                 actor=actor,
             )
+
+        if same_item_same_reg is not None:
+            assoc.related_presentation_registration = (
+                item.selected_presentation_registration_number
+            )
+            assoc.related_presentation_description = (
+                item.selected_presentation_description
+            )
+            assoc.sanitary_domain = item.item_domain or conference.conference_domain
 
         return {
             "captured": True,
@@ -1753,6 +1799,17 @@ class OperationalMemoryService:
             tech_conflicts = list(match["technical_conflicts"])
             same_brand = match["same_brand"]
 
+            is_med_item = item.item_domain == "MEDICATION" or (
+                not item.item_domain and conference.conference_domain == "MEDICATIONS"
+            )
+            if is_med_item:
+                pharma_conflicts = self._check_pharmaceutical_ref_conflicts(
+                    item.description, prod_data["original_description"]
+                )
+                for pconf in pharma_conflicts:
+                    if pconf not in tech_conflicts:
+                        tech_conflicts.append(pconf)
+
             for assoc in assocs:
                 if (
                     assoc.conference_item_id == item.id
@@ -1820,6 +1877,9 @@ class OperationalMemoryService:
                     "association_id": assoc.id,
                     "product_id": prod_id,
                     "registration_number": assoc.registration_number,
+                    "related_presentation_registration": assoc.related_presentation_registration,
+                    "related_presentation_description": assoc.related_presentation_description,
+                    "sanitary_domain": assoc.sanitary_domain,
                     "sanitary_category": assoc.sanitary_category,
                     "origin": assoc.origin,
                     "review_status": assoc.review_status,
@@ -1949,3 +2009,45 @@ class OperationalMemoryService:
             "pending_revaluation_references": pending_revaluation_references,
             "insufficient_or_incompatible_references": insufficient_or_incompatible_references,
         }
+
+    def _check_pharmaceutical_ref_conflicts(
+        self,
+        left_desc: str,
+        right_desc: str,
+    ) -> list[str]:
+        from src.core.models.pharmaceutical import ComparisonAttributeStatus
+        from src.services.pharmaceutical_comparator_service import (
+            PharmaceuticalComparatorService,
+        )
+        from src.services.pharmaceutical_interpreter_service import (
+            PharmaceuticalInterpreterService,
+        )
+        from src.services.pharmaceutical_vocabulary_service import (
+            PharmaceuticalVocabularyService,
+        )
+
+        try:
+            vocab = getattr(self, "_pharma_vocab_cache", None)
+            if vocab is None:
+                vocab = PharmaceuticalVocabularyService.from_session(self.session)
+                self._pharma_vocab_cache = vocab
+            interp = PharmaceuticalInterpreterService(vocab)
+            cmp_svc = PharmaceuticalComparatorService()
+            res = cmp_svc.compare(
+                interp.interpret(left_desc), interp.interpret(right_desc)
+            )
+            conflicts: list[str] = []
+            for attr_name in (
+                "active_ingredients",
+                "concentration_and_dose",
+                "pharmaceutical_form",
+                "release_type",
+            ):
+                attr = res.attributes.get(attr_name)
+                if attr and attr.status == ComparisonAttributeStatus.INCOMPATIBLE:
+                    conflicts.append(
+                        f"Incompatibilidade farmacêutica ({attr_name}): {attr.reason}"
+                    )
+            return conflicts
+        except Exception:
+            return []

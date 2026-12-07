@@ -2,6 +2,7 @@ import { apiDownloadFile, apiJson, apiRequest } from "./client";
 import type {
   CandidateListResponse,
   Conference,
+  ConferenceDomain,
   ConferenceItem,
   ConferenceItemListResponse,
   ConferenceProgress,
@@ -9,6 +10,7 @@ import type {
   ExternalImportPreviewResponse,
   ExternalImportResolutions,
   ItemDecisionRequest,
+  ItemDomain,
   ResearchItemRequest,
 } from "./types";
 
@@ -57,16 +59,36 @@ export function getConferenceProgress(conferenceId: string): Promise<ConferenceP
   );
 }
 
-export function importConferenceExcel(file: File, name?: string): Promise<Conference> {
+export function importConferenceExcel(
+  file: File,
+  name?: string,
+  conferenceDomain: ConferenceDomain = "MEDICAL_DEVICES",
+): Promise<Conference> {
   const form = new FormData();
   form.append("file", file);
   if (name && name.trim()) {
     form.append("name", name.trim());
   }
+  if (conferenceDomain) {
+    form.append("conference_domain", conferenceDomain);
+  }
   return apiRequest<Conference>("/conferences/import", {
     method: "POST",
     body: form,
   });
+}
+
+export function updateItemDomain(
+  conferenceId: string,
+  itemId: string,
+  itemDomain: ItemDomain,
+  notes?: string,
+): Promise<ConferenceItem> {
+  return apiJson<ConferenceItem>(
+    `/conferences/${encodeURIComponent(conferenceId)}/items/${encodeURIComponent(itemId)}/domain`,
+    "PATCH",
+    { item_domain: itemDomain, notes: notes ?? null },
+  );
 }
 
 export function startConferenceSearch(

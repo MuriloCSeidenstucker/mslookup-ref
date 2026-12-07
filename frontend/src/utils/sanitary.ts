@@ -143,3 +143,127 @@ export function formatDateTimeBr(iso: string | null | undefined): string {
     timeStyle: "short",
   });
 }
+
+const COMMERCIAL_STATUS_LABELS: Record<string, string> = {
+  OFFICIAL_OR_CURATED_CNPJ: "Detentor confirmado em vínculo comercial verificado",
+  LEGACY_UNVERIFIED_ALIAS_CNPJ: "Vínculo comercial herdado (pendente de validação cadastral)",
+  AMBIGUOUS_ALIAS_CNPJ: "Marca associada a múltiplas empresas — conferir detentor",
+  HOLDER_TEXT_EXACT: "Detentor oficial corresponde à marca ou laboratório informado",
+  HOLDER_TOKEN_OVERLAP: "Termos do laboratório encontrados no detentor oficial",
+  EXACT_TEXT_HOLDER_MATCH: "Nome do detentor coincide com a marca informada",
+  NOT_PROVIDED: "Nenhuma marca ou laboratório informado na pesquisa",
+  NO_BRAND_INFORMED: "Nenhuma marca ou laboratório informado na pesquisa",
+  UNMATCHED: "Sem correspondência com a marca ou laboratório informado",
+  NO_MATCH: "Sem correspondência direta com a marca informada",
+  DISABLED: "Resolução comercial desativada",
+};
+
+export function formatCommercialMatchStatus(
+  status: string | null | undefined,
+  backendLabel?: string | null,
+): string {
+  if (backendLabel && backendLabel.trim()) return backendLabel.trim();
+  const key = (status || "").trim();
+  return COMMERCIAL_STATUS_LABELS[key] || "Vínculo comercial sem classificação automática";
+}
+
+export function humanizeEvidenceText(raw: string): string {
+  if (!raw) return "";
+  let text = raw
+    .replace(/resolvido via dicionário legado UNVERIFIED/gi, "associado via dicionário legado pendente de verificação")
+    .replace(/UNVERIFIED/g, "pendente de verificação")
+    .replace(/active_ingredient/g, "princípio ativo")
+    .replace(/forma_farmaceutica/g, "forma farmacêutica")
+    .replace(/via_administracao/g, "via de administração")
+    .replace(/volume_por_recipiente/g, "volume por recipiente")
+    .replace(/unidades_por_embalagem/g, "unidades por embalagem")
+    .replace(/tipo_liberacao/g, "tipo de liberação");
+
+  text = text.replace(/\['([^'\]]+(?:',\s*'[^'\]]+)*)'\]/g, (_m, inner: string) =>
+    inner
+      .split(/'\s*,\s*'/)
+      .map((s) => s.trim())
+      .join(", "),
+  );
+  return text;
+}
+
+const SOURCE_ORIGIN_LABELS: Record<string, string> = {
+  ANVISA_DRUGS: "Base aberta oficial ANVISA (Medicamentos)",
+  CMED_ANVISA_CSV: "Tabela CMED / ANVISA",
+  LEGACY_PDF_CACHE: "Cache histórico legado",
+};
+
+export function formatSourceOriginLabel(
+  origin: string | null | undefined,
+  backendLabel?: string | null,
+): string {
+  if (backendLabel && backendLabel.trim()) return backendLabel.trim();
+  const key = (origin || "").trim();
+  return SOURCE_ORIGIN_LABELS[key] || "Base oficial local";
+}
+
+export function formatPresentationStatusMessage(details: {
+  presentations_table_available?: boolean;
+  presentations_available?: boolean;
+  presentations_status?: string | null;
+  presentations_status_label?: string | null;
+}): string {
+  if (details.presentations_status_label && details.presentations_status_label.trim()) {
+    return details.presentations_status_label.trim();
+  }
+  const st = details.presentations_status || "";
+  if (st === "TABLE_UNAVAILABLE" || details.presentations_table_available === false) {
+    return "Base complementar de apresentações indisponível neste ambiente. A conferência segue no nível do registro ANVISA.";
+  }
+  if (st === "NO_PRESENTATIONS_FOR_REGISTRATION" || !details.presentations_available) {
+    return "Base CMED carregada no sistema, porém nenhuma apresentação vinculada a este registro.";
+  }
+  if (st === "INCOMPATIBLE") {
+    return "Apresentações localizadas apresentam divergência técnica frente à descrição consultada.";
+  }
+  if (st === "INSUFFICIENT_COMPARISON") {
+    return "Apresentações localizadas na CMED, mas com atributos insuficientes para comparação conclusiva.";
+  }
+  return "Apresentação compatível localizada para os atributos comparáveis.";
+}
+
+export function formatDrugClassificationBadge(
+  classification: string,
+  backendLabel?: string | null,
+): { label: string; cls: string } {
+  if (classification === "COMPATIBLE_PRESENTATION" || classification === "COMPATIBLE") {
+    return {
+      label: backendLabel || "Compatível nos atributos informados",
+      cls: "bg-emerald-100 text-emerald-900 border-emerald-200",
+    };
+  }
+  if (
+    classification === "PARTIAL_MATCH_REQUIRES_REVIEW" ||
+    classification === "PARTIAL_MATCH"
+  ) {
+    return {
+      label: backendLabel || "Correspondência parcial",
+      cls: "bg-sky-100 text-sky-900 border-sky-200",
+    };
+  }
+  if (
+    classification === "INCOMPATIBLE_CANDIDATE" ||
+    classification === "TECHNICAL_INCOMPATIBILITY"
+  ) {
+    return {
+      label: backendLabel || "Incompatibilidade técnica identificada",
+      cls: "bg-rose-100 text-rose-900 border-rose-200",
+    };
+  }
+  if (classification === "HYPOTHESIS_CANDIDATE" || classification === "SPELLING_HYPOTHESIS") {
+    return {
+      label: backendLabel || "Hipótese ortográfica / variante",
+      cls: "bg-amber-100 text-amber-900 border-amber-200",
+    };
+  }
+  return {
+    label: "Sem apresentação CMED vinculada",
+    cls: "bg-slate-100 text-slate-800 border-slate-200",
+  };
+}

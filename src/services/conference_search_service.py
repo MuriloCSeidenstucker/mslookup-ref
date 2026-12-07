@@ -12,7 +12,13 @@ from src.core.errors.domain_errors import (
     ConferenceNotFoundError,
     InvalidFilterError,
 )
-from src.core.models.conferences import ConferenceStatus, ItemSearchStatus, SearchOrigin
+from src.core.models.conferences import (
+    ConferenceDomain,
+    ConferenceStatus,
+    ItemDomain,
+    ItemSearchStatus,
+    SearchOrigin,
+)
 from src.core.models.medical_devices import IngestionSummary, MedicalDeviceGroup
 from src.infra.db.entities.conference_entity import (
     ConferenceItemCandidateEntity,
@@ -25,13 +31,23 @@ from src.repositories.medical_devices_repository import (
     DeviceSearchCriteria,
     MedicalDevicesRepository,
 )
+from src.services.conference_domain_service import effective_item_domain
 from src.services.conference_service import ConferenceService
+from src.services.pharmaceutical_conference_adapter import (
+    search_drugs_specialized_for_item,
+)
+from src.services.pharmaceutical_vocabulary_service import (
+    PharmaceuticalVocabularyService,
+)
 from src.utils.device_search_tokens import DESC_NORM_VERSION, extract_brand_tokens
 from src.utils.normalizer import normalize_text
 
 DEFAULT_STORED_CANDIDATES_LIMIT = 50
 AUTO_SEARCH_ALGORITHM_VERSION = "medical_devices_search_v2"
 COMPLEMENTARY_SEARCH_ALGORITHM_VERSION = "medical_devices_criteria_v1"
+AUTO_DRUGS_ALGORITHM_VERSION = "drugs_specialized_v1"
+COMPLEMENTARY_DRUGS_ALGORITHM_VERSION = "drugs_complementary_v1"
+INDETERMINATE_DOMAIN_ALGORITHM_VERSION = "domain_indeterminate_v1"
 
 
 class ConferenceSearchService:
@@ -133,6 +149,7 @@ class ConferenceSearchService:
         manufacturer: Optional[str] = None,
         brand: Optional[str] = None,
         model: Optional[str] = None,
+        search_domain: Optional[str] = None,
         candidate_limit: int = DEFAULT_STORED_CANDIDATES_LIMIT,
     ) -> dict:
         conference = self.__conf_repo.get_conference(conference_id)
@@ -145,6 +162,105 @@ class ConferenceSearchService:
             raise ConferenceItemNotFoundError(
                 f"Item {item_id} não encontrado na conferência {conference_id}."
             )
+
+        target_domain = (
+            search_domain.strip().upper()
+            if search_domain and search_domain.strip()
+            else effective_item_domain(
+                item_domain=item.item_domain,
+                conference_domain=conference.conference_domain,
+            )
+        )
+
+        if target_domain == ItemDomain.INDETERMINATE.value:
+            self._persist_custom_search_result(
+                conf_repo=self.__conf_repo,
+                item=item,
+                search_status=ItemSearchStatus.INSUFFICIENT_MATCH.value,
+                terms_used="dominio=INDETERMINATE (aguardando definição manual)",
+                total_found=0,
+                candidates=[],
+                search_origin=SearchOrigin.ITEM_AUTO_RESEARCH.value,
+                algorithm_version=INDETERMINATE_DOMAIN_ALGORITHM_VERSION,
+                original_criteria={"domain": "INDETERMINATE"},
+                complementary_criteria=None,
+                base_dataset_key=None,
+                base_source_updated_at=None,
+                base_last_ingested_at=None,
+                conference_base_updated_at=conference.last_base_updated_at,
+                search_error="Defina manualmente o domínio do item (Medicamento ou Dispositivo Médico) antes de pesquisar.",
+            )
+            self.__session.commit()
+            return ConferenceService.serialize_item(item)
+
+        if target_domain == ItemDomain.MEDICATION.value:
+            has_custom_filter = any(
+                bool((val or "").strip())
+                for val in (
+                    query_text,
+                    commercial_name,
+                    technical_name,
+                    registration_number,
+                    holder,
+                    brand,
+                )
+            )
+            (
+                search_status,
+                terms_used,
+                total_found,
+                cand_entities,
+                criteria_meta,
+                _,
+            ) = search_drugs_specialized_for_item(
+                session=self.__session,
+                item=item,
+                vocab=None,
+                candidate_limit=candidate_limit,
+                query_text=query_text,
+                commercial_name=commercial_name,
+                technical_name=technical_name,
+                registration_number=registration_number,
+                holder=holder,
+                brand=brand,
+            )
+            self._persist_custom_search_result(
+                conf_repo=self.__conf_repo,
+                item=item,
+                search_status=search_status,
+                terms_used=terms_used,
+                total_found=total_found,
+                candidates=cand_entities,
+                search_origin=(
+                    SearchOrigin.COMPLEMENTARY_SEARCH.value
+                    if has_custom_filter
+                    else SearchOrigin.ITEM_AUTO_RESEARCH.value
+                ),
+                algorithm_version=(
+                    COMPLEMENTARY_DRUGS_ALGORITHM_VERSION
+                    if has_custom_filter
+                    else AUTO_DRUGS_ALGORITHM_VERSION
+                ),
+                original_criteria=criteria_meta,
+                complementary_criteria=(
+                    {
+                        "q": query_text,
+                        "commercial_name": commercial_name,
+                        "technical_name": technical_name,
+                        "registration_number": registration_number,
+                        "holder": holder,
+                        "brand": brand,
+                    }
+                    if has_custom_filter
+                    else None
+                ),
+                base_dataset_key="drugs",
+                base_source_updated_at=None,
+                base_last_ingested_at=None,
+                conference_base_updated_at=conference.last_base_updated_at,
+            )
+            self.__session.commit()
+            return ConferenceService.serialize_item(item)
 
         criteria = DeviceSearchCriteria(
             query_text=query_text,
@@ -241,8 +357,11 @@ class ConferenceSearchService:
     def _process_batch_item(
         cls,
         *,
+        session: Session,
         conf_repo: ConferencesRepository,
         dev_repo: MedicalDevicesRepository,
+        conference_domain: Optional[str],
+        pharma_vocab: Optional[PharmaceuticalVocabularyService],
         item: ConferenceItemEntity,
         cache: dict[tuple, tuple[str, str, int, list[MedicalDeviceGroup], dict]],
         candidate_limit: int,
@@ -250,7 +369,75 @@ class ConferenceSearchService:
         conference_base_updated_at: Optional[str],
     ) -> None:
         item.search_status = ItemSearchStatus.SEARCHING.value
+        dom = effective_item_domain(
+            item_domain=item.item_domain,
+            conference_domain=conference_domain,
+        )
+        if dom == ItemDomain.INDETERMINATE.value:
+            cls._persist_custom_search_result(
+                conf_repo=conf_repo,
+                item=item,
+                search_status=ItemSearchStatus.INSUFFICIENT_MATCH.value,
+                terms_used="dominio=INDETERMINATE (aguardando definição manual)",
+                total_found=0,
+                candidates=[],
+                search_origin=SearchOrigin.BATCH_AUTO.value,
+                algorithm_version=INDETERMINATE_DOMAIN_ALGORITHM_VERSION,
+                original_criteria={"domain": "INDETERMINATE"},
+                complementary_criteria=None,
+                base_dataset_key=None,
+                base_source_updated_at=None,
+                base_last_ingested_at=None,
+                conference_base_updated_at=conference_base_updated_at,
+                search_error="Defina manualmente o domínio do item (Medicamento ou Dispositivo Médico).",
+            )
+            return
+
+        if dom == ItemDomain.MEDICATION.value:
+            try:
+                (
+                    status,
+                    terms_used,
+                    total_found,
+                    cand_entities,
+                    criteria_meta,
+                    _,
+                ) = search_drugs_specialized_for_item(
+                    session=session,
+                    item=item,
+                    vocab=pharma_vocab,
+                    candidate_limit=candidate_limit,
+                )
+                cls._persist_custom_search_result(
+                    conf_repo=conf_repo,
+                    item=item,
+                    search_status=status,
+                    terms_used=terms_used,
+                    total_found=total_found,
+                    candidates=cand_entities,
+                    search_origin=SearchOrigin.BATCH_AUTO.value,
+                    algorithm_version=AUTO_DRUGS_ALGORITHM_VERSION,
+                    original_criteria=criteria_meta,
+                    complementary_criteria=None,
+                    base_dataset_key="drugs",
+                    base_source_updated_at=None,
+                    base_last_ingested_at=None,
+                    conference_base_updated_at=conference_base_updated_at,
+                )
+                return
+            except Exception as exc:
+                cls._record_batch_search_error(
+                    conf_repo=conf_repo,
+                    item=item,
+                    exc=exc,
+                    algorithm_version=AUTO_DRUGS_ALGORITHM_VERSION,
+                    base_meta=None,
+                    conference_base_updated_at=conference_base_updated_at,
+                )
+                return
+
         sig = (
+            dom,
             normalize_text(item.description) or "",
             normalize_text(item.offered_brand) or "",
             normalize_text(item.extra_manufacturer) or "",
@@ -290,50 +477,67 @@ class ConferenceSearchService:
                 conference_base_updated_at=conference_base_updated_at,
             )
         except Exception as exc:
-            now = datetime.now(timezone.utc)
-            item.search_status = ItemSearchStatus.SEARCH_ERROR.value
-            item.search_error = str(exc)
-            item.last_searched_at = now
-            err_event = ConferenceSearchEventEntity(
-                id=str(uuid4()),
-                conference_id=item.conference_id,
-                item_id=item.id,
-                search_origin=SearchOrigin.BATCH_AUTO.value,
+            cls._record_batch_search_error(
+                conf_repo=conf_repo,
+                item=item,
+                exc=exc,
                 algorithm_version=AUTO_SEARCH_ALGORITHM_VERSION,
-                search_status=ItemSearchStatus.SEARCH_ERROR.value,
-                item_description_snapshot=item.description,
-                item_brand_snapshot=item.offered_brand,
-                item_manufacturer_snapshot=item.extra_manufacturer,
-                item_model_snapshot=item.extra_model or item.extra_commercial_code,
-                original_criteria_json=json.dumps(
-                    {
-                        "description": item.description,
-                        "offered_brand": item.offered_brand,
-                        "extra_manufacturer": item.extra_manufacturer,
-                        "extra_model": item.extra_model,
-                        "extra_commercial_code": item.extra_commercial_code,
-                    },
-                    ensure_ascii=False,
-                ),
-                complementary_criteria_json=None,
-                search_terms_used=item.search_terms_used,
-                base_dataset_key="medical_devices" if base_meta else None,
-                base_source_updated_at=(
-                    base_meta.source_updated_at
-                    if base_meta
-                    else conference_base_updated_at
-                ),
-                base_last_ingested_at=(
-                    base_meta.last_ingested_at.isoformat() if base_meta else None
-                ),
-                total_found=0,
-                stored_candidates_count=0,
-                results_json="[]",
-                search_error=str(exc),
-                searched_at=now,
+                base_meta=base_meta,
+                conference_base_updated_at=conference_base_updated_at,
             )
-            conf_repo.add_search_event(err_event)
-            item.last_search_event_id = err_event.id
+
+    @staticmethod
+    def _record_batch_search_error(
+        *,
+        conf_repo: ConferencesRepository,
+        item: ConferenceItemEntity,
+        exc: Exception,
+        algorithm_version: str,
+        base_meta: Optional[IngestionSummary],
+        conference_base_updated_at: Optional[str],
+    ) -> None:
+        now = datetime.now(timezone.utc)
+        item.search_status = ItemSearchStatus.SEARCH_ERROR.value
+        item.search_error = str(exc)
+        item.last_searched_at = now
+        err_event = ConferenceSearchEventEntity(
+            id=str(uuid4()),
+            conference_id=item.conference_id,
+            item_id=item.id,
+            search_origin=SearchOrigin.BATCH_AUTO.value,
+            algorithm_version=algorithm_version,
+            search_status=ItemSearchStatus.SEARCH_ERROR.value,
+            item_description_snapshot=item.description,
+            item_brand_snapshot=item.offered_brand,
+            item_manufacturer_snapshot=item.extra_manufacturer,
+            item_model_snapshot=item.extra_model or item.extra_commercial_code,
+            original_criteria_json=json.dumps(
+                {
+                    "description": item.description,
+                    "offered_brand": item.offered_brand,
+                    "extra_manufacturer": item.extra_manufacturer,
+                    "extra_model": item.extra_model,
+                    "extra_commercial_code": item.extra_commercial_code,
+                },
+                ensure_ascii=False,
+            ),
+            complementary_criteria_json=None,
+            search_terms_used=item.search_terms_used,
+            base_dataset_key="medical_devices" if base_meta else None,
+            base_source_updated_at=(
+                base_meta.source_updated_at if base_meta else conference_base_updated_at
+            ),
+            base_last_ingested_at=(
+                base_meta.last_ingested_at.isoformat() if base_meta else None
+            ),
+            total_found=0,
+            stored_candidates_count=0,
+            results_json="[]",
+            search_error=str(exc),
+            searched_at=now,
+        )
+        conf_repo.add_search_event(err_event)
+        item.last_search_event_id = err_event.id
 
     @classmethod
     def _execute_batch(
@@ -351,15 +555,29 @@ class ConferenceSearchService:
             return
 
         base_meta = dev_repo.get_metadata("medical_devices")
+        pharma_vocab: Optional[PharmaceuticalVocabularyService] = None
+        if conference.conference_domain in {
+            ConferenceDomain.MEDICATIONS.value,
+            ConferenceDomain.MIXED.value,
+        }:
+            pharma_vocab = PharmaceuticalVocabularyService.from_session(session)
         cache: dict[tuple, tuple[str, str, int, list[MedicalDeviceGroup], dict]] = {}
         try:
             for idx, item_id in enumerate(target_ids, start=1):
                 item = conf_repo.get_item(conference_id, item_id)
                 if not item:
                     continue
+                if (
+                    pharma_vocab is None
+                    and item.item_domain == ItemDomain.MEDICATION.value
+                ):
+                    pharma_vocab = PharmaceuticalVocabularyService.from_session(session)
                 cls._process_batch_item(
+                    session=session,
                     conf_repo=conf_repo,
                     dev_repo=dev_repo,
+                    conference_domain=conference.conference_domain,
+                    pharma_vocab=pharma_vocab,
                     item=item,
                     cache=cache,
                     candidate_limit=candidate_limit,
@@ -501,6 +719,72 @@ class ConferenceSearchService:
             searched_at=item.last_searched_at,
         )
         conf_repo.add_search_event(legacy_event)
+
+    @classmethod
+    def _persist_custom_search_result(
+        cls,
+        *,
+        conf_repo: ConferencesRepository,
+        item: ConferenceItemEntity,
+        search_status: str,
+        terms_used: str,
+        total_found: int,
+        candidates: list[ConferenceItemCandidateEntity],
+        search_origin: str,
+        algorithm_version: str,
+        original_criteria: dict,
+        complementary_criteria: Optional[dict],
+        base_dataset_key: Optional[str],
+        base_source_updated_at: Optional[str],
+        base_last_ingested_at: Optional[str],
+        conference_base_updated_at: Optional[str],
+        search_error: Optional[str] = None,
+    ) -> None:
+        cls._snapshot_legacy_search_if_needed(
+            conf_repo=conf_repo,
+            item=item,
+            conference_base_updated_at=conference_base_updated_at,
+        )
+
+        now = datetime.now(timezone.utc)
+        item.search_status = search_status
+        item.search_terms_used = terms_used
+        item.search_error = search_error
+        item.candidate_count = total_found
+        item.candidates_brand_warning = None
+        item.last_searched_at = now
+
+        results_payload = [cls._candidate_snapshot_from_entity(c) for c in candidates]
+        search_event = ConferenceSearchEventEntity(
+            id=str(uuid4()),
+            conference_id=item.conference_id,
+            item_id=item.id,
+            search_origin=search_origin,
+            algorithm_version=algorithm_version,
+            search_status=search_status,
+            item_description_snapshot=item.description,
+            item_brand_snapshot=item.offered_brand,
+            item_manufacturer_snapshot=item.extra_manufacturer,
+            item_model_snapshot=item.extra_model or item.extra_commercial_code,
+            original_criteria_json=json.dumps(original_criteria, ensure_ascii=False),
+            complementary_criteria_json=(
+                json.dumps(complementary_criteria, ensure_ascii=False)
+                if complementary_criteria is not None
+                else None
+            ),
+            search_terms_used=terms_used,
+            base_dataset_key=base_dataset_key,
+            base_source_updated_at=base_source_updated_at,
+            base_last_ingested_at=base_last_ingested_at,
+            total_found=total_found,
+            stored_candidates_count=len(candidates),
+            results_json=json.dumps(results_payload, ensure_ascii=False),
+            search_error=search_error,
+            searched_at=now,
+        )
+        conf_repo.add_search_event(search_event)
+        item.last_search_event_id = search_event.id
+        conf_repo.replace_item_candidates(item.id, candidates)
 
     @classmethod
     def _persist_item_search_result(

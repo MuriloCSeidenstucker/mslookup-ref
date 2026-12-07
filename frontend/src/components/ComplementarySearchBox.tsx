@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from "react";
 import { ChevronDown, ChevronUp, ExternalLink, RotateCcw, Search } from "lucide-react";
-import type { ResearchItemRequest } from "../api/types";
+import type { ItemDomain, ResearchItemRequest } from "../api/types";
 
 interface ComplementarySearchBoxProps {
   initialQuery?: string;
   initialBrand?: string;
+  itemDomain?: ItemDomain | string | null;
   searchTermsUsed?: string | null;
   loading: boolean;
   onSearch: (payload: ResearchItemRequest) => Promise<void>;
@@ -46,13 +47,16 @@ export function extractEditableSearchDefaults(
 export function ComplementarySearchBox({
   initialQuery = "",
   initialBrand = "",
+  itemDomain = null,
   searchTermsUsed = null,
   loading,
   onSearch,
 }: ComplementarySearchBoxProps) {
+  const isMedication = itemDomain === "MEDICATION";
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [q, setQ] = useState(initialQuery);
   const [brand, setBrand] = useState(initialBrand);
+  const [technicalName, setTechnicalName] = useState("");
   const [registrationNumber, setRegistrationNumber] = useState("");
   const [holder, setHolder] = useState("");
   const [manufacturer, setManufacturer] = useState("");
@@ -63,10 +67,12 @@ export function ComplementarySearchBox({
     await onSearch({
       q: q.trim() || null,
       brand: brand.trim() || null,
+      technical_name: technicalName.trim() || null,
       registration_number: registrationNumber.trim() || null,
       holder: holder.trim() || null,
-      manufacturer: manufacturer.trim() || null,
-      model: model.trim() || null,
+      manufacturer: isMedication ? null : manufacturer.trim() || null,
+      model: isMedication ? null : model.trim() || null,
+      search_domain: itemDomain || null,
     });
   }
 
@@ -79,7 +85,11 @@ export function ComplementarySearchBox({
         <div>
           <h3 className="inline-flex items-center gap-2 text-[14px] font-semibold text-on-surface">
             <Search className="h-4 w-4 text-primary" />
-            <span>Pesquisar na base Anvisa</span>
+            <span>
+              {isMedication
+                ? "Pesquisar medicamentos na base Anvisa"
+                : "Pesquisar na base Anvisa"}
+            </span>
           </h3>
           {searchTermsUsed && (
             <p className="mt-0.5 text-[11px] text-on-surface-variant">
@@ -89,7 +99,11 @@ export function ComplementarySearchBox({
         </div>
 
         <a
-          href="https://consultas.anvisa.gov.br/#/saude/"
+          href={
+            isMedication
+              ? "https://consultas.anvisa.gov.br/#/medicamentos/"
+              : "https://consultas.anvisa.gov.br/#/saude/"
+          }
           target="_blank"
           rel="noopener noreferrer"
           className="inline-flex items-center gap-1 rounded-lg border border-outline-variant bg-surface-low px-2.5 py-1 text-[12px] font-medium text-secondary hover:text-primary"
@@ -103,20 +117,24 @@ export function ComplementarySearchBox({
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
           <label className="block sm:col-span-6">
             <span className="mb-1 block text-[12px] font-medium text-on-surface-variant">
-              Termos do produto
+              {isMedication ? "Descrição ou nome do medicamento" : "Termos do produto"}
             </span>
             <input
               type="text"
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Ex.: luva procedimento vinil"
+              placeholder={
+                isMedication
+                  ? "Ex.: amoxicilina 500 mg capsula"
+                  : "Ex.: luva procedimento vinil"
+              }
               className="w-full rounded-lg border border-outline-variant bg-surface-lowest px-3 py-2 text-[13px] text-on-surface focus:border-primary focus:outline-none"
             />
           </label>
 
           <label className="block sm:col-span-4">
             <span className="mb-1 block text-[12px] font-medium text-on-surface-variant">
-              Marca
+              {isMedication ? "Marca / Laboratório" : "Marca"}
             </span>
             <input
               type="text"
@@ -168,6 +186,21 @@ export function ComplementarySearchBox({
 
         {showAdvanced && (
           <div className="grid grid-cols-1 gap-3 border-t border-outline-variant/60 pt-3 sm:grid-cols-2">
+            {isMedication && (
+              <label className="block sm:col-span-2">
+                <span className="mb-1 block text-[12px] font-medium text-on-surface-variant">
+                  Princípio ativo complementar
+                </span>
+                <input
+                  type="text"
+                  value={technicalName}
+                  onChange={(e) => setTechnicalName(e.target.value)}
+                  placeholder="Ex.: DIPIRONA SODICA, MONTELUCASTE"
+                  className="w-full rounded-lg border border-outline-variant bg-surface-lowest px-3 py-2 text-[13px] text-on-surface focus:border-primary focus:outline-none"
+                />
+              </label>
+            )}
+
             <label className="block">
               <span className="mb-1 block text-[12px] font-medium text-on-surface-variant">
                 Número de regularização
@@ -176,7 +209,7 @@ export function ComplementarySearchBox({
                 type="text"
                 value={registrationNumber}
                 onChange={(e) => setRegistrationNumber(e.target.value)}
-                placeholder="Somente dígitos"
+                placeholder={isMedication ? "9 ou 13 dígitos" : "Somente dígitos"}
                 className="font-mono-tabular w-full rounded-lg border border-outline-variant bg-surface-lowest px-3 py-2 text-[13px] text-on-surface focus:border-primary focus:outline-none"
               />
             </label>
@@ -194,31 +227,35 @@ export function ComplementarySearchBox({
               />
             </label>
 
-            <label className="block">
-              <span className="mb-1 block text-[12px] font-medium text-on-surface-variant">
-                Fabricante
-              </span>
-              <input
-                type="text"
-                value={manufacturer}
-                onChange={(e) => setManufacturer(e.target.value)}
-                placeholder="Nome do fabricante"
-                className="w-full rounded-lg border border-outline-variant bg-surface-lowest px-3 py-2 text-[13px] text-on-surface focus:border-primary focus:outline-none"
-              />
-            </label>
+            {!isMedication && (
+              <>
+                <label className="block">
+                  <span className="mb-1 block text-[12px] font-medium text-on-surface-variant">
+                    Fabricante
+                  </span>
+                  <input
+                    type="text"
+                    value={manufacturer}
+                    onChange={(e) => setManufacturer(e.target.value)}
+                    placeholder="Nome do fabricante"
+                    className="w-full rounded-lg border border-outline-variant bg-surface-lowest px-3 py-2 text-[13px] text-on-surface focus:border-primary focus:outline-none"
+                  />
+                </label>
 
-            <label className="block">
-              <span className="mb-1 block text-[12px] font-medium text-on-surface-variant">
-                Modelo
-              </span>
-              <input
-                type="text"
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
-                placeholder="Código ou modelo comercial"
-                className="w-full rounded-lg border border-outline-variant bg-surface-lowest px-3 py-2 text-[13px] text-on-surface focus:border-primary focus:outline-none"
-              />
-            </label>
+                <label className="block">
+                  <span className="mb-1 block text-[12px] font-medium text-on-surface-variant">
+                    Modelo
+                  </span>
+                  <input
+                    type="text"
+                    value={model}
+                    onChange={(e) => setModel(e.target.value)}
+                    placeholder="Código ou modelo comercial"
+                    className="w-full rounded-lg border border-outline-variant bg-surface-lowest px-3 py-2 text-[13px] text-on-surface focus:border-primary focus:outline-none"
+                  />
+                </label>
+              </>
+            )}
           </div>
         )}
       </form>

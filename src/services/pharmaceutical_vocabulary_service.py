@@ -1,9 +1,14 @@
+# pylint: disable=not-callable
+
 import re
+import threading
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from typing import Iterable, Sequence
+from weakref import WeakKeyDictionary
 
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from src.core.models.pharmaceutical import (
@@ -237,6 +242,20 @@ def _tokenize(text: str) -> tuple[str, ...]:
     return tuple(_WORD_RE.findall(text))
 
 
+_VOCAB_CACHE_LOCK = threading.Lock()
+_VOCAB_CACHE: WeakKeyDictionary[
+    Engine, tuple[tuple[int, int, int, int], "VocabularyBuildResult"]
+] = WeakKeyDictionary()
+
+
+def invalidate_pharmaceutical_vocabulary_cache(engine: Engine | None = None) -> None:
+    with _VOCAB_CACHE_LOCK:
+        if engine is None:
+            _VOCAB_CACHE.clear()
+        else:
+            _VOCAB_CACHE.pop(engine, None)
+
+
 class PharmaceuticalVocabularyService:
     def __init__(self, build_result: VocabularyBuildResult):
         self.__vocab = build_result
@@ -263,17 +282,46 @@ class PharmaceuticalVocabularyService:
 
     @classmethod
     def from_session(cls, session: Session) -> "PharmaceuticalVocabularyService":
+        bind = session.get_bind()
+        signature: tuple[int, int, int, int] | None = None
+        if isinstance(bind, Engine):
+            sig_row = session.execute(
+                select(
+                    func.count(DrugEntity.id),
+                    func.min(DrugEntity.id),
+                    func.max(DrugEntity.id),
+                    func.sum(
+                        func.length(
+                            func.coalesce(DrugEntity.active_ingredient_normalized, "")
+                        )
+                    ),
+                )
+            ).one()
+            signature = (
+                int(sig_row[0] or 0),
+                int(sig_row[1] or 0),
+                int(sig_row[2] or 0),
+                int(sig_row[3] or 0),
+            )
+            with _VOCAB_CACHE_LOCK:
+                cached = _VOCAB_CACHE.get(bind)
+                if cached is not None and cached[0] == signature:
+                    return cls(cached[1])
         rows = session.execute(
             select(
                 DrugEntity.active_ingredient,
                 DrugEntity.product_name,
             )
         ).all()
-        return cls.from_raw_records(
+        service = cls.from_raw_records(
             active_ingredients=(row[0] for row in rows if row[0]),
             product_names=(row[1] for row in rows if row[1]),
             source="ANVISA_DRUGS_LOCAL_DB",
         )
+        if isinstance(bind, Engine) and signature is not None:
+            with _VOCAB_CACHE_LOCK:
+                _VOCAB_CACHE[bind] = (signature, service.__vocab)
+        return service
 
     @classmethod
     def from_raw_records(

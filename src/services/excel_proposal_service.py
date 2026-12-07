@@ -237,8 +237,17 @@ def parse_proposal_excel(file_bytes: bytes) -> ParsedProposalWorkbook:
     )
 
 
+def _resolve_exported_registration_identifier(item: ConferenceItemEntity) -> str:
+    return (
+        item.selected_presentation_registration_number
+        or item.selected_registration_number
+        or ""
+    )
+
+
 def _build_reg_export_text(item: ConferenceItemEntity, label: str) -> str:
-    base = f"{label} nº {item.selected_registration_number or ''}".strip()
+    reg_identifier = _resolve_exported_registration_identifier(item)
+    base = f"{label} nº {reg_identifier}".strip()
     if item.selected_model:
         base += f" | Modelo: {item.selected_model}"
     if item.manual_unverified:
@@ -359,7 +368,7 @@ def _build_export_row_values(item: ConferenceItemEntity) -> list[str]:
         sanitize_excel_text(
             DECISION_LABELS_PT.get(item.decision_type, item.decision_type)
         ),
-        sanitize_excel_text(item.selected_registration_number or ""),
+        sanitize_excel_text(_resolve_exported_registration_identifier(item)),
         sanitize_excel_text(item.selected_model),
         sanitize_excel_text(item.selected_commercial_name),
         sanitize_excel_text(item.selected_holder_name or ""),

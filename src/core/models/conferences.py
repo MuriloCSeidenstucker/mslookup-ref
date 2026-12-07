@@ -8,6 +8,18 @@ class ConferenceStatus(StrEnum):
     COMPLETED = "COMPLETED"
 
 
+class ConferenceDomain(StrEnum):
+    MEDICAL_DEVICES = "MEDICAL_DEVICES"
+    MEDICATIONS = "MEDICATIONS"
+    MIXED = "MIXED"
+
+
+class ItemDomain(StrEnum):
+    MEDICAL_DEVICE = "MEDICAL_DEVICE"
+    MEDICATION = "MEDICATION"
+    INDETERMINATE = "INDETERMINATE"
+
+
 class ItemSearchStatus(StrEnum):
     AWAITING_SEARCH = "AWAITING_SEARCH"
     SEARCHING = "SEARCHING"
@@ -64,6 +76,7 @@ class DecisionEventAction(StrEnum):
     MARK_PENDING_REVISION = "MARK_PENDING_REVISION"
     SNAPSHOT_EXISTING = "SNAPSHOT_EXISTING"
     RESOLVE_BRAND_DIVERGENCE = "RESOLVE_BRAND_DIVERGENCE"
+    CHANGE_ITEM_DOMAIN = "CHANGE_ITEM_DOMAIN"
 
 
 class BrandDivergenceStatus(StrEnum):

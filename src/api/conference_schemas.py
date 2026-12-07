@@ -26,6 +26,7 @@ class ConferenceSchema(BaseModel):
     name: str
     source_filename: str
     source_system: str
+    conference_domain: Optional[str] = "MEDICAL_DEVICES"
     status: str
     total_items: int
     quoted_items: int
@@ -68,6 +69,9 @@ class ConferenceItemSchema(BaseModel):
     is_quoted: bool
     has_incomplete_data: bool
     selected_for_search: bool
+    item_domain: Optional[str] = None
+    suggested_domain: Optional[str] = None
+    domain_manually_set: bool = False
     search_status: str
     search_terms_used: Optional[str] = None
     search_error: Optional[str] = None
@@ -85,6 +89,9 @@ class ConferenceItemSchema(BaseModel):
     selected_manufacturer_name: Optional[str] = None
     selected_model: Optional[str] = None
     selected_validity: Optional[str] = None
+    selected_presentation_registration_number: Optional[str] = None
+    selected_presentation_id: Optional[str] = None
+    selected_presentation_description: Optional[str] = None
     manual_unverified: bool
     normative_act: Optional[str] = None
     normative_article: Optional[str] = None
@@ -114,6 +121,8 @@ class CandidateSchema(BaseModel):
     id: str
     item_id: str
     rank_order: int
+    candidate_domain: Optional[str] = None
+    extra_details: Optional[dict] = None
     registration_number: str
     process_number: str
     commercial_name: str
@@ -177,6 +186,12 @@ class ResearchItemRequestSchema(BaseModel):
     manufacturer: Optional[str] = None
     brand: Optional[str] = None
     model: Optional[str] = None
+    search_domain: Optional[str] = None
+
+
+class UpdateItemDomainRequestSchema(BaseModel):
+    item_domain: str
+    notes: Optional[str] = None
 
 
 class ItemDecisionRequestSchema(BaseModel):
@@ -195,6 +210,9 @@ class ItemDecisionRequestSchema(BaseModel):
     official_verified: bool = False
     confirm_in_operational_memory: bool = False
     operational_memory_evidence: Optional[str] = None
+    presentation_registration_number: Optional[str] = None
+    presentation_id: Optional[str] = None
+    presentation_description: Optional[str] = None
 
 
 class ConferenceItemFilterQuerySchema(BaseModel):

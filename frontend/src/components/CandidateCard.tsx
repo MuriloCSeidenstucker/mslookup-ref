@@ -1,23 +1,30 @@
 import { useEffect, useState } from "react";
 import { Check, ChevronDown, ChevronUp, Copy, ExternalLink } from "lucide-react";
-import type { Candidate } from "../api/types";
+import type { Candidate, PresentationMatchDetail } from "../api/types";
 import { formatCnpj, formatEvidenceLabel } from "../utils/sanitary";
+import { DrugCandidateCard } from "./DrugCandidateCard";
 
 interface CandidateCardProps {
   candidate: Candidate;
   isSelected: boolean;
+  selectedPresentationReg?: string | null;
   saving?: boolean;
   defaultDecisionType?: "REGISTERED" | "NOTIFIED" | "NUMBER_PROVIDED";
-  onToggleSelect: (candidate: Candidate) => void;
+  onToggleSelect: (
+    candidate: Candidate,
+    presentation?: PresentationMatchDetail,
+  ) => void;
   onSaveWithFraming: (
     candidate: Candidate,
     decisionType: "REGISTERED" | "NOTIFIED" | "NUMBER_PROVIDED",
+    presentation?: PresentationMatchDetail,
   ) => void;
 }
 
 export function CandidateCard({
   candidate,
   isSelected,
+  selectedPresentationReg = null,
   saving = false,
   defaultDecisionType = "NUMBER_PROVIDED",
   onToggleSelect,
@@ -32,6 +39,38 @@ export function CandidateCard({
   useEffect(() => {
     setDecisionType(defaultDecisionType);
   }, [defaultDecisionType, candidate.id]);
+
+  if (candidate.candidate_domain === "MEDICATION" && candidate.extra_details) {
+    return (
+      <DrugCandidateCard
+        mode="conference"
+        item={{
+          id: candidate.id,
+          registration_number: candidate.registration_number,
+          product_name: candidate.commercial_name,
+          active_ingredient: candidate.technical_name || null,
+          regulatory_category: candidate.risk_class || "",
+          registration_holder: candidate.holder_name,
+          holder_cnpj: candidate.holder_cnpj || null,
+          registration_status: candidate.validity_raw,
+          match_evidences: candidate.match_evidences,
+          official_portal_url: candidate.official_portal_url,
+          official_detail_url: candidate.official_detail_url,
+          extra_details: candidate.extra_details,
+        }}
+        isSelected={isSelected}
+        selectedPresentationReg={selectedPresentationReg}
+        saving={saving}
+        defaultDecisionType={
+          isSelected ? defaultDecisionType : "REGISTERED"
+        }
+        onToggleSelect={(presentation) => onToggleSelect(candidate, presentation)}
+        onSaveWithFraming={(framing, presentation) =>
+          onSaveWithFraming(candidate, framing, presentation)
+        }
+      />
+    );
+  }
 
   const primaryEntityLabel = candidate.holder_name
     ? `Detentor: ${candidate.holder_name}`
@@ -121,7 +160,18 @@ export function CandidateCard({
           </button>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          <a
+            href={anvisaUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Abrir consulta no portal da Anvisa (nova aba)"
+            className="inline-flex items-center gap-1 rounded-lg border border-outline-variant/60 bg-surface-lowest px-2.5 py-1.5 text-[12px] font-medium text-secondary transition-colors hover:bg-surface-low hover:text-primary"
+          >
+            <span>Consultar na Anvisa</span>
+            <ExternalLink className="h-3.5 w-3.5" />
+          </a>
+
           <button
             type="button"
             onClick={handleCopyNumber}
@@ -133,7 +183,7 @@ export function CandidateCard({
             ) : (
               <Copy className="h-3.5 w-3.5" />
             )}
-            <span>{copied ? "Copiado" : "Copiar"}</span>
+            <span>{copied ? "Copiado" : "Copiar registro"}</span>
           </button>
 
           <button
@@ -147,12 +197,27 @@ export function CandidateCard({
             onClick={() => setExpanded((prev) => !prev)}
             className="inline-flex items-center gap-1 rounded-lg border border-outline-variant/60 px-2.5 py-1.5 text-[12px] font-medium text-on-surface-variant transition-colors hover:bg-surface-low hover:text-on-surface"
           >
-            <span>{expanded ? "Recolher" : "Detalhes"}</span>
+            <span>{expanded ? "Ocultar detalhes" : "Ver detalhes"}</span>
             {expanded ? (
               <ChevronUp className="h-4 w-4" />
             ) : (
               <ChevronDown className="h-4 w-4" />
             )}
+          </button>
+
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => onToggleSelect(candidate)}
+            title="Grava este registro no item para exportação da planilha"
+            className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-[12px] font-semibold transition-colors disabled:opacity-50 ${
+              isSelected
+                ? "bg-primary text-white"
+                : "border border-primary bg-surface-lowest text-primary hover:bg-primary hover:text-white"
+            }`}
+          >
+            <Check className="h-3.5 w-3.5" />
+            <span>{isSelected ? "Selecionado" : "Selecionar registro"}</span>
           </button>
         </div>
       </div>

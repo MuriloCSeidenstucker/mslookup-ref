@@ -7,12 +7,20 @@ import {
   startConferenceSearch,
   updateItemsSearchSelection,
 } from "../api/conferences";
-import type { Conference, ConferenceItem } from "../api/types";
+import type { Conference, ConferenceDomain, ConferenceItem } from "../api/types";
 import { AppHeader } from "../components/AppHeader";
+
+const CONFERENCE_DOMAIN_LABELS: Record<ConferenceDomain, string> = {
+  MEDICAL_DEVICES: "Dispositivos médicos",
+  MEDICATIONS: "Medicamentos",
+  MIXED: "Mista (dispositivos e medicamentos)",
+};
 
 export function NewConferencePage() {
   const navigate = useNavigate();
   const [name, setName] = useState("");
+  const [conferenceDomain, setConferenceDomain] =
+    useState<ConferenceDomain>("MEDICAL_DEVICES");
   const [file, setFile] = useState<File | null>(null);
   const [importing, setImporting] = useState(false);
   const [startingSearch, setStartingSearch] = useState(false);
@@ -37,7 +45,7 @@ export function NewConferencePage() {
     setImporting(true);
     setError(null);
     try {
-      const conf = await importConferenceExcel(file, name);
+      const conf = await importConferenceExcel(file, name, conferenceDomain);
       setImported(conf);
       if (conf.quoted_items === 0) {
         await loadItemsForSelection(conf.id);
@@ -162,6 +170,27 @@ export function NewConferencePage() {
               />
             </label>
 
+            <label className="block">
+              <span className="mb-1.5 block text-[13px] font-medium text-on-surface">
+                Domínio da conferência
+              </span>
+              <select
+                aria-label="Domínio da conferência"
+                value={conferenceDomain}
+                onChange={(e) => setConferenceDomain(e.target.value as ConferenceDomain)}
+                className="w-full rounded-lg border border-outline-variant bg-surface-lowest px-3.5 py-2.5 text-[14px] text-on-surface focus:border-primary focus:outline-none"
+              >
+                <option value="MEDICAL_DEVICES">
+                  Dispositivos médicos (padrão)
+                </option>
+                <option value="MEDICATIONS">Medicamentos</option>
+                <option value="MIXED">Mista (dispositivos médicos e medicamentos)</option>
+              </select>
+              <span className="mt-1 block text-[12px] text-on-surface-variant">
+                Define qual motor especializado será utilizado durante a pesquisa em lote dos itens.
+              </span>
+            </label>
+
             <div>
               <span className="mb-1.5 block text-[13px] font-medium text-on-surface">
                 Planilha de proposta (.xlsx) *
@@ -197,7 +226,28 @@ export function NewConferencePage() {
         ) : (
           <div className="space-y-6">
             <section className="space-y-4 rounded-xl border border-outline-variant/40 bg-surface-lowest p-6">
-              <div>
+              <label className="block">
+              <span className="mb-1.5 block text-[13px] font-medium text-on-surface">
+                Domínio da conferência
+              </span>
+              <select
+                aria-label="Domínio da conferência"
+                value={conferenceDomain}
+                onChange={(e) => setConferenceDomain(e.target.value as ConferenceDomain)}
+                className="w-full rounded-lg border border-outline-variant bg-surface-lowest px-3.5 py-2.5 text-[14px] text-on-surface focus:border-primary focus:outline-none"
+              >
+                <option value="MEDICAL_DEVICES">
+                  Dispositivos médicos (padrão)
+                </option>
+                <option value="MEDICATIONS">Medicamentos</option>
+                <option value="MIXED">Mista (dispositivos médicos e medicamentos)</option>
+              </select>
+              <span className="mt-1 block text-[12px] text-on-surface-variant">
+                Define qual motor especializado será utilizado durante a pesquisa em lote dos itens.
+              </span>
+            </label>
+
+            <div>
                 <span className="rounded bg-tertiary-fixed px-2 py-0.5 text-[11px] font-semibold text-tertiary">
                   Proposta importada
                 </span>
@@ -207,6 +257,16 @@ export function NewConferencePage() {
                 <p className="text-[13px] text-on-surface-variant">
                   Arquivo: {imported.source_filename} • Sistema identificado:{" "}
                   <strong className="uppercase text-on-surface">{imported.source_system}</strong>
+                  {imported.conference_domain && (
+                    <>
+                      {" • Domínio: "}
+                      <strong className="text-on-surface">
+                        {CONFERENCE_DOMAIN_LABELS[
+                          imported.conference_domain as ConferenceDomain
+                        ] || imported.conference_domain}
+                      </strong>
+                    </>
+                  )}
                 </p>
               </div>
 

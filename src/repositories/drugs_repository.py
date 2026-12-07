@@ -82,6 +82,53 @@ class DrugsRepository:
 
         return [self._entity_to_model(entity) for entity in results]
 
+    def find_drugs_for_grouping(
+        self,
+        *,
+        product_name_normalized: str,
+        active_ingredient_normalized: str | None = None,
+        registration_holder_normalized: str | None = None,
+        regulatory_category_normalized: str | None = None,
+        only_valid: bool = True,
+        max_rows: int = 500,
+    ) -> list[Drug]:
+        stmt = select(DrugEntity).where(
+            DrugEntity.product_name_normalized.like(f"%{product_name_normalized}%")
+        )
+
+        if active_ingredient_normalized:
+            stmt = stmt.where(
+                DrugEntity.active_ingredient_normalized.like(
+                    f"%{active_ingredient_normalized}%"
+                )
+            )
+
+        if registration_holder_normalized:
+            stmt = stmt.where(
+                DrugEntity.registration_holder_normalized.like(
+                    f"%{registration_holder_normalized}%"
+                )
+            )
+
+        if regulatory_category_normalized:
+            stmt = stmt.where(
+                DrugEntity.regulatory_category_normalized.like(
+                    f"%{regulatory_category_normalized}%"
+                )
+            )
+
+        if only_valid:
+            stmt = stmt.where(DrugEntity.is_registration_valid.is_(True))
+
+        stmt = stmt.order_by(
+            DrugEntity.product_name_normalized.asc(),
+            DrugEntity.registration_number.asc(),
+            DrugEntity.id.asc(),
+        ).limit(max_rows)
+
+        results = self.session.execute(stmt).scalars().all()
+        return [self._entity_to_model(entity) for entity in results]
+
     def list_by_registration_number(self, registration_number: str) -> list[Drug]:
         digits = "".join(ch for ch in (registration_number or "") if ch.isdigit())
         if not digits:

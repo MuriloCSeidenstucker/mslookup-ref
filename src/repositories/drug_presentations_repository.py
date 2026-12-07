@@ -1,11 +1,14 @@
 # pylint: disable=not-callable
+import json
 from typing import Iterable, Sequence
+from uuid import uuid4
 
 from sqlalchemy import func, inspect, select
 from sqlalchemy.orm import Session
 
 from src.infra.db.entities.drug_presentation_entity import (
     DrugPresentationEntity,
+    DrugPresentationHistoryEventEntity,
     DrugPresentationIngestionRunEntity,
 )
 
@@ -22,6 +25,15 @@ class DrugPresentationsRepository:
         return self.__session.execute(
             select(DrugPresentationEntity).where(
                 DrugPresentationEntity.presentation_key == presentation_key
+            )
+        ).scalar_one_or_none()
+
+    def get_by_id(self, presentation_id: str) -> DrugPresentationEntity | None:
+        if not presentation_id or not self.tables_available():
+            return None
+        return self.__session.execute(
+            select(DrugPresentationEntity).where(
+                DrugPresentationEntity.id == presentation_id
             )
         ).scalar_one_or_none()
 
@@ -94,15 +106,33 @@ class DrugPresentationsRepository:
         inserted = 0
         updated = 0
         to_add: list[DrugPresentationEntity] = []
+        history_events: list[DrugPresentationHistoryEventEntity] = []
+        tracked_snapshot_fields = (
+            "drug_registration_number",
+            "presentation_registration_number",
+            "ggrem_code",
+            "ean_1",
+            "original_description",
+            "product_name",
+            "active_ingredient_raw",
+            "holder_cnpj",
+            "holder_name",
+            "commercialization_status",
+            "presentation_status",
+            "absent_from_latest_source",
+        )
         for item in items:
             key = str(item["presentation_key"])
             existing = existing_map.get(key)
             if existing is None:
-                entity = DrugPresentationEntity(**item)
+                entity = DrugPresentationEntity(id=str(uuid4()), **item)
                 to_add.append(entity)
                 existing_map[key] = entity
                 inserted += 1
             else:
+                prev_snapshot = {
+                    f: getattr(existing, f) for f in tracked_snapshot_fields
+                }
                 changed = False
                 for attr, val in item.items():
                     if attr == "presentation_key":
@@ -112,10 +142,83 @@ class DrugPresentationsRepository:
                         changed = True
                 if changed:
                     updated += 1
+                    new_snapshot = {
+                        f: getattr(existing, f) for f in tracked_snapshot_fields
+                    }
+                    history_events.append(
+                        DrugPresentationHistoryEventEntity(
+                            id=str(uuid4()),
+                            presentation_id=existing.id,
+                            presentation_key=existing.presentation_key,
+                            action="UPDATED_FROM_SOURCE",
+                            source_version=str(item.get("source_version") or ""),
+                            previous_state_json=json.dumps(
+                                prev_snapshot, ensure_ascii=False
+                            ),
+                            new_state_json=json.dumps(new_snapshot, ensure_ascii=False),
+                        )
+                    )
         if to_add:
             self.__session.add_all(to_add)
+        if history_events:
+            self.__session.add_all(history_events)
         self.__session.flush()
         return inserted, updated
+
+    def mark_absent_for_origin(
+        self,
+        *,
+        source_origin: str,
+        seen_keys: set[str],
+        source_version: str,
+    ) -> int:
+        if not self.tables_available():
+            return 0
+        rows = (
+            self.__session.execute(
+                select(DrugPresentationEntity).where(
+                    DrugPresentationEntity.source_origin == source_origin,
+                    DrugPresentationEntity.absent_from_latest_source.is_(False),
+                )
+            )
+            .scalars()
+            .all()
+        )
+        marked = 0
+        for row in rows:
+            if row.presentation_key not in seen_keys:
+                prev_json = json.dumps(
+                    {
+                        "absent_from_latest_source": False,
+                        "absent_since_version": row.absent_since_version,
+                        "presentation_status": row.presentation_status,
+                    },
+                    ensure_ascii=False,
+                )
+                row.absent_from_latest_source = True
+                row.absent_since_version = source_version
+                new_json = json.dumps(
+                    {
+                        "absent_from_latest_source": True,
+                        "absent_since_version": source_version,
+                        "presentation_status": row.presentation_status,
+                    },
+                    ensure_ascii=False,
+                )
+                self.__session.add(
+                    DrugPresentationHistoryEventEntity(
+                        id=str(uuid4()),
+                        presentation_id=row.id,
+                        presentation_key=row.presentation_key,
+                        action="MARKED_ABSENT_FROM_NEW_EXTRACTION",
+                        source_version=source_version,
+                        previous_state_json=prev_json,
+                        new_state_json=new_json,
+                    )
+                )
+                marked += 1
+        self.__session.flush()
+        return marked
 
     def record_ingestion_run(
         self,
@@ -127,16 +230,24 @@ class DrugPresentationsRepository:
         rows_updated: int,
         matched_registrations: int,
         invalid_or_missing_registrations: int,
+        source_sha256: str | None = None,
+        source_date: str | None = None,
+        rows_absent_from_source: int = 0,
+        holder_divergences: int = 0,
         notes: str | None = None,
     ) -> DrugPresentationIngestionRunEntity:
         run = DrugPresentationIngestionRunEntity(
             source_origin=source_origin,
             source_version=source_version,
+            source_sha256=source_sha256,
+            source_date=source_date,
             total_rows_read=total_rows_read,
             rows_inserted=rows_inserted,
             rows_updated=rows_updated,
+            rows_absent_from_source=rows_absent_from_source,
             matched_registrations=matched_registrations,
             invalid_or_missing_registrations=invalid_or_missing_registrations,
+            holder_divergences=holder_divergences,
             notes=notes,
         )
         self.__session.add(run)

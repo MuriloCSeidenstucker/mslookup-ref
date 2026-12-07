@@ -206,11 +206,60 @@ def ensure_conference_history_schema(engine) -> None:
                 ("original_offered_brand", "VARCHAR"),
                 ("brand_divergence_status", "VARCHAR"),
                 ("candidates_brand_warning", "TEXT"),
+                ("item_domain", "VARCHAR"),
+                ("suggested_domain", "VARCHAR"),
+                ("domain_manually_set", "BOOLEAN NOT NULL DEFAULT 0"),
+                ("selected_presentation_registration_number", "VARCHAR"),
+                ("selected_presentation_id", "VARCHAR"),
+                ("selected_presentation_description", "TEXT"),
             ):
                 if col_name not in cols:
                     conn.execute(
                         text(
                             f"ALTER TABLE conference_items ADD COLUMN {col_name} {col_type}"
+                        )
+                    )
+        conf_cols = {
+            row[1]
+            for row in conn.execute(text("PRAGMA table_info(conferences)")).fetchall()
+        }
+        if conf_cols and "conference_domain" not in conf_cols:
+            conn.execute(
+                text("ALTER TABLE conferences ADD COLUMN conference_domain VARCHAR")
+            )
+        cand_cols = {
+            row[1]
+            for row in conn.execute(
+                text("PRAGMA table_info(conference_item_candidates)")
+            ).fetchall()
+        }
+        if cand_cols:
+            for col_name, col_type in (
+                ("candidate_domain", "VARCHAR"),
+                ("extra_details_json", "TEXT"),
+            ):
+                if col_name not in cand_cols:
+                    conn.execute(
+                        text(
+                            f"ALTER TABLE conference_item_candidates ADD COLUMN {col_name} {col_type}"
+                        )
+                    )
+        op_assoc_cols = {
+            row[1]
+            for row in conn.execute(
+                text("PRAGMA table_info(operational_sanitary_associations)")
+            ).fetchall()
+        }
+        if op_assoc_cols:
+            for col_name, col_type in (
+                ("related_presentation_registration", "VARCHAR"),
+                ("related_presentation_description", "TEXT"),
+                ("sanitary_domain", "VARCHAR"),
+            ):
+                if col_name not in op_assoc_cols:
+                    conn.execute(
+                        text(
+                            f"ALTER TABLE operational_sanitary_associations ADD COLUMN {col_name} {col_type}"
                         )
                     )
         dec_cols = {

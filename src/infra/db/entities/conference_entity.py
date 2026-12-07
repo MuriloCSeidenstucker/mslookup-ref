@@ -15,6 +15,7 @@ class ConferenceEntity(Base):
     name: Mapped[str] = mapped_column(String, nullable=False)
     source_filename: Mapped[str] = mapped_column(String, nullable=False)
     source_system: Mapped[str] = mapped_column(String, nullable=False)
+    conference_domain: Mapped[str | None] = mapped_column(String, nullable=True)
     status: Mapped[str] = mapped_column(String, nullable=False)
     total_items: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     quoted_items: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -61,6 +62,11 @@ class ConferenceItemEntity(Base):
     selected_for_search: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
     )
+    item_domain: Mapped[str | None] = mapped_column(String, nullable=True)
+    suggested_domain: Mapped[str | None] = mapped_column(String, nullable=True)
+    domain_manually_set: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
     search_status: Mapped[str] = mapped_column(String, nullable=False)
     search_terms_used: Mapped[str | None] = mapped_column(Text, nullable=True)
     search_error: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -84,6 +90,13 @@ class ConferenceItemEntity(Base):
     )
     selected_model: Mapped[str | None] = mapped_column(String, nullable=True)
     selected_validity: Mapped[str | None] = mapped_column(String, nullable=True)
+    selected_presentation_registration_number: Mapped[str | None] = mapped_column(
+        String, nullable=True
+    )
+    selected_presentation_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    selected_presentation_description: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
     selected_snapshot_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     manual_unverified: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
@@ -141,6 +154,8 @@ class ConferenceItemCandidateEntity(Base):
     official_url_verified: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
     )
+    candidate_domain: Mapped[str | None] = mapped_column(String, nullable=True)
+    extra_details_json: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class ConferenceSearchEventEntity(Base):

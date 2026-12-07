@@ -453,10 +453,18 @@ class ConferencesRepository:
 
     @staticmethod
     def serialize_candidate(candidate: ConferenceItemCandidateEntity) -> dict:
+        extra_details = None
+        if candidate.extra_details_json:
+            try:
+                extra_details = json.loads(candidate.extra_details_json)
+            except ValueError:
+                extra_details = None
         return {
             "id": candidate.id,
             "item_id": candidate.item_id,
             "rank_order": candidate.rank_order,
+            "candidate_domain": candidate.candidate_domain,
+            "extra_details": extra_details,
             "registration_number": candidate.registration_number,
             "process_number": candidate.process_number,
             "commercial_name": candidate.commercial_name,

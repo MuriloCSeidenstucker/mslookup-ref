@@ -151,6 +151,13 @@ class OperationalSanitaryAssociationEntity(Base):
         String, nullable=True, index=True
     )
     source_observation_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    related_presentation_registration: Mapped[str | None] = mapped_column(
+        String, nullable=True
+    )
+    related_presentation_description: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    sanitary_domain: Mapped[str | None] = mapped_column(String, nullable=True)
     brand_divergence_status: Mapped[str | None] = mapped_column(String, nullable=True)
     evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -62,6 +62,9 @@ class DrugIndexEntry:
     registration_status: str
     is_active_registration: bool
     is_registration_valid: bool
+    registration_statuses_all: tuple[str, ...] = ()
+    has_status_divergence: bool = False
+    data_divergences: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -175,25 +178,67 @@ class _DrugSearchIndexManager:
             )
         ).all()
 
-        selected: dict[str, DrugIndexEntry] = {}
+        grouped_rows: dict[str, list[tuple]] = {}
         for row in rows:
             reg = (row[0] or "").strip()
-            if not reg:
-                continue
-            status = (row[8] or "").strip()
-            is_active = status.lower() == "ativo"
-            existing = selected.get(reg)
-            ing_raw = row[3]
-            if existing is not None:
-                if existing.is_active_registration and not is_active:
-                    continue
-                if existing.is_active_registration == is_active and len(
-                    existing.active_ingredient or ""
-                ) >= len(ing_raw or ""):
-                    continue
+            if reg:
+                grouped_rows.setdefault(reg, []).append(row)
 
-            holder_raw = row[6] or ""
-            holder_norm = row[7] or (normalize_text(holder_raw) or "")
+        selected: dict[str, DrugIndexEntry] = {}
+        for reg, group in grouped_rows.items():
+            statuses_seen: list[str] = []
+            pnames_seen: list[str] = []
+            ings_seen: list[str] = []
+            holders_seen: list[str] = []
+            validities_seen: list[bool] = []
+            best_row = group[0]
+            for r in group:
+                st = (r[8] or "").strip()
+                if st and st not in statuses_seen:
+                    statuses_seen.append(st)
+                if r[1] and r[1] not in pnames_seen:
+                    pnames_seen.append(r[1])
+                if r[3] and r[3] not in ings_seen:
+                    ings_seen.append(r[3])
+                if r[6] and r[6] not in holders_seen:
+                    holders_seen.append(r[6])
+                if bool(r[9]) not in validities_seen:
+                    validities_seen.append(bool(r[9]))
+                if (
+                    st.lower() == "ativo"
+                    and (best_row[8] or "").strip().lower() != "ativo"
+                ):
+                    best_row = r
+                elif st.lower() == (best_row[8] or "").strip().lower() and len(
+                    r[3] or ""
+                ) > len(best_row[3] or ""):
+                    best_row = r
+
+            divergences: list[str] = []
+            has_status_div = len(statuses_seen) > 1
+            if has_status_div:
+                divergences.append(
+                    f"Base oficial possui linhas com situações múltiplas: {', '.join(statuses_seen)}."
+                )
+            if len(ings_seen) > 1:
+                divergences.append(
+                    f"Base oficial possui princípios ativos divergentes: {' | '.join(ings_seen)}."
+                )
+            if len(holders_seen) > 1:
+                divergences.append(
+                    f"Base oficial possui detentores divergentes: {' | '.join(holders_seen)}."
+                )
+            if len(pnames_seen) > 1:
+                divergences.append(
+                    f"Base oficial possui nomes comerciais divergentes: {' | '.join(pnames_seen)}."
+                )
+            if len(validities_seen) > 1:
+                divergences.append(
+                    "Base oficial possui sinalizações de validade divergentes."
+                )
+
+            holder_raw = best_row[6] or ""
+            holder_norm = best_row[7] or (normalize_text(holder_raw) or "")
             holder_cnpj = None
             if " - " in holder_raw:
                 prefix_digits = "".join(
@@ -203,26 +248,36 @@ class _DrugSearchIndexManager:
                     holder_cnpj = prefix_digits
 
             parts: list[str] = []
-            if ing_raw:
-                for piece in _split_top_level_ingredients(ing_raw):
+            for ing_variant in ings_seen:
+                for piece in _split_top_level_ingredients(ing_variant):
                     norm_part = _normalize_ingredient_part(piece)
                     if norm_part and norm_part not in parts:
                         parts.append(norm_part)
 
+            status_display = (
+                " / ".join(statuses_seen)
+                if has_status_div
+                else ((best_row[8] or "").strip())
+            )
             selected[reg] = DrugIndexEntry(
                 registration_number=reg,
-                product_name=row[1] or "",
-                product_name_normalized=row[2] or "",
-                active_ingredient=ing_raw,
-                active_ingredient_normalized=row[4],
+                product_name=best_row[1] or "",
+                product_name_normalized=best_row[2] or "",
+                active_ingredient=best_row[3],
+                active_ingredient_normalized=best_row[4],
                 ingredient_parts=tuple(parts),
-                regulatory_category=row[5] or "",
+                regulatory_category=best_row[5] or "",
                 registration_holder=holder_raw,
                 holder_cnpj=holder_cnpj,
                 holder_name_normalized=holder_norm,
-                registration_status=status,
-                is_active_registration=is_active,
-                is_registration_valid=bool(row[9]),
+                registration_status=status_display,
+                is_active_registration=any(s.lower() == "ativo" for s in statuses_seen),
+                is_registration_valid=(
+                    all(validities_seen) if validities_seen else False
+                ),
+                registration_statuses_all=tuple(statuses_seen),
+                has_status_divergence=has_status_div,
+                data_divergences=tuple(divergences),
             )
 
         ing_map: dict[str, set[str]] = {}
@@ -253,6 +308,11 @@ _DRUG_INDEX_MANAGER = _DrugSearchIndexManager()
 
 def invalidate_drug_search_index(engine: Engine) -> None:
     _DRUG_INDEX_MANAGER.invalidate(engine)
+    from src.services.pharmaceutical_vocabulary_service import (
+        invalidate_pharmaceutical_vocabulary_cache,
+    )
+
+    invalidate_pharmaceutical_vocabulary_cache(engine)
 
 
 @dataclass(frozen=True)
@@ -268,6 +328,8 @@ class PresentationMatchResult:
     score_adjustment: float
     comparison: PharmaceuticalComparisonResult | None
     evidences: list[str] = field(default_factory=list)
+    source_version: str = ""
+    absent_from_latest_source: bool = False
 
 
 @dataclass(frozen=True)
@@ -289,6 +351,10 @@ class DrugCandidateResult:
     score: float
     classification: str
     evidences: list[str]
+    presentations_table_available: bool = False
+    registration_statuses_all: tuple[str, ...] = ()
+    has_status_divergence: bool = False
+    data_divergences: list[str] = field(default_factory=list)
     requires_human_review: bool = True
     is_regulatory_equivalence: bool = False
     auto_selected: bool = False
@@ -305,6 +371,7 @@ class PharmaceuticalSearchResult:
     index_build_ms: float
     search_elapsed_ms: float
     warnings: list[str] = field(default_factory=list)
+    presentations_table_available: bool = False
 
 
 class PharmaceuticalSearchService:
@@ -371,8 +438,11 @@ class PharmaceuticalSearchService:
             query_profile=query_profile,
         )
 
+        tables_available = bool(
+            use_presentations and self.__pres_repo.tables_available()
+        )
         pres_by_reg: dict[str, list[DrugPresentationEntity]] = {}
-        if use_presentations and candidate_regs and self.__pres_repo.tables_available():
+        if tables_available and candidate_regs:
             pres_rows = self.__pres_repo.list_by_registration_numbers(
                 candidate_regs,
                 include_historical=include_historical_presentations,
@@ -394,6 +464,7 @@ class PharmaceuticalSearchService:
                     commercial_resolution=commercial_resolution,
                     use_commercial_knowledge=use_commercial_knowledge,
                     presentations_entities=pres_by_reg.get(reg, []),
+                    presentations_table_available=tables_available,
                 )
             )
 
@@ -415,6 +486,7 @@ class PharmaceuticalSearchService:
             index_build_ms=index.build_ms,
             search_elapsed_ms=round((time.perf_counter() - t0) * 1000, 2),
             warnings=warnings,
+            presentations_table_available=tables_available,
         )
 
     def _resolve_commercial_safe(
@@ -509,6 +581,7 @@ class PharmaceuticalSearchService:
         commercial_resolution: CommercialResolutionResult | None,
         use_commercial_knowledge: bool,
         presentations_entities: list[DrugPresentationEntity],
+        presentations_table_available: bool = False,
     ) -> DrugCandidateResult:
         score = 0.0
         evidences: list[str] = []
@@ -566,19 +639,26 @@ class PharmaceuticalSearchService:
 
         if entry.is_active_registration:
             score += 12.0
+            if entry.has_status_divergence:
+                score -= 3.0
         else:
             score -= 10.0
             evidences.append(
                 f"Situação do registro na base local: {entry.registration_status}."
             )
+        evidences.extend(entry.data_divergences)
 
         presentations_available = len(pres_results) > 0
         historical_only = presentations_available and all(
             p.is_historical for p in pres_results
         )
-        if not presentations_available:
+        if not presentations_table_available:
             evidences.append(
-                "Nenhuma apresentação complementar cadastrada para este registro; requer conferência humana."
+                "Base complementar de apresentações indisponível neste ambiente; conferência no nível do registro ANVISA."
+            )
+        elif not presentations_available:
+            evidences.append(
+                "Base CMED disponível, mas nenhuma apresentação cadastrada para este registro; requer conferência humana."
             )
         elif historical_only:
             evidences.append(
@@ -611,6 +691,10 @@ class PharmaceuticalSearchService:
             score=round(score, 2),
             classification=classification,
             evidences=evidences,
+            presentations_table_available=presentations_table_available,
+            registration_statuses_all=entry.registration_statuses_all,
+            has_status_divergence=entry.has_status_divergence,
+            data_divergences=list(entry.data_divergences),
             requires_human_review=True,
             is_regulatory_equivalence=False,
             auto_selected=False,
@@ -638,7 +722,7 @@ class PharmaceuticalSearchService:
             return (
                 -5.0,
                 "CANDIDATE_MISSING_INGREDIENT",
-                ["Registro local sem active_ingredient informado."],
+                ["Registro local sem princípio ativo informado na base oficial."],
                 False,
             )
 
@@ -648,7 +732,7 @@ class PharmaceuticalSearchService:
                     100.0,
                     "EXACT_SET",
                     [
-                        f"Conjunto completo de substâncias idêntico: {sorted(cand_parts)}"
+                        f"Princípio ativo idêntico ao solicitado: {', '.join(sorted(cand_parts))}."
                     ],
                     False,
                 )
@@ -669,7 +753,7 @@ class PharmaceuticalSearchService:
                         85.0,
                         "EXACT_WITH_ANVISA_VARIANTS",
                         [
-                            f"Substância exata presente com variantes de sal/hidrato agrupadas pela ANVISA: {extra}"
+                            f"Substância exata presente com variantes de sal ou hidrato agrupadas pela Anvisa ({', '.join(extra)})."
                         ],
                         False,
                     )
@@ -691,7 +775,7 @@ class PharmaceuticalSearchService:
                         65.0,
                         "HYPOTHESIS_ASSOCIATION_MATCH",
                         [
-                            f"Associação compatível considerando hipótese ortográfica ({sorted(query_hyp)}) em {extra_non_variant}; requer revisão."
+                            f"Associação compatível considerando hipótese ortográfica ({', '.join(sorted(query_hyp))}) em {', '.join(extra_non_variant)}."
                         ],
                         False,
                     )
@@ -699,7 +783,7 @@ class PharmaceuticalSearchService:
                     -60.0,
                     "EXTRA_UNREQUESTED_SUBSTANCE",
                     [
-                        f"Registro contém substância(s) adicional(is) não solicitada(s): {extra_non_variant}"
+                        f"Registro contém substância(s) adicional(is) não solicitada(s): {', '.join(extra_non_variant)}."
                     ],
                     True,
                 )
@@ -710,7 +794,9 @@ class PharmaceuticalSearchService:
                 return (
                     -70.0,
                     "PARTIAL_MISSING_ASSOCIATION",
-                    [f"Faltam substâncias da associação solicitada: {missing}"],
+                    [
+                        f"Faltam substâncias da associação solicitada: {', '.join(missing)}."
+                    ],
                     True,
                 )
 
@@ -731,7 +817,7 @@ class PharmaceuticalSearchService:
                     -45.0,
                     "CHEMICAL_VARIANT_DIFFERENCE",
                     [
-                        f"Mesma base porém sal/éster/hidrato distinto ({sorted(query_exact)} vs {sorted(cand_parts)})."
+                        f"Mesma substância base com sal, éster ou hidrato distinto ({', '.join(sorted(query_exact))} vs {', '.join(sorted(cand_parts))})."
                     ],
                     True,
                 )
@@ -740,7 +826,7 @@ class PharmaceuticalSearchService:
                 -150.0,
                 "INCOMPATIBLE_INGREDIENT",
                 [
-                    f"Princípios ativos incompatíveis ({sorted(query_exact)} vs {sorted(cand_parts)})."
+                    f"Princípios ativos incompatíveis ({', '.join(sorted(query_exact))} vs {', '.join(sorted(cand_parts))})."
                 ],
                 True,
             )
@@ -751,7 +837,7 @@ class PharmaceuticalSearchService:
                 55.0,
                 "HYPOTHESIS_MATCH",
                 [
-                    f"Correspondência por hipótese ortográfica/variante (requer revisão): {sorted(hyp_overlap)}"
+                    f"Correspondência por hipótese ortográfica ou variante: {', '.join(sorted(hyp_overlap))}."
                 ],
                 False,
             )
@@ -846,16 +932,16 @@ class PharmaceuticalSearchService:
                 }
                 if commercial_resolution.is_ambiguous:
                     evidences.append(
-                        f"CNPJ {entry.holder_cnpj} resolvido via alias ambíguo '{brand_or_lab}' ({cand.reference_name})."
+                        f"CNPJ {entry.holder_cnpj} associado por apelido comercial ambíguo '{brand_or_lab}' ({cand.reference_name})."
                     )
                     return 12.0, "AMBIGUOUS_ALIAS_CNPJ", evidences
                 if has_official_or_curated:
                     evidences.append(
-                        f"CNPJ {entry.holder_cnpj} confirmado via conhecimento comercial oficial/curado ('{cand.reference_name}')."
+                        f"CNPJ {entry.holder_cnpj} confirmado em cadastro comercial oficial ou curado ('{cand.reference_name}')."
                     )
                     return 25.0, "OFFICIAL_OR_CURATED_CNPJ", evidences
                 evidences.append(
-                    f"CNPJ {entry.holder_cnpj} resolvido via dicionário legado UNVERIFIED ('{cand.reference_name}')."
+                    f"CNPJ {entry.holder_cnpj} associado via dicionário legado pendente de verificação ('{cand.reference_name}')."
                 )
                 return 16.0, "LEGACY_UNVERIFIED_ALIAS_CNPJ", evidences
 
@@ -957,6 +1043,8 @@ class PharmaceuticalSearchService:
             score_adjustment=round(delta, 2),
             comparison=cmp_res,
             evidences=evidences,
+            source_version=entity.source_version,
+            absent_from_latest_source=entity.absent_from_latest_source,
         )
 
     @staticmethod

@@ -19,10 +19,12 @@ from src.core.errors.domain_errors import (
 )
 from src.core.models.conferences import (
     BrandDivergenceStatus,
+    ConferenceDomain,
     ConferenceStatus,
     DecisionEventAction,
     DecisionOrigin,
     DecisionSource,
+    ItemDomain,
     ItemReviewStatus,
     ItemSearchStatus,
     SanitaryDecisionType,
@@ -68,6 +70,9 @@ class DecisionPayload:
     official_verified: bool = False
     confirm_in_operational_memory: bool = False
     operational_memory_evidence: Optional[str] = None
+    presentation_registration_number: Optional[str] = None
+    presentation_id: Optional[str] = None
+    presentation_description: Optional[str] = None
 
 
 class ConferenceService:
@@ -83,17 +88,43 @@ class ConferenceService:
         file_bytes: bytes,
         filename: str,
         name: Optional[str] = None,
+        conference_domain: Optional[str] = None,
     ) -> dict:
         parsed = parse_proposal_excel(file_bytes)
         devices_meta = self.__devices_repo.get_metadata("medical_devices")
         conference_id = str(uuid4())
         clean_name = (name or "").strip() or filename.rsplit(".", maxsplit=1)[0]
+        raw_domain = (
+            (conference_domain or ConferenceDomain.MEDICAL_DEVICES.value)
+            .strip()
+            .upper()
+        )
+        try:
+            resolved_domain = ConferenceDomain(raw_domain).value
+        except ValueError as exc:
+            raise BadRequestDomainError(
+                f"Domínio de conferência inválido: {conference_domain}."
+            ) from exc
+
+        interpreter = None
+        if resolved_domain != ConferenceDomain.MEDICAL_DEVICES.value:
+            from src.services.conference_domain_service import suggest_item_domain
+            from src.services.pharmaceutical_interpreter_service import (
+                PharmaceuticalInterpreterService,
+            )
+            from src.services.pharmaceutical_vocabulary_service import (
+                PharmaceuticalVocabularyService,
+            )
+
+            vocab = PharmaceuticalVocabularyService.from_session(self.__session)
+            interpreter = PharmaceuticalInterpreterService(vocab)
 
         conference = ConferenceEntity(
             id=conference_id,
             name=clean_name,
             source_filename=filename,
             source_system=parsed.source_system,
+            conference_domain=resolved_domain,
             status=ConferenceStatus.IMPORTED.value,
             total_items=parsed.total_items,
             quoted_items=parsed.quoted_items,
@@ -108,6 +139,16 @@ class ConferenceService:
 
         item_entities: list[ConferenceItemEntity] = []
         for item in parsed.items:
+            if interpreter is not None:
+                from src.services.conference_domain_service import suggest_item_domain
+
+                sug_domain = suggest_item_domain(
+                    description=item.description,
+                    conference_domain=resolved_domain,
+                    interpreter=interpreter,
+                )
+            else:
+                sug_domain = ItemDomain.MEDICAL_DEVICE.value
             item_entities.append(
                 ConferenceItemEntity(
                     id=str(uuid4()),
@@ -125,6 +166,9 @@ class ConferenceService:
                     is_quoted=item.is_quoted,
                     has_incomplete_data=item.has_incomplete_data,
                     selected_for_search=item.is_quoted,
+                    item_domain=sug_domain,
+                    suggested_domain=sug_domain,
+                    domain_manually_set=False,
                     search_status=ItemSearchStatus.AWAITING_SEARCH.value,
                     candidate_count=0,
                     review_status=ItemReviewStatus.AWAITING_REVIEW.value,
@@ -136,6 +180,53 @@ class ConferenceService:
 
         self.__repo.create_conference(conference, item_entities)
         return self.get_conference(conference_id)
+
+    def update_item_domain(
+        self,
+        conference_id: str,
+        item_id: str,
+        *,
+        item_domain: str,
+        notes: Optional[str] = None,
+    ) -> dict:
+        try:
+            target = ItemDomain(item_domain.strip().upper())
+        except ValueError as exc:
+            raise BadRequestDomainError(
+                f"Domínio de item inválido: {item_domain}."
+            ) from exc
+
+        conference = self.__require_conference(conference_id)
+        item = self.__require_item(conference_id, item_id)
+        now = datetime.now(timezone.utc)
+        self._snapshot_existing_decision_if_needed(
+            item=item,
+            conference_base_updated_at=conference.last_base_updated_at,
+            fallback_now=now,
+        )
+        previous_domain = item.item_domain or conference.conference_domain
+        item.item_domain = target.value
+        item.domain_manually_set = True
+        item.updated_at = now
+        chosen_candidate = (
+            self.__repo.get_candidate(item.id, item.selected_candidate_id)
+            if item.selected_candidate_id
+            else None
+        )
+        self._record_decision_event(
+            item=item,
+            action_type=DecisionEventAction.CHANGE_ITEM_DOMAIN.value,
+            chosen_candidate=chosen_candidate,
+            conference_base_updated_at=conference.last_base_updated_at,
+            now=now,
+            external_metadata={
+                "previous_domain": previous_domain,
+                "new_domain": target.value,
+                "reason": (notes or "").strip() or None,
+            },
+        )
+        self.__session.commit()
+        return self.serialize_item(item)
 
     def list_conferences(self) -> list[dict]:
         conferences = self.__repo.list_conferences()
@@ -675,6 +766,49 @@ class ConferenceService:
             )
             item.decision_source = DecisionSource.CANDIDATE_SELECTION.value
             item.manual_unverified = False
+            pres_reg = normalize_digits(payload.presentation_registration_number)
+            pres_id = self._clean_optional_text(payload.presentation_id)
+            if pres_reg and candidate.registration_number:
+                if (
+                    len(pres_reg) == 13
+                    and pres_reg[:9] != candidate.registration_number[:9]
+                ):
+                    raise InvalidDecisionError(
+                        "A apresentação informada não pertence ao registro ANVISA selecionado."
+                    )
+            if pres_id:
+                from src.repositories.drug_presentations_repository import (
+                    DrugPresentationsRepository,
+                )
+
+                pres_repo = DrugPresentationsRepository(self.__session)
+                if pres_repo.tables_available():
+                    pres_entity = pres_repo.get_by_id(pres_id)
+                    if not pres_entity:
+                        raise InvalidDecisionError(
+                            "Identificador de apresentação CMED não localizado para o registro selecionado."
+                        )
+                    owner_base = (
+                        pres_entity.drug_registration_number
+                        or (pres_entity.presentation_registration_number or "")[:9]
+                    )
+                    if owner_base != candidate.registration_number[:9]:
+                        raise InvalidDecisionError(
+                            "A apresentação informada não pertence ao registro ANVISA selecionado."
+                        )
+                    if (
+                        pres_reg
+                        and pres_entity.presentation_registration_number
+                        and pres_reg != pres_entity.presentation_registration_number
+                    ):
+                        raise InvalidDecisionError(
+                            "Número de apresentação diverge do registro CMED vinculado."
+                        )
+            item.selected_presentation_registration_number = pres_reg or None
+            item.selected_presentation_id = pres_id
+            item.selected_presentation_description = self._clean_optional_text(
+                payload.presentation_description
+            )
             return candidate
 
         reg_digits = normalize_digits(payload.registration_number)
@@ -687,6 +821,16 @@ class ConferenceService:
         item.selected_candidate_id = None
         item.selected_registration_number = reg_digits
         item.decision_source = DecisionSource.MANUAL_ENTRY.value
+        pres_reg = normalize_digits(payload.presentation_registration_number)
+        item.selected_presentation_registration_number = pres_reg or (
+            reg_digits if len(reg_digits) == 13 else None
+        )
+        item.selected_presentation_id = self._clean_optional_text(
+            payload.presentation_id
+        )
+        item.selected_presentation_description = self._clean_optional_text(
+            payload.presentation_description
+        )
 
         if lookup_result.found and not lookup_result.is_ambiguous:
             meta = lookup_result.metadata or {}
@@ -734,6 +878,9 @@ class ConferenceService:
         item.selected_manufacturer_name = None
         item.selected_model = None
         item.selected_validity = None
+        item.selected_presentation_registration_number = None
+        item.selected_presentation_id = None
+        item.selected_presentation_description = None
         item.selected_snapshot_json = None
 
     def _current_base_source_updated_at(
@@ -1090,6 +1237,8 @@ class ConferenceService:
             "name": c.name,
             "source_filename": c.source_filename,
             "source_system": c.source_system,
+            "conference_domain": c.conference_domain
+            or ConferenceDomain.MEDICAL_DEVICES.value,
             "status": c.status,
             "total_items": c.total_items,
             "quoted_items": c.quoted_items,
@@ -1123,6 +1272,9 @@ class ConferenceService:
             "is_quoted": item.is_quoted,
             "has_incomplete_data": item.has_incomplete_data,
             "selected_for_search": item.selected_for_search,
+            "item_domain": item.item_domain,
+            "suggested_domain": item.suggested_domain,
+            "domain_manually_set": item.domain_manually_set,
             "search_status": item.search_status,
             "search_terms_used": item.search_terms_used,
             "search_error": item.search_error,
@@ -1142,6 +1294,9 @@ class ConferenceService:
             "selected_manufacturer_name": item.selected_manufacturer_name,
             "selected_model": item.selected_model,
             "selected_validity": item.selected_validity,
+            "selected_presentation_registration_number": item.selected_presentation_registration_number,
+            "selected_presentation_id": item.selected_presentation_id,
+            "selected_presentation_description": item.selected_presentation_description,
             "manual_unverified": item.manual_unverified,
             "normative_act": item.normative_act,
             "normative_article": item.normative_article,

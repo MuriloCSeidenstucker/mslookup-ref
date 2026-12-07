@@ -10,6 +10,7 @@ import {
   ChevronDown,
   ChevronUp,
   ClipboardList,
+  Download,
   FileCheck2,
   Flag,
   ListChecks,
@@ -20,6 +21,7 @@ import {
 } from "lucide-react";
 import {
   clearItemDecision,
+  exportConferenceExcel,
   getConference,
   getConferenceItem,
   getConferenceProgress,
@@ -30,6 +32,7 @@ import {
   researchConferenceItem,
   saveItemDecision,
   startConferenceSearch,
+  updateItemDomain,
 } from "../api/conferences";
 import { getConferenceItemOperationalReferences } from "../api/operationalMemory";
 import type {
@@ -40,6 +43,8 @@ import type {
   ConferenceItemOperationalReferencesResponse,
   ConferenceProgress,
   ItemDecisionRequest,
+  ItemDomain,
+  PresentationMatchDetail,
   ResearchItemRequest,
   SanitaryDecisionType,
 } from "../api/types";
@@ -49,6 +54,7 @@ import {
   extractEditableSearchDefaults,
 } from "../components/ComplementarySearchBox";
 import { ContextualCommercialModal } from "../components/ContextualCommercialModal";
+import { GroupedDrugCandidatesList } from "../components/GroupedDrugCandidatesList";
 import { ItemListModal, type ItemListFilterKey } from "../components/ItemListModal";
 import {
   ManualDecisionModal,
@@ -70,6 +76,12 @@ const FILTER_LABELS: Record<ItemListFilterKey, string> = {
   quoted: "Apenas cotados",
   pending_revision: "Pendente de revisão",
   incomplete: "Dados incompletos",
+};
+
+const ITEM_DOMAIN_LABELS: Record<ItemDomain, string> = {
+  MEDICATION: "Medicamento",
+  MEDICAL_DEVICE: "Dispositivo médico",
+  INDETERMINATE: "Domínio indeterminado",
 };
 
 function matchesListFilter(item: ConferenceItem, filterKey: ItemListFilterKey): boolean {
@@ -103,6 +115,7 @@ export function ConferenceWorkspacePage() {
   const [showSecondaryDetails, setShowSecondaryDetails] = useState(false);
   const [jumpNumberInput, setJumpNumberInput] = useState("");
   const [jumpError, setJumpError] = useState<string | null>(null);
+  const [exportingExcel, setExportingExcel] = useState(false);
 
   const [loadingPage, setLoadingPage] = useState(true);
   const [loadingCandidates, setLoadingCandidates] = useState(false);
@@ -194,7 +207,12 @@ export function ConferenceWorkspacePage() {
         setOrderedItems((prev) =>
           prev.map((row) => (row.id === detail.id ? detail : row)),
         );
-        await loadCandidatesForItem(confId, itemId, 5, false);
+        await loadCandidatesForItem(
+          confId,
+          itemId,
+          detail.item_domain === "MEDICATION" ? 50 : 5,
+          false,
+        );
       } catch (err) {
         if (selectionEpochRef.current !== epoch) return;
         setPageError(
@@ -250,7 +268,12 @@ export function ConferenceWorkspacePage() {
         return;
       }
       setCurrentItem(detail);
-      await loadCandidatesForItem(conferenceId, target.id, 5, false);
+      await loadCandidatesForItem(
+        conferenceId,
+        target.id,
+        detail.item_domain === "MEDICATION" ? 50 : 5,
+        false,
+      );
     } catch (err) {
       setPageError(
         err instanceof Error ? err.message : "Erro ao carregar a conferência.",
@@ -312,7 +335,12 @@ export function ConferenceWorkspacePage() {
             setOrderedItems((prev) =>
               prev.map((row) => (row.id === refreshed.id ? refreshed : row)),
             );
-            await loadCandidatesForItem(conferenceId, refreshed.id, 5, false);
+            await loadCandidatesForItem(
+              conferenceId,
+              refreshed.id,
+              refreshed.item_domain === "MEDICATION" ? 50 : 5,
+              false,
+            );
           }
         }
 
@@ -322,7 +350,12 @@ export function ConferenceWorkspacePage() {
           if (activeItem) {
             const refreshed = await getConferenceItem(conferenceId, activeItem.id);
             setCurrentItem(refreshed);
-            await loadCandidatesForItem(conferenceId, refreshed.id, 5, false);
+            await loadCandidatesForItem(
+              conferenceId,
+              refreshed.id,
+              refreshed.item_domain === "MEDICATION" ? 50 : 5,
+              false,
+            );
           }
         }
       } catch {
@@ -379,6 +412,7 @@ export function ConferenceWorkspacePage() {
   async function handleSaveCandidateDecision(
     candidate: Candidate,
     decisionType: "REGISTERED" | "NOTIFIED" | "NUMBER_PROVIDED",
+    presentation?: PresentationMatchDetail,
   ) {
     if (!conferenceId || !currentItem || savingRef.current) return;
     savingRef.current = true;
@@ -390,11 +424,18 @@ export function ConferenceWorkspacePage() {
         decision_type: decisionType,
         candidate_id: candidate.id,
         model: candidate.models[0] || null,
+        presentation_registration_number:
+          presentation?.presentation_registration_number || null,
+        presentation_id: presentation?.presentation_id || null,
+        presentation_description: presentation?.original_description || null,
         official_verified: false,
       });
       await refreshProgressAndSyncItem(updated);
+      const presSuffix = updated.selected_presentation_registration_number
+        ? ` (apres. ${updated.selected_presentation_registration_number})`
+        : "";
       setActionNotice(
-        `Seleção salva para o Item ${updated.item_number}: ${updated.selected_registration_number}.`,
+        `Decisão gravada para o Item ${updated.item_number}: registro ${updated.selected_registration_number}${presSuffix} incluído para exportação.`,
       );
     } catch (err) {
       setSaveError(
@@ -408,18 +449,56 @@ export function ConferenceWorkspacePage() {
     }
   }
 
-  async function handleToggleCandidateSelect(candidate: Candidate) {
+  async function handleToggleCandidateSelect(
+    candidate: Candidate,
+    presentation?: PresentationMatchDetail,
+  ) {
     if (!conferenceId || !currentItem || savingRef.current) return;
-    if (isCandidateSelected(candidate)) {
+    const samePresSelected =
+      presentation &&
+      isCandidateSelected(candidate) &&
+      currentItem.selected_presentation_registration_number ===
+        presentation.presentation_registration_number;
+    if ((!presentation && isCandidateSelected(candidate)) || samePresSelected) {
       await handleClearDecision();
       return;
     }
     const existingType = currentItem.decision_type;
+    const fallbackType =
+      candidate.candidate_domain === "MEDICATION" ? "REGISTERED" : "NUMBER_PROVIDED";
     const targetType: "REGISTERED" | "NOTIFIED" | "NUMBER_PROVIDED" =
       existingType === "REGISTERED" || existingType === "NOTIFIED"
         ? existingType
-        : "NUMBER_PROVIDED";
-    await handleSaveCandidateDecision(candidate, targetType);
+        : fallbackType;
+    await handleSaveCandidateDecision(candidate, targetType, presentation);
+  }
+
+  async function handleChangeItemDomain(nextDomain: ItemDomain) {
+    if (!conferenceId || !currentItem || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    setSaveError(null);
+    setActionNotice(null);
+    try {
+      const updated = await updateItemDomain(
+        conferenceId,
+        currentItem.id,
+        nextDomain,
+      );
+      await refreshProgressAndSyncItem(updated);
+      setActionNotice(
+        `Domínio do Item ${updated.item_number} atualizado para ${
+          ITEM_DOMAIN_LABELS[nextDomain] || nextDomain
+        }. Execute a pesquisa para atualizar os candidatos.`,
+      );
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : "Falha ao atualizar domínio do item.",
+      );
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
   }
 
   async function handleSaveManualDecision(payload: ItemDecisionRequest) {
@@ -514,7 +593,12 @@ export function ConferenceWorkspacePage() {
     try {
       const updated = await researchConferenceItem(conferenceId, currentItem.id, payload);
       await refreshProgressAndSyncItem(updated);
-      await loadCandidatesForItem(conferenceId, currentItem.id, 5, false);
+      await loadCandidatesForItem(
+        conferenceId,
+        currentItem.id,
+        updated.item_domain === "MEDICATION" ? 50 : 5,
+        false,
+      );
       setActionNotice("Pesquisa complementar concluída.");
     } catch (err) {
       setPageError(
@@ -522,6 +606,32 @@ export function ConferenceWorkspacePage() {
       );
     } finally {
       setResearching(false);
+    }
+  }
+
+  async function handleQuickExportExcel() {
+    if (!conferenceId || exportingExcel) return;
+    setExportingExcel(true);
+    setPageError(null);
+    try {
+      const { blob, filename } = await exportConferenceExcel(conferenceId, {
+        conferenceName: conference?.name,
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      setActionNotice(`Planilha "${filename}" exportada com as decisões salvas até o momento.`);
+    } catch (err) {
+      setPageError(
+        err instanceof Error ? err.message : "Erro ao exportar planilha Excel.",
+      );
+    } finally {
+      setExportingExcel(false);
     }
   }
 
@@ -599,6 +709,7 @@ export function ConferenceWorkspacePage() {
     summary && summary.quoted_items > 0
       ? summary.quoted_decided
       : orderedItems.filter((i) => i.decision_type !== "PENDING").length;
+  const pendingCount = Math.max(0, totalDenominator - decidedNumerator);
   const completionPct =
     totalDenominator > 0 ? Math.round((decidedNumerator / totalDenominator) * 100) : 0;
 
@@ -656,14 +767,14 @@ export function ConferenceWorkspacePage() {
             <strong className="text-on-surface">{decidedNumerator}</strong>
             <span>de {totalDenominator}</span>
             <span className="hidden sm:inline">
-              {summary && summary.quoted_items > 0 ? "cotados concluídos" : "concluídos"}
+              ({completionPct}% • {pendingCount} {pendingCount === 1 ? "pendente" : "pendentes"})
             </span>
-            <span className="font-semibold text-primary">({completionPct}%)</span>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
+              aria-label="Ver lista de itens"
               onClick={() => {
                 setItemListInitialFilter(activeNavFilter);
                 setItemListOpen(true);
@@ -671,16 +782,31 @@ export function ConferenceWorkspacePage() {
               className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-on-surface-variant transition-colors hover:bg-surface-low hover:text-on-surface"
             >
               <ClipboardList className="h-4 w-4" />
-              <span>Ver lista de itens</span>
+              <span className="hidden md:inline">Lista de itens</span>
             </button>
 
             <Link
               to={`/conferences/${conferenceId}/review`}
+              aria-label="Revisão e exportação"
               className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant bg-surface-lowest px-2.5 py-1.5 text-[13px] font-medium text-on-surface hover:bg-surface-low"
             >
               <FileCheck2 className="h-4 w-4 text-primary" />
-              <span className="hidden sm:inline">Revisão e exportação</span>
+              <span className="hidden sm:inline">Revisão</span>
             </Link>
+
+            <button
+              type="button"
+              data-testid="quick-export-excel-btn"
+              disabled={exportingExcel || !conferenceId}
+              onClick={handleQuickExportExcel}
+              title="Baixar planilha Excel com os registros já preenchidos no MSLookup"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-[13px] font-semibold text-white transition-colors hover:bg-primary-container disabled:opacity-50"
+            >
+              <Download className="h-4 w-4" />
+              <span>
+                {exportingExcel ? "Exportando..." : "Exportar planilha Excel"}
+              </span>
+            </button>
           </div>
         </div>
       </header>
@@ -797,6 +923,15 @@ export function ConferenceWorkspacePage() {
           </div>
         ) : (
           <div className="space-y-6">
+            <div
+              data-testid="conference-guidance-line"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-outline-variant/60 bg-surface-lowest px-3.5 py-2 text-[12px] text-on-surface-variant"
+            >
+              <span>
+                Ao clicar em <strong className="text-on-surface">Selecionar registro</strong>, o MSLookup grava a escolha diretamente neste item para inclusão em <strong className="text-on-surface">Exportar planilha Excel</strong> (não é necessário concluir todos os itens para exportar).
+              </span>
+            </div>
+
             <nav
               aria-label="Navegação entre itens"
               className="space-y-2 rounded-xl border border-outline-variant bg-surface-lowest px-4 py-3 text-[13px] text-on-surface-variant shadow-xs"
@@ -929,6 +1064,26 @@ export function ConferenceWorkspacePage() {
                         {REVIEW_STATUS_LABELS.PENDING_REVISION}
                       </span>
                     )}
+
+                    {(currentItem.item_domain ||
+                      conference?.conference_domain === "MIXED" ||
+                      conference?.conference_domain === "MEDICATIONS") && (
+                      <select
+                        aria-label="Domínio do item"
+                        disabled={saving}
+                        value={
+                          (currentItem.item_domain as ItemDomain) || "MEDICAL_DEVICE"
+                        }
+                        onChange={(e) =>
+                          handleChangeItemDomain(e.target.value as ItemDomain)
+                        }
+                        className="rounded border border-outline-variant bg-surface-low px-2 py-0.5 text-[11px] font-medium text-on-surface focus:border-primary focus:outline-none"
+                      >
+                        <option value="MEDICAL_DEVICE">Dispositivo médico</option>
+                        <option value="MEDICATION">Medicamento</option>
+                        <option value="INDETERMINATE">Indeterminado</option>
+                      </select>
+                    )}
                   </div>
 
                   <button
@@ -941,6 +1096,35 @@ export function ConferenceWorkspacePage() {
                     <span>Marcar para revisão</span>
                   </button>
                 </div>
+
+                {currentItem.item_domain === "INDETERMINATE" && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-[12px] text-amber-950">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                      <span>
+                        Domínio indeterminado: selecione manualmente Medicamento ou Dispositivo médico antes de pesquisar.
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => handleChangeItemDomain("MEDICATION")}
+                        className="rounded-md bg-primary px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-primary-container disabled:opacity-50"
+                      >
+                        Definir como Medicamento
+                      </button>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => handleChangeItemDomain("MEDICAL_DEVICE")}
+                        className="rounded-md border border-outline-variant bg-surface-lowest px-2.5 py-1 text-[11px] font-semibold text-on-surface hover:bg-surface-low disabled:opacity-50"
+                      >
+                        Definir como Dispositivo médico
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {currentItem.base_change_alert && (
                   <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-[12px] text-amber-950">
@@ -1089,6 +1273,22 @@ export function ConferenceWorkspacePage() {
                     <p className="font-mono-tabular text-[13px] text-on-surface">
                       {currentItem.export_preview_text}
                     </p>
+                    {currentItem.selected_registration_number && (
+                      <p className="text-[12px] text-on-surface-variant">
+                        Registro-base gravado para exportação:{" "}
+                        <strong className="font-mono-tabular text-on-surface">
+                          {currentItem.selected_registration_number}
+                        </strong>
+                        {currentItem.selected_presentation_registration_number
+                          ? ` • Apresentação CMED selecionada (13 dígitos): ${currentItem.selected_presentation_registration_number}`
+                          : ""}
+                      </p>
+                    )}
+                    {currentItem.selected_presentation_description && (
+                      <p className="text-[11px] text-on-surface-variant">
+                        Descrição da apresentação: {currentItem.selected_presentation_description}
+                      </p>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -1142,9 +1342,10 @@ export function ConferenceWorkspacePage() {
               </div>
 
               <ComplementarySearchBox
-                key={`${currentItem.id}-${currentItem.search_terms_used || ""}`}
+                key={`${currentItem.id}-${currentItem.item_domain || ""}-${currentItem.search_terms_used || ""}`}
                 initialQuery={searchDefaults.query}
                 initialBrand={searchDefaults.brand}
+                itemDomain={currentItem.item_domain}
                 searchTermsUsed={currentItem.search_terms_used}
                 loading={researching}
                 onSearch={handleComplementaryResearch}
@@ -1156,29 +1357,65 @@ export function ConferenceWorkspacePage() {
                 </div>
               ) : candidates.length > 0 ? (
                 <div className="space-y-3">
-                  {candidates.map((cand) => {
-                    const isSelected = isCandidateSelected(cand);
-                    const defaultDecisionType:
-                      | "REGISTERED"
-                      | "NOTIFIED"
-                      | "NUMBER_PROVIDED" =
-                      isSelected &&
-                      (currentItem.decision_type === "REGISTERED" ||
-                        currentItem.decision_type === "NOTIFIED")
-                        ? currentItem.decision_type
-                        : "NUMBER_PROVIDED";
-                    return (
-                      <CandidateCard
-                        key={cand.id}
-                        candidate={cand}
-                        isSelected={isSelected}
-                        saving={saving}
-                        defaultDecisionType={defaultDecisionType}
-                        onToggleSelect={handleToggleCandidateSelect}
-                        onSaveWithFraming={handleSaveCandidateDecision}
-                      />
-                    );
-                  })}
+                  {candidates.some((cand) => cand.candidate_domain === "MEDICATION") ? (
+                    <GroupedDrugCandidatesList
+                      candidates={candidates}
+                      brandOrLab={searchDefaults.brand || currentItem.offered_brand}
+                      renderCandidate={(cand) => {
+                        const isSelected = isCandidateSelected(cand);
+                        const defaultDecisionType:
+                          | "REGISTERED"
+                          | "NOTIFIED"
+                          | "NUMBER_PROVIDED" =
+                          isSelected &&
+                          (currentItem.decision_type === "REGISTERED" ||
+                            currentItem.decision_type === "NOTIFIED")
+                            ? currentItem.decision_type
+                            : "REGISTERED";
+                        return (
+                          <CandidateCard
+                            key={cand.id}
+                            candidate={cand}
+                            isSelected={isSelected}
+                            selectedPresentationReg={
+                              currentItem.selected_presentation_registration_number
+                            }
+                            saving={saving}
+                            defaultDecisionType={defaultDecisionType}
+                            onToggleSelect={handleToggleCandidateSelect}
+                            onSaveWithFraming={handleSaveCandidateDecision}
+                          />
+                        );
+                      }}
+                    />
+                  ) : (
+                    candidates.map((cand) => {
+                      const isSelected = isCandidateSelected(cand);
+                      const defaultDecisionType:
+                        | "REGISTERED"
+                        | "NOTIFIED"
+                        | "NUMBER_PROVIDED" =
+                        isSelected &&
+                        (currentItem.decision_type === "REGISTERED" ||
+                          currentItem.decision_type === "NOTIFIED")
+                          ? currentItem.decision_type
+                          : "NUMBER_PROVIDED";
+                      return (
+                        <CandidateCard
+                          key={cand.id}
+                          candidate={cand}
+                          isSelected={isSelected}
+                          selectedPresentationReg={
+                            currentItem.selected_presentation_registration_number
+                          }
+                          saving={saving}
+                          defaultDecisionType={defaultDecisionType}
+                          onToggleSelect={handleToggleCandidateSelect}
+                          onSaveWithFraming={handleSaveCandidateDecision}
+                        />
+                      );
+                    })
+                  )}
 
                   {candidates.length < storedCandidates && (
                     <div className="flex justify-center pt-1">

@@ -2,6 +2,7 @@ import csv
 import hashlib
 import json
 from dataclasses import asdict
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Iterable
@@ -293,13 +294,29 @@ class DrugPresentationIngestionService:
         if ensure_tables:
             ensure_drug_presentation_tables(self.__session.connection().engine)
 
-        known_drug_regs = {
-            reg
-            for (reg,) in self.__session.execute(
-                select(DrugEntity.registration_number).distinct()
-            ).all()
-            if reg
-        }
+        source_sha256 = hashlib.sha256(csv_path.read_bytes()).hexdigest()
+        source_mtime = datetime.fromtimestamp(
+            csv_path.stat().st_mtime, tz=timezone.utc
+        ).isoformat()
+
+        drug_rows = self.__session.execute(
+            select(
+                DrugEntity.registration_number,
+                DrugEntity.registration_holder,
+            )
+        ).all()
+        known_drug_holders: dict[str, set[str]] = {}
+        for reg_num, holder_str in drug_rows:
+            if not reg_num:
+                continue
+            bucket = known_drug_holders.setdefault(reg_num, set())
+            if holder_str and " - " in holder_str:
+                digits = "".join(
+                    ch for ch in holder_str.split(" - ", 1)[0] if ch.isdigit()
+                )
+                if len(digits) == 14:
+                    bucket.add(digits)
+        known_drug_regs = set(known_drug_holders.keys())
 
         with csv_path.open("r", encoding="utf-8-sig", newline="") as handle:
             reader = csv.reader(handle, delimiter=";")
@@ -318,6 +335,8 @@ class DrugPresentationIngestionService:
             matched_regs = 0
             unmatched_valid_regs = 0
             invalid_or_missing_regs = 0
+            holder_divergences = 0
+            seen_keys: set[str] = set()
             buffer: list[dict[str, object]] = []
 
             try:
@@ -334,6 +353,17 @@ class DrugPresentationIngestionService:
                         source_version=source_version,
                         known_drug_regs=known_drug_regs,
                     )
+                    seen_keys.add(str(item["presentation_key"]))
+                    reg_key = item.get("drug_registration_number")
+                    cmed_cnpj = item.get("holder_cnpj")
+                    if (
+                        isinstance(reg_key, str)
+                        and isinstance(cmed_cnpj, str)
+                        and reg_key in known_drug_holders
+                        and known_drug_holders[reg_key]
+                        and cmed_cnpj not in known_drug_holders[reg_key]
+                    ):
+                        holder_divergences += 1
                     if reg_state == "MATCHED":
                         matched_regs += 1
                     elif reg_state == "UNMATCHED_VALID":
@@ -352,20 +382,35 @@ class DrugPresentationIngestionService:
                     total_inserted += ins
                     total_updated += upd
 
+                absent_count = self.__repo.mark_absent_for_origin(
+                    source_origin="CMED_ANVISA_CSV",
+                    seen_keys=seen_keys,
+                    source_version=source_version,
+                )
+
                 self.__repo.record_ingestion_run(
                     source_origin="CMED_ANVISA_CSV",
                     source_version=source_version,
+                    source_sha256=source_sha256,
+                    source_date=source_mtime,
                     total_rows_read=total_read,
                     rows_inserted=total_inserted,
                     rows_updated=total_updated,
+                    rows_absent_from_source=absent_count,
                     matched_registrations=matched_regs,
                     invalid_or_missing_registrations=invalid_or_missing_regs,
+                    holder_divergences=holder_divergences,
                     notes=(
                         f"unmatched_valid_registrations={unmatched_valid_regs}; "
                         "preserva identificadores de 9 e 13 dígitos sem inferência."
                     ),
                 )
                 self.__session.commit()
+                from src.services.pharmaceutical_search_service import (
+                    invalidate_drug_search_index,
+                )
+
+                invalidate_drug_search_index(self.__session.connection().engine)
             except Exception:
                 self.__session.rollback()
                 raise
@@ -373,12 +418,16 @@ class DrugPresentationIngestionService:
         return {
             "source_origin": "CMED_ANVISA_CSV",
             "source_version": source_version,
+            "source_sha256": source_sha256,
+            "source_date": source_mtime,
             "total_rows_read": total_read,
             "rows_inserted": total_inserted,
             "rows_updated": total_updated,
+            "rows_absent_from_source": absent_count,
             "matched_registrations": matched_regs,
             "unmatched_valid_registrations": unmatched_valid_regs,
             "invalid_or_missing_registrations": invalid_or_missing_regs,
+            "holder_divergences": holder_divergences,
         }
 
     def ingest_legacy_pdf_json(

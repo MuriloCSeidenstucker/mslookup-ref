@@ -20,6 +20,7 @@ from src.api.conference_schemas import (
     StartSearchRequestSchema,
     StartSearchResponseSchema,
     UpdateConferenceRequestSchema,
+    UpdateItemDomainRequestSchema,
     UpdateSearchSelectionRequestSchema,
     UpdateSearchSelectionResponseSchema,
 )
@@ -66,12 +67,14 @@ async def import_conference_excel(
     service: ConferenceServiceDep,
     file: UploadFile = File(...),
     name: Optional[str] = Form(None),
+    conference_domain: Optional[str] = Form("MEDICAL_DEVICES"),
 ):
     content = await file.read()
     return service.import_proposal(
         file_bytes=content,
         filename=file.filename or "proposta.xlsx",
         name=name,
+        conference_domain=conference_domain,
     )
 
 
@@ -227,6 +230,25 @@ def research_conference_item(
         manufacturer=req.manufacturer,
         brand=req.brand,
         model=req.model,
+        search_domain=req.search_domain,
+    )
+
+
+@conferences_router.patch(
+    "/{conference_id}/items/{item_id}/domain",
+    response_model=ConferenceItemSchema,
+)
+def update_conference_item_domain(
+    conference_id: str,
+    item_id: str,
+    payload: UpdateItemDomainRequestSchema,
+    service: ConferenceServiceDep,
+):
+    return service.update_item_domain(
+        conference_id,
+        item_id,
+        item_domain=payload.item_domain,
+        notes=payload.notes,
     )
 
 
@@ -259,6 +281,9 @@ def set_conference_item_decision(
             official_verified=payload.official_verified,
             confirm_in_operational_memory=payload.confirm_in_operational_memory,
             operational_memory_evidence=payload.operational_memory_evidence,
+            presentation_registration_number=payload.presentation_registration_number,
+            presentation_id=payload.presentation_id,
+            presentation_description=payload.presentation_description,
         ),
     )
 

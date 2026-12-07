@@ -1,5 +1,9 @@
 export type ConferenceStatus = "IMPORTED" | "SEARCHING" | "IN_REVIEW" | "COMPLETED";
 
+export type ConferenceDomain = "MEDICAL_DEVICES" | "MEDICATIONS" | "MIXED";
+
+export type ItemDomain = "MEDICAL_DEVICE" | "MEDICATION" | "INDETERMINATE";
+
 export type ItemSearchStatus =
   | "AWAITING_SEARCH"
   | "SEARCHING"
@@ -49,6 +53,7 @@ export interface Conference {
   name: string;
   source_filename: string;
   source_system: string;
+  conference_domain?: ConferenceDomain | string | null;
   status: ConferenceStatus | string;
   total_items: number;
   quoted_items: number;
@@ -77,10 +82,99 @@ export interface DeviceManufacturer {
   manufacturer_country: string | null;
 }
 
+export interface PresentationAttributeDiff {
+  attribute: string;
+  candidate_value: string | null;
+  query_value: string | null;
+  reason: string;
+}
+
+export interface PresentationMatchDetail {
+  presentation_id: string | null;
+  presentation_registration_number: string | null;
+  ggrem_code: string | null;
+  original_description: string;
+  source_origin: string;
+  source_version: string;
+  is_historical: boolean;
+  commercialization_status: string | null;
+  absent_from_latest_source: boolean;
+  compatibility_status: string;
+  compatibility_label: string;
+  compatible_attributes: PresentationAttributeDiff[];
+  incompatible_attributes: PresentationAttributeDiff[];
+  ambiguous_attributes: PresentationAttributeDiff[];
+  unknown_attributes: PresentationAttributeDiff[];
+  requested_unverified_attributes?: PresentationAttributeDiff[];
+  unrequested_candidate_attributes?: PresentationAttributeDiff[];
+  not_applicable_attributes?: PresentationAttributeDiff[];
+  extracted_summary: Record<string, string>;
+  evidences: string[];
+}
+
+export interface DrugIngredientHypothesisDetail {
+  matched_text: string;
+  suggested_substance: string;
+  evidence: string;
+}
+
+export interface DrugQueryExtractedDetail {
+  active_ingredients: string[];
+  ingredient_hypotheses: DrugIngredientHypothesisDetail[];
+  concentrations: string[];
+  pharmaceutical_form: string | null;
+  administration_route: string | null;
+  volume_per_container?: string | null;
+  container_type?: string | null;
+  release_type?: string | null;
+  unknown_attributes: string[];
+  raw_unknown_attributes?: string[];
+  ambiguities: string[];
+  is_medication_likely?: boolean;
+}
+
+export interface DrugCandidateExtraDetails {
+  domain: string;
+  classification: string;
+  classification_label: string;
+  ingredient_match_status: string;
+  commercial_match_status: string;
+  commercial_match_label?: string | null;
+  commercial_group?: string | null;
+  commercial_evidence: string[];
+  commercial_is_ambiguous: boolean;
+  commercial_ambiguity_reason: string | null;
+  registration_status: string;
+  registration_status_label?: string | null;
+  registration_statuses_all: string[];
+  has_status_divergence: boolean;
+  data_divergences: string[];
+  presentations_table_available?: boolean;
+  presentations_available: boolean;
+  presentations_status?: string | null;
+  presentations_status_label?: string | null;
+  historical_presentations_only: boolean;
+  concentration_summary?: string | null;
+  pharmaceutical_form_summary?: string | null;
+  summary_presentation_description?: string | null;
+  summary_presentation_registration_number?: string | null;
+  has_multiple_equally_relevant_presentations?: boolean;
+  equally_relevant_presentations_count?: number;
+  matched_presentation: PresentationMatchDetail | null;
+  presentations: PresentationMatchDetail[];
+  query_extracted: DrugQueryExtractedDetail;
+  source_origin: string;
+  source_origin_label?: string | null;
+  requires_human_review: boolean;
+  is_regulatory_equivalence: boolean;
+  auto_selected: boolean;
+}
+
 export interface Candidate {
   id: string;
   item_id: string;
   rank_order: number;
+  candidate_domain?: string | null;
   registration_number: string;
   process_number: string;
   commercial_name: string;
@@ -99,6 +193,7 @@ export interface Candidate {
   official_portal_url: string;
   official_detail_url: string | null;
   official_url_verified: boolean;
+  extra_details?: DrugCandidateExtraDetails | null;
 }
 
 export interface CandidateListResponse {
@@ -130,6 +225,9 @@ export interface ConferenceItem {
   is_quoted: boolean;
   has_incomplete_data: boolean;
   selected_for_search: boolean;
+  item_domain?: ItemDomain | string | null;
+  suggested_domain?: string | null;
+  domain_manually_set?: boolean;
   search_status: ItemSearchStatus | string;
   search_terms_used: string | null;
   search_error: string | null;
@@ -147,6 +245,9 @@ export interface ConferenceItem {
   selected_manufacturer_name: string | null;
   selected_model: string | null;
   selected_validity: string | null;
+  selected_presentation_registration_number?: string | null;
+  selected_presentation_id?: string | null;
+  selected_presentation_description?: string | null;
   manual_unverified: boolean;
   normative_act: string | null;
   normative_article: string | null;
@@ -175,6 +276,9 @@ export interface ItemDecisionRequest {
   decision_type: SanitaryDecisionType;
   candidate_id?: string | null;
   registration_number?: string | null;
+  presentation_registration_number?: string | null;
+  presentation_id?: string | null;
+  presentation_description?: string | null;
   model?: string | null;
   manufacturer_name?: string | null;
   holder_name?: string | null;
@@ -199,6 +303,7 @@ export interface ResearchItemRequest {
   manufacturer?: string | null;
   brand?: string | null;
   model?: string | null;
+  search_domain?: ItemDomain | string | null;
 }
 
 export interface MedicalDeviceGroup {
@@ -257,6 +362,67 @@ export interface DrugAttributes {
 export interface DrugResponse {
   count: number;
   data: DrugAttributes[];
+}
+
+export interface DrugGroupedAttributes {
+  registration_number: string;
+  product_name: string;
+  product_names: string[];
+  active_ingredient: string | null;
+  active_ingredients: string[];
+  registration_holder: string;
+  registration_holders: string[];
+  regulatory_category: string;
+  regulatory_categories: string[];
+  registration_statuses: string[];
+  registration_status_label: string;
+  has_status_divergence: boolean;
+  has_data_divergence: boolean;
+  data_divergences: string[];
+  expiration_date: string | null;
+  expiration_dates: string[];
+  occurrence_count: number;
+}
+
+export interface DrugGroupedResponse {
+  distinct_registrations_count: number;
+  raw_rows_count: number;
+  returned_count: number;
+  truncated_by_limit: boolean;
+  data: DrugGroupedAttributes[];
+}
+
+export interface PharmaceuticalSpecializedQuery {
+  description: string;
+  brand?: string;
+  complementary_info?: string;
+  limit?: number;
+}
+
+export interface PharmaceuticalSpecializedCandidate {
+  registration_number: string;
+  product_name: string;
+  active_ingredient: string | null;
+  regulatory_category: string;
+  registration_holder: string;
+  holder_cnpj: string | null;
+  registration_status: string;
+  match_evidences: string[];
+  official_portal_url: string;
+  official_detail_url: string | null;
+  official_url_verified: boolean;
+  extra_details: DrugCandidateExtraDetails;
+}
+
+export interface PharmaceuticalSpecializedResponse {
+  query_description: string;
+  brand_or_lab: string | null;
+  total_candidates_evaluated: number;
+  count: number;
+  presentations_table_available: boolean;
+  warnings: string[];
+  query_extracted: DrugQueryExtractedDetail;
+  candidates: PharmaceuticalSpecializedCandidate[];
 }
 
 export interface ExternalImportIssue {

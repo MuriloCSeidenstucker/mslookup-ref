@@ -456,4 +456,76 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
       .click();
     await expect(drawer).toContainText("80698130001");
   });
+
+  test("executa conferência mista (Fase 6C) com apresentação CMED e consulta especializada isolada", async ({
+    page,
+  }) => {
+    await page.goto("/lookup");
+    await page.getByRole("button", { name: "Medicamentos" }).click();
+    await page.getByRole("button", { name: "Pesquisa especializada" }).click();
+    await page
+      .getByLabel(/Descrição técnica do medicamento/i)
+      .fill("PARACETAMOL 500 MG COMPRIMIDO");
+    await page
+      .getByRole("button", { name: /Executar pesquisa especializada/i })
+      .click();
+    const specCard = page.getByTestId("drug-candidate-card-126750312");
+    await expect(specCard).toBeVisible();
+    await expect(specCard.getByRole("link", { name: /Consultar na Anvisa/i })).toBeVisible();
+    await expect(specCard.getByRole("button", { name: /Selecionar registro/i })).toHaveCount(0);
+    await expect(specCard).not.toContainText("Apresentações farmacêuticas");
+    const lookupOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(lookupOverflow).toBeLessThanOrEqual(1);
+    await specCard.getByRole("button", { name: /expandir detalhes/i }).click();
+    await expect(specCard).toContainText("1267503120015");
+    await expect(specCard).toContainText("Apresentações farmacêuticas");
+
+    await page.goto("/conferences/new");
+    await page.getByPlaceholder(/Nova Ponte/i).fill("Conferencia Mista E2E");
+    await page.getByLabel("Domínio da conferência").selectOption("MIXED");
+    const mixedPath = path.join(TMP_DIR, "proposta_mista_e2e.xlsx");
+    await page.locator('input[type="file"]').setInputFiles(mixedPath);
+    await page.getByRole("button", { name: /importar proposta/i }).click();
+    await expect(page.getByText("Proposta importada")).toBeVisible();
+    await page.getByRole("button", { name: /iniciar pesquisa/i }).click();
+    await page.waitForURL(/\/conferences\/[a-z0-9-]+$/i);
+
+    await expect(page.getByTestId("quick-export-excel-btn")).toBeVisible();
+    await expect(page.getByTestId("conference-guidance-line")).toBeVisible();
+    await expect(page.getByTestId("hero-item-number")).toHaveText("Item 1");
+    const medCard = page.getByTestId("drug-candidate-card-126750312");
+    await expect(medCard).toBeVisible({ timeout: 10000 });
+    await expect(medCard.getByRole("link", { name: /Consultar na Anvisa/i })).toBeVisible();
+    const confOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(confOverflow).toBeLessThanOrEqual(1);
+    await medCard.getByRole("button", { name: /expandir detalhes/i }).click();
+    await medCard.getByRole("button", { name: "Usar esta apresentação" }).click();
+    await expect(page.getByTestId("saved-decision-banner")).toContainText(
+      "126750312",
+    );
+    await expect(page.getByTestId("saved-decision-banner")).toContainText(
+      "1267503120015",
+    );
+    await expect(page.getByTestId("hero-item-number")).toHaveText("Item 1");
+
+    await page.getByRole("button", { name: /^próximo item$/i }).click();
+    await expect(page.getByTestId("hero-item-number")).toHaveText("Item 2");
+    await expect(page.getByText("PINCA ANATOMICA KOLPLAST")).toBeVisible({
+      timeout: 10000,
+    });
+    const dmArticle = page.locator("article").filter({ hasText: "10237610014" }).first();
+    await expect(dmArticle.getByRole("link", { name: /Consultar na Anvisa/i }).first()).toBeVisible();
+
+    await page.getByRole("button", { name: /^próximo item$/i }).click();
+    await expect(page.getByTestId("hero-item-number")).toHaveText("Item 3");
+    await expect(
+      page.getByText(/Domínio indeterminado: selecione manualmente/i),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Definir como Medicamento" }).click();
+    await expect(page.getByLabel("Domínio do item")).toHaveValue("MEDICATION");
+  });
 });

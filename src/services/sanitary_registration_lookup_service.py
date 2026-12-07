@@ -3,6 +3,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from src.repositories.drug_presentations_repository import DrugPresentationsRepository
 from src.repositories.drugs_repository import DrugsRepository
 from src.repositories.medical_devices_repository import MedicalDevicesRepository
 from src.utils.device_search_tokens import normalize_digits
@@ -50,12 +51,17 @@ class SanitaryRegistrationLookupResult:
     base_match: Optional[str]
     metadata: Optional[dict]
     candidates: list[SanitaryLookupCandidate] = field(default_factory=list)
+    presentation_matched: bool = False
+    matched_presentation_registration: Optional[str] = None
+    matched_presentation_description: Optional[str] = None
+    resolution_scope: Optional[str] = None
 
 
 class SanitaryRegistrationLookupService:
     def __init__(self, session: Session):
         self.__devices_repo = MedicalDevicesRepository(session)
         self.__drugs_repo = DrugsRepository(session)
+        self.__pres_repo = DrugPresentationsRepository(session)
 
     def lookup(
         self, registration_number: Optional[str]
@@ -104,8 +110,21 @@ class SanitaryRegistrationLookupService:
                 )
             )
 
+        pres_matched = False
+        pres_reg_found: Optional[str] = None
+        pres_desc_found: Optional[str] = None
+        if len(reg_digits) == 13 and self.__pres_repo.tables_available():
+            pres_hits = self.__pres_repo.list_by_presentation_registration(reg_digits)
+            if pres_hits:
+                pres_matched = True
+                pres_reg_found = pres_hits[0].presentation_registration_number
+                pres_desc_found = pres_hits[0].original_description
+
         seen_drugs: set[tuple[str, str, str]] = set()
-        for drug in self.__drugs_repo.list_by_registration_number(reg_digits):
+        drugs_rows = self.__drugs_repo.list_by_registration_number(reg_digits)
+        if not drugs_rows and len(reg_digits) == 13:
+            drugs_rows = self.__drugs_repo.list_by_registration_number(reg_digits[:9])
+        for drug in drugs_rows:
             key = (
                 normalize_text(drug.product_name) or "",
                 normalize_text(drug.registration_holder) or "",
@@ -140,7 +159,21 @@ class SanitaryRegistrationLookupService:
                 base_match="ABSENT",
                 metadata=None,
                 candidates=[],
+                presentation_matched=pres_matched,
+                matched_presentation_registration=pres_reg_found,
+                matched_presentation_description=pres_desc_found,
+                resolution_scope="ABSENT",
             )
+
+        scope = "BASE_REGISTRATION_9_DIGITS"
+        if len(reg_digits) == 13:
+            scope = (
+                "EXACT_PRESENTATION_13_DIGITS"
+                if pres_matched
+                else "BASE_REGISTRATION_ONLY_13_DIGITS"
+            )
+        elif any(c.base == "medical_devices" for c in candidates):
+            scope = "MEDICAL_DEVICE_REGISTRATION"
 
         if len(candidates) == 1:
             unique = candidates[0]
@@ -152,6 +185,10 @@ class SanitaryRegistrationLookupService:
                 base_match=unique.base_match,
                 metadata=unique.to_metadata_dict(),
                 candidates=candidates,
+                presentation_matched=pres_matched,
+                matched_presentation_registration=pres_reg_found,
+                matched_presentation_description=pres_desc_found,
+                resolution_scope=scope,
             )
 
         return SanitaryRegistrationLookupResult(
@@ -168,4 +205,8 @@ class SanitaryRegistrationLookupService:
                 "matches": [asdict(c) for c in candidates],
             },
             candidates=candidates,
+            presentation_matched=pres_matched,
+            matched_presentation_registration=pres_reg_found,
+            matched_presentation_description=pres_desc_found,
+            resolution_scope=scope,
         )

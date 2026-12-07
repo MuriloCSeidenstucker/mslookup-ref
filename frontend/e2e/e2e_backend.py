@@ -242,6 +242,35 @@ def _seed_database(
         )
         db.commit()
 
+        cmed_e2e_csv = TMP_DIR / "cmed_e2e.csv"
+        cmed_e2e_csv.write_text(
+            "\n".join(
+                [
+                    "SUBSTÂNCIA;CNPJ;LABORATÓRIO;CÓDIGO GGREM;REGISTRO;EAN 1;EAN 2;EAN 3;PRODUTO;APRESENTAÇÃO;CLASSE TERAPÊUTICA;TIPO DE PRODUTO (STATUS DO PRODUTO);REGIME DE PREÇO;PF Sem Impostos;COMERCIALIZAÇÃO 2024",
+                    "PARACETAMOL;44333222000111;NOVA QUIMICA;333333333333331;1267503120015;7890000000099;;;PARACETAMOL COMPRIMIDO;500 MG COM CT BL AL PLAS OPC X 20;N02BE01;Genérico;Regulado;10,00;Sim",
+                ]
+            ),
+            encoding="utf-8-sig",
+        )
+        from src.services.drug_presentation_ingestion_service import (
+            DrugPresentationIngestionService,
+        )
+        from src.services.pharmaceutical_interpreter_service import (
+            PharmaceuticalInterpreterService,
+        )
+        from src.services.pharmaceutical_vocabulary_service import (
+            PharmaceuticalVocabularyService,
+        )
+
+        vocab_e2e = PharmaceuticalVocabularyService.from_session(db)
+        DrugPresentationIngestionService(
+            db, PharmaceuticalInterpreterService(vocab_e2e)
+        ).ingest_cmed_csv(
+            cmed_e2e_csv,
+            source_version="CMED_E2E_01",
+            ensure_tables=True,
+        )
+
         CommercialOfficialSyncService(db).sync_from_official_bases()
 
         repo = CommercialKnowledgeRepository(db)
@@ -534,6 +563,19 @@ def _create_fixture_workbooks() -> None:
         ws_ext.append(r)
         ws_ext.cell(row=r_idx, column=6).data_type = "s"
     wb_ext.save(TMP_DIR / "resultados_externos_e2e.xlsx")
+
+    wb_mixed = Workbook()
+    ws_mixed = wb_mixed.active
+    ws_mixed.title = "Proposta_DigitaGRP"
+    ws_mixed.append(headers)
+    mixed_rows = [
+        [1, "PARACETAMOL 500 MG COMPRIMIDO", "CP", "100", "NOVA QUIMICA", "0.50"],
+        [2, "PINCA ANATOMICA KOLPLAST ESTERIL", "UN", "10", "KOLPLAST", "12.00"],
+        [3, "KIT OPERACIONAL ADMINISTRATIVO DIVERSO", "UN", "5", "GEN", "3.00"],
+    ]
+    for r in mixed_rows:
+        ws_mixed.append(r)
+    wb_mixed.save(TMP_DIR / "proposta_mista_e2e.xlsx")
 
 
 def main() -> None:
