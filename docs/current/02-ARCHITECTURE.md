@@ -56,6 +56,8 @@ Configurada em [`src/infra/db/settings/connection.py`](../../src/infra/db/settin
    - `conference_search_events` (`ConferenceSearchEventEntity`), `conference_decision_events` (`ConferenceDecisionEventEntity`), `conference_external_imports` (`ConferenceExternalImportEntity`)
 3. **Conhecimento Comercial (Fases 4A e 4C — schema, reconciliação oficial, legado e curadoria seletiva aplicados ao `mslookup.db` operacional; integração ao ranqueamento desativada por padrão):**
    - `business_identities`, `business_names`, `business_aliases`, `commercial_brands`, `brand_business_associations`, `business_relationships`, `knowledge_import_batches`, `commercial_curation_events` (histórico append-only de curadoria; registros operacionais usam desativação lógica via `is_active`, `deactivated_at` e `deactivation_reason`).
+4. **Memória Operacional e Catálogo de Produtos (Fase 5A — implementada e validada isoladamente; ainda não aplicada ao `mslookup.db` operacional):**
+   - `operational_products`, `operational_product_observations`, `operational_sanitary_associations`, `operational_memory_events` (`src/infra/db/entities/operational_memory_entity.py`, criadas explicitamente via `ensure_operational_memory_tables(engine)` em bancos isolados).
 
 ---
 
@@ -144,8 +146,12 @@ Os contratos JSON completos e exemplos de requisição/resposta residem em [`doc
 
 ---
 
-## 10. Arquitetura Futura (Não Implementada — Planejamento Pós-4B)
+## 10. Arquitetura Futura (Não Implementada — Planejamento Pós-5A)
 
-1. Curadoria e população segura de `commercial_brands` e `brand_business_associations` para dispositivos médicos a partir de catálogos independentes e histórico verificado de conferências (`brand_divergence_status != "UNRESOLVED"` e `manual_unverified == False`).
-2. Evolução dedicada para pesquisa de medicamentos (interpretador farmacêutico para princípio ativo, concentração, forma farmacêutica, apresentação) reutilizando `CommercialIdentityResolverService` e `CommercialSearchBridgeService`.
-3. Aproveitamento auditado de catálogos legados adicionais (`pdf_db.json`).
+1. **Fase 5A implementada localmente (aguardando Fase 5B / aplicação operacional autorizada):**
+   - Identificação determinística preservando traços técnicos (`src/utils/operational_product_identifier.py`), persistência (`src/repositories/operational_memory_repository.py`), serviço independente (`src/services/operational_memory_service.py`) e prévia/experimento de recuperação (`src/services/operational_memory_recovery_service.py`, `src/tasks/preview_operational_memory_recovery.py`).
+2. **Próximas etapas planejadas (não iniciadas):**
+   - **Fase 5B:** consulta assistida não intrusiva à memória operacional durante conferências, UI/API de revisão de produtos e associações pendentes e aplicação controlada ao `mslookup.db` mediante homologação e backup.
+   - Curadoria e população segura de `commercial_brands` e `brand_business_associations` para dispositivos médicos (`brand_divergence_status != "UNRESOLVED"` e `manual_unverified == False`).
+   - Evolução dedicada para pesquisa de medicamentos (interpretador farmacêutico completo) reutilizando `CommercialIdentityResolverService` e `CommercialSearchBridgeService`.
+   - Aproveitamento auditado de catálogos legados adicionais (`pdf_db.json`).
