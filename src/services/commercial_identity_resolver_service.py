@@ -102,7 +102,7 @@ class CommercialIdentityResolverService:
         cnpj_digits = validate_cnpj(identifier)
         if cnpj_digits:
             identity = self.repo.get_by_cnpj(cnpj_digits)
-            if identity is not None:
+            if identity is not None and identity.is_active:
                 self._register_candidate(
                     out,
                     identity=identity,
@@ -116,6 +116,8 @@ class CommercialIdentityResolverService:
             return
 
         for identity in self.repo.get_by_external_id(identifier):
+            if not identity.is_active:
+                continue
             self._register_candidate(
                 out,
                 identity=identity,

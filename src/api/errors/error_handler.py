@@ -4,6 +4,7 @@ from fastapi.responses import JSONResponse
 
 from src.core.errors.domain_errors import (
     BadRequestDomainError,
+    CommercialKnowledgeUnavailableError,
     DrugNotFoundError,
     InvalidFilterError,
     NotFoundDomainError,
@@ -20,6 +21,19 @@ def handle_errors(error: Exception) -> JSONResponse:
                 "errors": [
                     {
                         "title": "NotFound",
+                        "detail": str(error),
+                    }
+                ]
+            },
+        )
+
+    if isinstance(error, CommercialKnowledgeUnavailableError):
+        return JSONResponse(
+            status_code=503,
+            content={
+                "errors": [
+                    {
+                        "title": "CommercialKnowledgeUnavailable",
                         "detail": str(error),
                     }
                 ]

@@ -1,4 +1,5 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { CommercialKnowledgePage } from "./pages/CommercialKnowledgePage";
 import { ConferenceWorkspacePage } from "./pages/ConferenceWorkspacePage";
 import { HomePage } from "./pages/HomePage";
 import { LookupPage } from "./pages/LookupPage";
@@ -17,6 +18,7 @@ export function App() {
           element={<ReviewExportPage />}
         />
         <Route path="/lookup" element={<LookupPage />} />
+        <Route path="/commercial-knowledge" element={<CommercialKnowledgePage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>

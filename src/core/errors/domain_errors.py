@@ -44,3 +44,7 @@ class InvalidDecisionError(BadRequestDomainError):
 
 class ConferenceFinalizationError(BadRequestDomainError):
     """Exceção lançada quando a conferência não pode ser finalizada."""
+
+
+class CommercialKnowledgeUnavailableError(DomainError):
+    """Exceção lançada quando as tabelas de conhecimento comercial não estão disponíveis no banco."""

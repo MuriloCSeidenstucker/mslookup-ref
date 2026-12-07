@@ -348,3 +348,259 @@ export interface ExternalImportApplyResponse {
   skipped_duplicate: number;
   summary: ConferenceSummaryCounts;
 }
+
+export interface CommercialSummaryCounts {
+  identities_total: number;
+  unverified_identities: number;
+  ambiguous_aliases: number;
+  unresolved_relationships: number;
+  relationships_missing_target?: number;
+  relationships_unverified?: number;
+  relationships_unclassified?: number;
+  relationships_unknown_validity?: number;
+  relationships_ended_or_inactive?: number;
+  brands_total: number;
+}
+
+export interface CommercialStatusResponse {
+  tables_available: boolean;
+  commercial_integration_enabled: boolean;
+  message: string | null;
+  summary: CommercialSummaryCounts | null;
+}
+
+export interface CommercialIdentityBrief {
+  id: string;
+  cnpj: string | null;
+  reference_name: string;
+  country: string | null;
+  source: string;
+  status: string;
+  verification_status: string;
+  is_active: boolean;
+  is_official: boolean;
+}
+
+export interface CommercialIdentityListItem {
+  id: string;
+  cnpj: string | null;
+  external_id_type: string | null;
+  external_id_value: string | null;
+  reference_name: string;
+  country: string | null;
+  source: string;
+  status: string;
+  verification_status: string;
+  is_active: boolean;
+  is_official: boolean;
+  names_count: number;
+  aliases_count: number;
+  brands_count: number;
+  unresolved_relationships_count: number;
+  has_ambiguous_aliases: boolean;
+  aliases_preview: string[];
+  brands_preview: string[];
+  updated_at: string | null;
+}
+
+export interface CommercialIdentityListResponse {
+  tables_available: boolean;
+  commercial_integration_enabled: boolean;
+  message: string | null;
+  total: number;
+  page: number;
+  page_size: number;
+  count: number;
+  items: CommercialIdentityListItem[];
+}
+
+export interface CommercialBusinessName {
+  id: string;
+  identity_id: string;
+  name: string;
+  name_type: string;
+  source: string;
+  verification_status: string;
+  is_primary: boolean;
+  source_reference: string | null;
+  is_active: boolean;
+  is_official: boolean;
+  deactivated_at: string | null;
+  deactivation_reason: string | null;
+  created_at: string | null;
+}
+
+export interface CommercialBusinessAlias {
+  id: string;
+  identity_id: string;
+  alias: string;
+  alias_kind: string;
+  source: string;
+  source_reference: string | null;
+  evidence: string | null;
+  verification_status: string;
+  is_active: boolean;
+  is_official: boolean;
+  deactivated_at: string | null;
+  deactivation_reason: string | null;
+  is_shared: boolean;
+  shared_identities: CommercialIdentityBrief[];
+  created_at: string | null;
+}
+
+export interface CommercialBrandAssociation {
+  id: string;
+  brand_id: string;
+  brand_name: string;
+  identity_id: string;
+  evidence_type: string;
+  evidence_detail: string | null;
+  source: string;
+  verification_status: string;
+  is_active: boolean;
+  is_official: boolean;
+  deactivated_at: string | null;
+  deactivation_reason: string | null;
+  is_shared: boolean;
+  shared_identities: CommercialIdentityBrief[];
+  created_at: string | null;
+}
+
+export interface ReciprocalRelationshipBrief {
+  id: string;
+  source_identity_id: string;
+  target_identity_id: string | null;
+  relationship_type: string;
+  relationship_type_detail: string | null;
+  verification_status: string;
+  validity_status: string;
+  evidence_scope: string;
+  source: string;
+  evidence: string | null;
+}
+
+export interface CommercialRelationship {
+  id: string;
+  source_identity_id: string;
+  source_identity_name: string | null;
+  source_identity_cnpj: string | null;
+  target_identity_id: string | null;
+  target_identity_name: string | null;
+  target_identity_cnpj: string | null;
+  unresolved_target_name: string | null;
+  relationship_type: string;
+  relationship_type_detail: string | null;
+  is_symmetric_type: boolean;
+  source: string;
+  evidence: string | null;
+  verification_status: string;
+  validity_status: string;
+  evidence_scope: string;
+  scope_detail: string | null;
+  temporal_reference: string | null;
+  is_event: boolean;
+  event_date: string | null;
+  valid_from: string | null;
+  valid_until: string | null;
+  ended_at: string | null;
+  end_reason: string | null;
+  is_active: boolean;
+  is_official: boolean;
+  deactivated_at: string | null;
+  deactivation_reason: string | null;
+  reciprocal_relationships: ReciprocalRelationshipBrief[];
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface CommercialCurationEvent {
+  id: string;
+  entity_type: string;
+  entity_id: string;
+  identity_id: string | null;
+  action: string;
+  evidence: string | null;
+  reason: string | null;
+  context_conference_id: string | null;
+  context_item_id: string | null;
+  created_at: string | null;
+}
+
+export interface CommercialIdentityDetailResponse {
+  identity: CommercialIdentityBrief & {
+    external_id_type: string | null;
+    external_id_value: string | null;
+    source_updated_at: string | null;
+    last_official_sync_at: string | null;
+    deactivated_at: string | null;
+    deactivation_reason: string | null;
+    created_at: string | null;
+    updated_at: string | null;
+  };
+  names: CommercialBusinessName[];
+  aliases: CommercialBusinessAlias[];
+  brands: CommercialBrandAssociation[];
+  relationships_from: CommercialRelationship[];
+  relationships_to: CommercialRelationship[];
+  curation_events: CommercialCurationEvent[];
+}
+
+export interface CommercialPendingRelationshipsResponse {
+  total: number;
+  page: number;
+  page_size: number;
+  count: number;
+  items: CommercialRelationship[];
+}
+
+export interface CommercialPreviewCandidate {
+  identity_id: string;
+  cnpj: string | null;
+  reference_name: string;
+  country: string | null;
+  status: string;
+  match_type: string;
+  matched_value: string;
+  evidence_source: string;
+  verification_status: string;
+  brand_name: string | null;
+  brand_evidence: string | null;
+}
+
+export interface CommercialPreviewResponse {
+  query_term: string | null;
+  query_cnpj: string | null;
+  resolved: boolean;
+  is_ambiguous: boolean;
+  ambiguity_reason: string | null;
+  candidates: CommercialPreviewCandidate[];
+  shared_alias_identities: CommercialIdentityBrief[];
+  shared_brand_identities: CommercialIdentityBrief[];
+}
+
+export interface ContextualCreateRequest {
+  conference_id: string;
+  item_id: string;
+  association_kind: "ALIAS" | "BRAND";
+  term: string;
+  identity_id?: string | null;
+  new_identity?: {
+    reference_name: string;
+    cnpj?: string | null;
+    country?: string | null;
+  } | null;
+  alias_kind?: string;
+  evidence_type?: string;
+  evidence: string;
+  verification_status?: string;
+}
+
+export interface ContextualCreateResponse {
+  association_kind: "ALIAS" | "BRAND";
+  identity: CommercialIdentityBrief;
+  created_identity: boolean;
+  record_id: string;
+  term: string;
+  is_shared: boolean;
+  shared_identities: CommercialIdentityBrief[];
+}

@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Building2,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -43,6 +44,7 @@ import {
   ComplementarySearchBox,
   extractEditableSearchDefaults,
 } from "../components/ComplementarySearchBox";
+import { ContextualCommercialModal } from "../components/ContextualCommercialModal";
 import { ItemListModal, type ItemListFilterKey } from "../components/ItemListModal";
 import { ManualDecisionModal } from "../components/ManualDecisionModal";
 import {
@@ -109,6 +111,7 @@ export function ConferenceWorkspacePage() {
     useState<ItemListFilterKey>("all");
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [manualModalError, setManualModalError] = useState<string | null>(null);
+  const [contextualModalOpen, setContextualModalOpen] = useState(false);
 
   const currentItemRef = useRef<ConferenceItem | null>(null);
   currentItemRef.current = currentItem;
@@ -889,19 +892,31 @@ export function ConferenceWorkspacePage() {
                   {currentItem.description}
                 </h1>
 
-                <div className="flex flex-wrap items-baseline gap-2 rounded-lg border border-outline-variant/70 bg-surface-low px-4 py-2.5">
-                  <span className="text-[13px] font-medium text-on-surface-variant">
-                    Marca ofertada:
-                  </span>
-                  <span className="text-[16px] font-semibold text-on-surface">
-                    {currentItem.offered_brand || "Não informada"}
-                  </span>
-                  {currentItem.original_offered_brand &&
-                    currentItem.original_offered_brand !== currentItem.offered_brand && (
-                      <span className="rounded bg-surface-container px-2 py-0.5 text-[11px] font-medium text-on-surface-variant">
-                        Marca original da proposta: {currentItem.original_offered_brand}
-                      </span>
-                    )}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-outline-variant/70 bg-surface-low px-4 py-2.5">
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <span className="text-[13px] font-medium text-on-surface-variant">
+                      Marca ofertada:
+                    </span>
+                    <span className="text-[16px] font-semibold text-on-surface">
+                      {currentItem.offered_brand || "Não informada"}
+                    </span>
+                    {currentItem.original_offered_brand &&
+                      currentItem.original_offered_brand !== currentItem.offered_brand && (
+                        <span className="rounded bg-surface-container px-2 py-0.5 text-[11px] font-medium text-on-surface-variant">
+                          Marca original da proposta: {currentItem.original_offered_brand}
+                        </span>
+                      )}
+                  </div>
+
+                  <button
+                    type="button"
+                    data-testid="open-contextual-commercial-btn"
+                    onClick={() => setContextualModalOpen(true)}
+                    className="inline-flex items-center gap-1 rounded-md border border-outline-variant bg-surface-lowest px-2.5 py-1 text-[11px] font-medium text-on-surface-variant transition-colors hover:border-primary hover:text-primary"
+                  >
+                    <Building2 className="h-3.5 w-3.5" />
+                    <span>Registrar conhecimento comercial</span>
+                  </button>
                 </div>
 
                 {currentItem.candidates_brand_warning && (
@@ -1179,6 +1194,22 @@ export function ConferenceWorkspacePage() {
           errorMessage={manualModalError}
           onClose={() => setManualModalOpen(false)}
           onSubmit={handleSaveManualDecision}
+        />
+      )}
+
+      {conferenceId && currentItem && (
+        <ContextualCommercialModal
+          open={contextualModalOpen}
+          conferenceId={conferenceId}
+          item={currentItem}
+          candidates={candidates}
+          onClose={() => setContextualModalOpen(false)}
+          onSaved={(res) => {
+            setContextualModalOpen(false);
+            setActionNotice(
+              `Conhecimento comercial salvo: ${res.term} → ${res.identity.reference_name}.`,
+            );
+          }}
         />
       )}
 

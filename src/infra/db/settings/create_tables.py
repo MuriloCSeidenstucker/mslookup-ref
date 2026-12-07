@@ -12,6 +12,7 @@ from src.infra.db.entities.commercial_knowledge_entity import (
     BusinessNameEntity,
     BusinessRelationshipEntity,
     CommercialBrandEntity,
+    CommercialCurationEventEntity,
     KnowledgeImportBatchEntity,
 )
 from src.infra.db.entities.conference_entity import (
@@ -234,6 +235,67 @@ def ensure_conference_history_schema(engine) -> None:
             conn.execute(
                 text("ALTER TABLE business_aliases ADD COLUMN source_reference TEXT")
             )
+        for table_name in (
+            "business_identities",
+            "business_names",
+            "business_aliases",
+            "commercial_brands",
+            "brand_business_associations",
+            "business_relationships",
+        ):
+            t_cols = {
+                row[1]
+                for row in conn.execute(
+                    text(f"PRAGMA table_info({table_name})")
+                ).fetchall()
+            }
+            if not t_cols:
+                continue
+            for col_name, col_def in (
+                ("is_active", "BOOLEAN NOT NULL DEFAULT 1"),
+                ("deactivated_at", "DATETIME"),
+                ("deactivation_reason", "TEXT"),
+            ):
+                if col_name not in t_cols:
+                    conn.execute(
+                        text(
+                            f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_def}"
+                        )
+                    )
+            if table_name == "business_aliases" and "evidence" not in t_cols:
+                conn.execute(
+                    text("ALTER TABLE business_aliases ADD COLUMN evidence TEXT")
+                )
+            if (
+                table_name
+                in (
+                    "business_names",
+                    "business_aliases",
+                    "brand_business_associations",
+                )
+                and "updated_at" not in t_cols
+            ):
+                conn.execute(
+                    text(f"ALTER TABLE {table_name} ADD COLUMN updated_at DATETIME")
+                )
+            if table_name == "business_relationships":
+                for col_name, col_def in (
+                    ("relationship_type_detail", "TEXT"),
+                    ("validity_status", "VARCHAR NOT NULL DEFAULT 'UNKNOWN'"),
+                    ("evidence_scope", "VARCHAR NOT NULL DEFAULT 'UNDETERMINED'"),
+                    ("scope_detail", "TEXT"),
+                    ("temporal_reference", "VARCHAR"),
+                    ("is_event", "BOOLEAN NOT NULL DEFAULT 0"),
+                    ("event_date", "VARCHAR"),
+                    ("ended_at", "DATETIME"),
+                    ("end_reason", "TEXT"),
+                ):
+                    if col_name not in t_cols:
+                        conn.execute(
+                            text(
+                                f"ALTER TABLE business_relationships ADD COLUMN {col_name} {col_def}"
+                            )
+                        )
 
 
 def create_tables() -> None:

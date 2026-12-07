@@ -16,6 +16,7 @@ from src.infra.db.entities.commercial_knowledge_entity import (
     BusinessNameEntity,
     BusinessRelationshipEntity,
     CommercialBrandEntity,
+    CommercialCurationEventEntity,
     KnowledgeImportBatchEntity,
 )
 from src.infra.db.entities.conference_entity import (

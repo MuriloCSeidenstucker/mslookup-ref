@@ -1,11 +1,12 @@
 import { Link, useLocation } from "react-router-dom";
-import { FileSpreadsheet, Plus, Search } from "lucide-react";
+import { Building2, FileSpreadsheet, Plus, Search } from "lucide-react";
 
 export function AppHeader() {
   const location = useLocation();
   const isHome = location.pathname === "/";
   const isNew = location.pathname === "/conferences/new";
   const isLookup = location.pathname === "/lookup";
+  const isCommercial = location.pathname === "/commercial-knowledge";
 
   return (
     <header className="sticky top-0 z-40 border-b border-outline-variant/40 bg-surface/95 backdrop-blur-md">
@@ -55,6 +56,17 @@ export function AppHeader() {
           >
             <Search className="h-4 w-4" />
             <span>Consulta individual</span>
+          </Link>
+          <Link
+            to="/commercial-knowledge"
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors ${
+              isCommercial
+                ? "bg-surface-high text-on-surface"
+                : "text-on-surface-variant hover:bg-surface-low hover:text-on-surface"
+            }`}
+          >
+            <Building2 className="h-4 w-4" />
+            <span>Conhecimento comercial</span>
           </Link>
         </nav>
       </div>

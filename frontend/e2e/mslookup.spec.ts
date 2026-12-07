@@ -308,4 +308,83 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
     await expect(page.getByText("DIPIRONA SODICA")).toBeVisible();
     await expect(page.getByText(/não informado na base oficial/i)).toBeVisible();
   });
+
+  test("gerencia conhecimento comercial, detecta ambiguidades e realiza cadastro contextual", async ({
+    page,
+  }, testInfo) => {
+    const aliasText = `JP PHARMA ${testInfo.project.name}`;
+    const newCompanyName = `DESCARPACK CURADA ${testInfo.project.name} LTDA`;
+
+    await page.goto("/");
+    await page.getByRole("link", { name: "Conhecimento comercial" }).click();
+    await page.waitForURL(/\/commercial-knowledge/);
+
+    await expect(
+      page.getByRole("heading", { name: "Conhecimento comercial" }),
+    ).toBeVisible();
+    await expect(page.getByText("JP INDUSTRIA FARMACEUTICA S.A.")).toBeVisible();
+
+    await page
+      .getByPlaceholder(/Prévia de resolução determinística/i)
+      .fill("JP");
+    await page.getByRole("button", { name: "Testar resolução" }).click();
+    await expect(page.getByText(/Ambiguidade detectada/i)).toBeVisible();
+
+    const jpCard = page.locator("article", {
+      hasText: "JP INDUSTRIA FARMACEUTICA S.A.",
+    });
+    await jpCard.getByRole("button", { name: "Abrir detalhes" }).click();
+    await expect(page.getByTestId("identity-detail-panel")).toBeVisible();
+
+    await page
+      .getByPlaceholder("Novo alias / abreviação...")
+      .fill(aliasText);
+    await page.getByRole("button", { name: "Adicionar alias" }).click();
+    await expect(
+      page.getByTestId("identity-detail-panel").getByText(aliasText, { exact: true }),
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: "Fechar detalhes" }).click();
+    await expect(page.getByTestId("identity-detail-panel")).not.toBeVisible();
+
+    await page
+      .getByRole("button", { name: /^Vínculos a revisar \(\d+\)$/ })
+      .click();
+    await expect(
+      page.getByText(/Vínculos legados não tipificados não são utilizados/i),
+    ).toBeVisible();
+
+    // Contextual commercial creation preserves sanitary decision on Item 1
+    await page.goto("/conferences/conf-e2e-4c");
+    await page.getByLabel(/ir ao item/i).fill("1");
+    await page.getByLabel(/ir ao item/i).press("Enter");
+    await expect(page.getByTestId("hero-item-number")).toHaveText("Item 1");
+    await expect(page.getByTestId("saved-decision-banner")).toContainText(
+      "Regularização ANVISA nº 80000000001",
+    );
+
+    await page.getByTestId("open-contextual-commercial-btn").click();
+    const ctxDialog = page.getByRole("dialog");
+    await expect(ctxDialog).toBeVisible();
+    await ctxDialog.getByRole("button", { name: "Cadastrar nova" }).click();
+    await ctxDialog.getByPlaceholder("Razão social / nome *").fill(newCompanyName);
+    await ctxDialog
+      .getByPlaceholder("Ex.: Rótulo, catálogo, proposta...")
+      .fill(`Conferido E2E ${testInfo.project.name}`);
+    await ctxDialog
+      .getByRole("button", { name: /confirmar cadastro comercial/i })
+      .click();
+    await expect(ctxDialog).not.toBeVisible();
+    await expect(page.getByTestId("hero-item-number")).toHaveText("Item 1");
+    await expect(page.getByTestId("saved-decision-banner")).toContainText(
+      "Regularização ANVISA nº 80000000001",
+    );
+
+    // Item 2 has brand_divergence_status = UNRESOLVED -> contextual modal must block
+    await page.getByRole("button", { name: /^próximo item$/i }).click();
+    await expect(page.getByTestId("hero-item-number")).toHaveText("Item 2");
+    await page.getByTestId("open-contextual-commercial-btn").click();
+    await expect(page.getByTestId("contextual-divergence-blocked")).toBeVisible();
+    await page.getByRole("dialog").getByRole("button", { name: "Fechar" }).last().click();
+  });
 });

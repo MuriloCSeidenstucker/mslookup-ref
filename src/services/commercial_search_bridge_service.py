@@ -56,6 +56,7 @@ def has_commercial_knowledge_tables(session: Session) -> bool:
         "commercial_brands",
         "brand_business_associations",
         "business_relationships",
+        "commercial_curation_events",
     }
     existing = set(inspector.get_table_names())
     return required.issubset(existing)
@@ -308,10 +309,11 @@ class CommercialSearchBridgeService:
                     if (
                         rel.relationship_type == "HOLDER_MANUFACTURER"
                         and rel.verification_status == VerificationStatus.OFFICIAL_MATCH
+                        and rel.validity_status != "ENDED"
                         and rel.target_identity_id
                     ):
                         target = self.__repo.get_identity(rel.target_identity_id)
-                        if target is not None:
+                        if target is not None and target.is_active:
                             t_norm = normalize_commercial_text(target.reference_name)
                             if t_norm and cand.cnpj:
                                 holder_regs = device_map.holder_cnpj_to_regs.get(

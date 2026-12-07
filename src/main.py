@@ -6,12 +6,14 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from src.api.commercial_knowledge_routes import commercial_knowledge_router
 from src.api.conference_routes import conferences_router
 from src.api.drug_routes import router
 from src.api.errors.error_handler import handle_errors
 from src.api.medical_device_routes import medical_devices_router
 from src.core.errors.domain_errors import (
     BadRequestDomainError,
+    CommercialKnowledgeUnavailableError,
     DrugNotFoundError,
     InvalidFilterError,
     NotFoundDomainError,
@@ -70,6 +72,7 @@ app.add_middleware(
 @app.exception_handler(InvalidFilterError)
 @app.exception_handler(DrugNotFoundError)
 @app.exception_handler(NotFoundDomainError)
+@app.exception_handler(CommercialKnowledgeUnavailableError)
 @app.exception_handler(BadRequestDomainError)
 @app.exception_handler(Exception)
 async def custom_exception_handler(_request: Request, exc: Exception) -> JSONResponse:
@@ -79,3 +82,4 @@ async def custom_exception_handler(_request: Request, exc: Exception) -> JSONRes
 app.include_router(router)
 app.include_router(medical_devices_router)
 app.include_router(conferences_router)
+app.include_router(commercial_knowledge_router)

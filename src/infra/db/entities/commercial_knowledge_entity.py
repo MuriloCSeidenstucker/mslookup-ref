@@ -41,6 +41,11 @@ class BusinessIdentityEntity(Base):
         DateTime(timezone=True), nullable=True
     )
     source_updated_at: Mapped[str | None] = mapped_column(String, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    deactivated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    deactivation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -81,8 +86,19 @@ class BusinessNameEntity(Base):
     valid_from: Mapped[str | None] = mapped_column(String, nullable=True)
     valid_until: Mapped[str | None] = mapped_column(String, nullable=True)
     source_reference: Mapped[str | None] = mapped_column(String, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    deactivated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    deactivation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
     )
 
 
@@ -102,9 +118,21 @@ class BusinessAliasEntity(Base):
     alias_kind: Mapped[str] = mapped_column(String, nullable=False)
     source: Mapped[str] = mapped_column(String, nullable=False)
     source_reference: Mapped[str | None] = mapped_column(Text, nullable=True)
+    evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
     verification_status: Mapped[str] = mapped_column(String, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    deactivated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    deactivation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
     )
 
 
@@ -120,6 +148,11 @@ class CommercialBrandEntity(Base):
     brand_name_compact: Mapped[str] = mapped_column(String, nullable=False)
     source: Mapped[str] = mapped_column(String, nullable=False)
     verification_status: Mapped[str] = mapped_column(String, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    deactivated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    deactivation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -155,8 +188,19 @@ class BrandBusinessAssociationEntity(Base):
     verification_status: Mapped[str] = mapped_column(String, nullable=False)
     valid_from: Mapped[str | None] = mapped_column(String, nullable=True)
     valid_until: Mapped[str | None] = mapped_column(String, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    deactivated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    deactivation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
     )
 
 
@@ -175,11 +219,31 @@ class BusinessRelationshipEntity(Base):
         String, nullable=True
     )
     relationship_type: Mapped[str] = mapped_column(String, nullable=False)
+    relationship_type_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
     source: Mapped[str] = mapped_column(String, nullable=False)
     evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
     verification_status: Mapped[str] = mapped_column(String, nullable=False)
+    validity_status: Mapped[str] = mapped_column(
+        String, nullable=False, default="UNKNOWN"
+    )
+    evidence_scope: Mapped[str] = mapped_column(
+        String, nullable=False, default="UNDETERMINED"
+    )
+    scope_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    temporal_reference: Mapped[str | None] = mapped_column(String, nullable=True)
+    is_event: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    event_date: Mapped[str | None] = mapped_column(String, nullable=True)
     valid_from: Mapped[str | None] = mapped_column(String, nullable=True)
     valid_until: Mapped[str | None] = mapped_column(String, nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    end_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    deactivated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    deactivation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -204,6 +268,30 @@ class KnowledgeImportBatchEntity(Base):
     imported_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class CommercialCurationEventEntity(Base):
+    __tablename__ = "commercial_curation_events"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    entity_type: Mapped[str] = mapped_column(String, nullable=False)
+    entity_id: Mapped[str] = mapped_column(String, nullable=False)
+    identity_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    action: Mapped[str] = mapped_column(String, nullable=False)
+    previous_state_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    new_state_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    context_conference_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    context_item_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+Index("ix_cce_identity_id", CommercialCurationEventEntity.identity_id)
+Index("ix_cce_entity_id", CommercialCurationEventEntity.entity_id)
+Index("ix_cce_created_at", CommercialCurationEventEntity.created_at)
 
 
 Index("ix_bi_cnpj", BusinessIdentityEntity.cnpj)

@@ -24,6 +24,17 @@ def _prepare_env_and_app():
     import uvicorn
     from sqlalchemy.orm import Session
 
+    from src.core.models.commercial_knowledge import (
+        AliasKind,
+        IdentityStatus,
+        KnowledgeSource,
+        RelationshipType,
+        VerificationStatus,
+    )
+    from src.infra.db.entities.conference_entity import (
+        ConferenceEntity,
+        ConferenceItemEntity,
+    )
     from src.infra.db.entities.drug_entity import DrugEntity
     from src.infra.db.entities.medical_device_entity import (
         IngestionMetadataEntity,
@@ -32,26 +43,62 @@ def _prepare_env_and_app():
     from src.infra.db.settings.connection import get_engine
     from src.infra.db.settings.create_tables import create_tables
     from src.main import app
+    from src.repositories.commercial_knowledge_repository import (
+        CommercialKnowledgeRepository,
+    )
+    from src.services.commercial_official_sync_service import (
+        CommercialOfficialSyncService,
+    )
 
     return (
         uvicorn,
         Session,
+        AliasKind,
+        IdentityStatus,
+        KnowledgeSource,
+        RelationshipType,
+        VerificationStatus,
         DrugEntity,
         IngestionMetadataEntity,
         MedicalDeviceEntity,
+        ConferenceEntity,
+        ConferenceItemEntity,
         get_engine,
         create_tables,
         app,
+        CommercialKnowledgeRepository,
+        CommercialOfficialSyncService,
     )
+
+
+def _make_cnpj(base12: str) -> str:
+    digits = "".join(ch for ch in base12 if ch.isdigit()).zfill(12)[:12]
+
+    def calc(val: str, weights: tuple[int, ...]) -> int:
+        rem = sum(int(d) * w for d, w in zip(val, weights)) % 11
+        return 0 if rem < 2 else 11 - rem
+
+    d1 = calc(digits, (5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2))
+    d2 = calc(digits + str(d1), (6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2))
+    return f"{digits}{d1}{d2}"
 
 
 def _seed_database(
     Session,
+    AliasKind,
+    IdentityStatus,
+    KnowledgeSource,
+    RelationshipType,
+    VerificationStatus,
     DrugEntity,
     IngestionMetadataEntity,
     MedicalDeviceEntity,
+    ConferenceEntity,
+    ConferenceItemEntity,
     get_engine,
     create_tables,
+    CommercialKnowledgeRepository,
+    CommercialOfficialSyncService,
 ) -> None:
     create_tables()
     engine = get_engine()
@@ -168,6 +215,110 @@ def _seed_database(
         )
         db.commit()
 
+        CommercialOfficialSyncService(db).sync_from_official_bases()
+
+        repo = CommercialKnowledgeRepository(db)
+        from datetime import datetime, timezone
+
+        now = datetime.now(timezone.utc)
+        jp1 = repo.create_identity(
+            cnpj=_make_cnpj("111111110001"),
+            reference_name="JP INDUSTRIA FARMACEUTICA S.A.",
+            country="BRASIL",
+            source=KnowledgeSource.LEGACY_DICTIONARY.value,
+            status=IdentityStatus.UNVERIFIED.value,
+            verification_status=VerificationStatus.UNVERIFIED.value,
+            now=now,
+        )
+        jp2 = repo.create_identity(
+            cnpj=_make_cnpj("222222220001"),
+            reference_name="JP DISTRIBUIDORA HOSPITALAR LTDA",
+            country="BRASIL",
+            source=KnowledgeSource.OPERATOR_CURATION.value,
+            status=IdentityStatus.ACTIVE.value,
+            verification_status=VerificationStatus.MANUAL_VERIFIED.value,
+            now=now,
+        )
+        repo.ensure_alias(
+            identity_id=jp1.id,
+            alias="JP",
+            alias_kind=AliasKind.ABBREVIATION.value,
+            source=KnowledgeSource.LEGACY_DICTIONARY.value,
+            verification_status=VerificationStatus.UNVERIFIED.value,
+            source_reference="Dicionario legado de cotacao",
+        )
+        repo.ensure_alias(
+            identity_id=jp2.id,
+            alias="JP",
+            alias_kind=AliasKind.ABBREVIATION.value,
+            source=KnowledgeSource.OPERATOR_CURATION.value,
+            verification_status=VerificationStatus.MANUAL_VERIFIED.value,
+            source_reference="Proposta comercial",
+        )
+        repo.ensure_relationship(
+            source_identity_id=jp1.id,
+            target_identity_id=None,
+            unresolved_target_name="JP DISTRIBUIDORA HOSPITALAR LTDA",
+            relationship_type=RelationshipType.LEGACY_UNTYPED.value,
+            source=KnowledgeSource.LEGACY_DICTIONARY.value,
+            evidence="Vinculo legado pendente de resolucao",
+            verification_status=VerificationStatus.UNVERIFIED.value,
+        )
+        db.add(
+            ConferenceEntity(
+                id="conf-e2e-4c",
+                name="Conferência Isolada 4C E2E",
+                source_filename="e2e_4c.xlsx",
+                source_system="digitagrp",
+                status="IN_REVIEW",
+                total_items=2,
+                quoted_items=2,
+                incomplete_items=0,
+                search_total=2,
+                search_processed=2,
+                search_running=False,
+            )
+        )
+        db.add_all(
+            [
+                ConferenceItemEntity(
+                    id="item-e2e-4c-1",
+                    conference_id="conf-e2e-4c",
+                    row_order=1,
+                    item_number="1",
+                    description="Seringa descartável 10ml sem agulha",
+                    offered_brand="Descarpack",
+                    is_quoted=True,
+                    has_incomplete_data=False,
+                    selected_for_search=True,
+                    search_status="CANDIDATES_AVAILABLE",
+                    candidate_count=1,
+                    review_status="DECISION_RECORDED",
+                    decision_type="NUMBER_PROVIDED",
+                    decision_source="CANDIDATE_SELECTION",
+                    selected_registration_number="80000000001",
+                ),
+                ConferenceItemEntity(
+                    id="item-e2e-4c-2",
+                    conference_id="conf-e2e-4c",
+                    row_order=2,
+                    item_number="2",
+                    description="Atadura de crepe",
+                    offered_brand="NATHY",
+                    original_offered_brand="NATHY",
+                    brand_divergence_status="UNRESOLVED",
+                    is_quoted=True,
+                    has_incomplete_data=False,
+                    selected_for_search=True,
+                    search_status="CANDIDATES_AVAILABLE",
+                    candidate_count=1,
+                    review_status="AWAITING_REVIEW",
+                    decision_type="PENDING",
+                ),
+            ]
+        )
+        db.commit()
+
 
 def _create_fixture_workbooks() -> None:
     headers = [
@@ -191,9 +342,23 @@ def _create_fixture_workbooks() -> None:
     )
     rows = [
         [1, "Seringa descartável 10ml sem agulha", "UN", "100", "Descarpack", "1.50"],
-        [2, "Fita microporosa hipoalergênica 25mm x 10m", "RL", "50", "Nexcare", "8.20"],
+        [
+            2,
+            "Fita microporosa hipoalergênica 25mm x 10m",
+            "RL",
+            "50",
+            "Nexcare",
+            "8.20",
+        ],
         [3, long_desc, "UN", "200", "MedPlus", "4.75"],
-        [4, "Termômetro clínico digital infravermelho", "UN", "10", "MarcaLocal", "95.00"],
+        [
+            4,
+            "Termômetro clínico digital infravermelho",
+            "UN",
+            "10",
+            "MarcaLocal",
+            "95.00",
+        ],
         [5, "Compressa de gaze estéril", "PCT", "300", "", "12.00"],
         [6, "Item reserva sem cotação comercial", "UN", "5", "", ""],
     ]
@@ -209,7 +374,11 @@ def _create_fixture_workbooks() -> None:
         ws_many.append(
             [
                 idx,
-                f"Seringa descartável item {idx:03d}" if idx <= 5 else f"Insumo hospitalar lote {idx:03d}",
+                (
+                    f"Seringa descartável item {idx:03d}"
+                    if idx <= 5
+                    else f"Insumo hospitalar lote {idx:03d}"
+                ),
                 "UN",
                 "10",
                 "Descarpack" if idx % 2 == 0 else "",
@@ -248,7 +417,14 @@ def _create_fixture_workbooks() -> None:
         ]
     )
     ext_rows = [
-        [1, "Seringa descartável 10ml sem agulha", "UN", "10", "Descarpack", "\xa080000000001"],
+        [
+            1,
+            "Seringa descartável 10ml sem agulha",
+            "UN",
+            "10",
+            "Descarpack",
+            "\xa080000000001",
+        ],
         [2, "Fita microporosa hipoalergênica", "RL", "5", "Nexcare", "ISENTO"],
         [5, "Atadura de crepe", "PC", "10", "ERIMAX", "80698130001"],
         [10, "Cateter periférico 20G", "UN", "20", "MedPlus", "90000000001"],
@@ -265,20 +441,38 @@ def main() -> None:
     (
         uvicorn,
         Session,
+        AliasKind,
+        IdentityStatus,
+        KnowledgeSource,
+        RelationshipType,
+        VerificationStatus,
         DrugEntity,
         IngestionMetadataEntity,
         MedicalDeviceEntity,
+        ConferenceEntity,
+        ConferenceItemEntity,
         get_engine,
         create_tables,
         app,
+        CommercialKnowledgeRepository,
+        CommercialOfficialSyncService,
     ) = _prepare_env_and_app()
     _seed_database(
         Session,
+        AliasKind,
+        IdentityStatus,
+        KnowledgeSource,
+        RelationshipType,
+        VerificationStatus,
         DrugEntity,
         IngestionMetadataEntity,
         MedicalDeviceEntity,
+        ConferenceEntity,
+        ConferenceItemEntity,
         get_engine,
         create_tables,
+        CommercialKnowledgeRepository,
+        CommercialOfficialSyncService,
     )
     _create_fixture_workbooks()
     uvicorn.run(app, host="127.0.0.1", port=5011, log_level="warning")
