@@ -58,6 +58,8 @@ Configurada em [`src/infra/db/settings/connection.py`](../../src/infra/db/settin
    - `business_identities`, `business_names`, `business_aliases`, `commercial_brands`, `brand_business_associations`, `business_relationships`, `knowledge_import_batches`, `commercial_curation_events` (histórico append-only de curadoria; registros operacionais usam desativação lógica via `is_active`, `deactivated_at` e `deactivation_reason`).
 4. **Memória Operacional e Catálogo de Produtos (Fase 5 — implementada e aplicada ao `mslookup.db` operacional):**
    - `operational_products`, `operational_product_observations`, `operational_sanitary_associations`, `operational_memory_events` (`src/infra/db/entities/operational_memory_entity.py`, criadas automaticamente via `create_tables()` / `ensure_operational_memory_tables(engine)`).
+5. **Apresentações Farmacêuticas Complementares (Fase 6B — implementada localmente apenas em ambiente isolado; não incluída em `create_tables()` e ausente de `mslookup.db`):**
+   - `drug_presentations` e `drug_presentation_ingestion_runs` (`src/infra/db/entities/drug_presentation_entity.py`, criadas explicitamente via `ensure_drug_presentation_tables(engine)`).
 
 ---
 
@@ -146,13 +148,13 @@ Os contratos JSON completos e exemplos de requisição/resposta residem em [`doc
 
 ---
 
-## 10. Arquitetura Futura (Pós-Fase 6A)
+## 10. Arquitetura Futura (Pós-Fase 6B)
 
-1. **Implementado e operacional na Fase 5 (Fases 5A + 5B consolidadas; Fase 5C absorvida pelo catálogo mínimo entregue na Fase 5B):**
-   - Identificação determinística preservando traços técnicos (`src/utils/operational_product_identifier.py`), persistência (`src/repositories/operational_memory_repository.py`), serviço independente (`src/services/operational_memory_service.py`), API `/operational-memory/*` (`src/api/operational_memory_routes.py`), captura segura pós-decisão em `ConferenceService._safe_capture_operational_memory` e pós-importação em `ExternalImportService._capture_applied_external_decisions`, reconciliação idempotente pós-falha em `OperationalMemoryRecoveryService.reconcile_conference_decisions`, reutilização assistida na conferência (`OperationalMemoryReferencesCard.tsx`) via fluxo canônico (`ManualDecisionModal.tsx`), e catálogo mínimo em `/operational-memory` (`OperationalMemoryPage.tsx`, `OperationalProductDetailDrawer.tsx` com exibição humanizada de características técnicas identificadas/conflitantes/desconhecidas e bloco técnico recolhível).
-2. **Implementado localmente em módulo independente na Fase 6A (sem acoplamento ao ranqueamento, sem rota HTTP nem frontend nesta etapa):**
-   - Modelo farmacêutico estruturado (`src/core/models/pharmaceutical.py`), construtor de vocabulário oficial (`src/services/pharmaceutical_vocabulary_service.py`), conversor dimensional seguro (`src/services/pharmaceutical_conversion_service.py`), interpretador de editais e apresentações (`src/services/pharmaceutical_interpreter_service.py`), comparador explicável (`src/services/pharmaceutical_comparator_service.py`) e avaliador experimental (`src/tasks/evaluate_pharmaceutical_interpreter.py`).
+1. **Implementado e operacional até a Fase 6A publicada (`6f8922f`):**
+   - **Fase 5:** memória operacional (`src/services/operational_memory_service.py`), rotas `/operational-memory/*`, captura pós-decisão e pós-importação externa e catálogo `/operational-memory`.
+   - **Fase 6A (publicada em `6f8922f`, consolidada com suporte a `XPE`, `CM`, `GRAN`, `MCG/JATO`, acessório `+ SERINGA`, deduplicação de repetições dimensionalmente equivalentes e separação explícita entre completude e ambiguidade):** modelo farmacêutico (`src/core/models/pharmaceutical.py`), vocabulário (`src/services/pharmaceutical_vocabulary_service.py`), conversor (`src/services/pharmaceutical_conversion_service.py`), interpretador (`src/services/pharmaceutical_interpreter_service.py`), comparador (`src/services/pharmaceutical_comparator_service.py`) e avaliador (`src/tasks/evaluate_pharmaceutical_interpreter.py`).
+2. **Implementado localmente em ambiente isolado na Fase 6B (não commitado, não aplicado a `mslookup.db` e sem rota/UI):**
+   - Entidades e repositório isolados de apresentações (`src/infra/db/entities/drug_presentation_entity.py`, `src/repositories/drug_presentations_repository.py`), ingestão idempotente validada de CMED e cache histórico (`src/services/drug_presentation_ingestion_service.py`), motor especializado de medicamentos com índice em memória e invalidação (`src/services/pharmaceutical_search_service.py`) e bateria experimental A/B/C/D (`src/tasks/evaluate_pharmaceutical_search.py`).
 3. **Próximas etapas planejadas (não iniciadas):**
-   - **Fase 6B — Motor especializado de pesquisa e ranqueamento de medicamentos:** evolução dedicada para pesquisa/pareamento de medicamentos sobre a base local, aproveitando a fundação da Fase 6A e `CommercialIdentityResolverService`/`CommercialSearchBridgeService` de forma isolada de `medical_devices_search_v2` e sem alterar o comportamento atual até autorização explícita.
+   - **Fase 6C — Integração controlada da pesquisa e conferência de medicamentos:** definição eventual de contrato de API/UI e fluxo de conferência de medicamentos aproveitando `PharmaceuticalSearchService` após homologação isolada e eventual autorização de ingestão de apresentações em `mslookup.db`, mantendo separação de domínios frente a `medical_devices_search_v2`.
    - Curadoria e população segura de `commercial_brands` e `brand_business_associations` para dispositivos médicos (`brand_divergence_status != "UNRESOLVED"` e `manual_unverified == False`).
-   - Aproveitamento auditado de catálogos legados adicionais e eventual ingestão oficial de apresentações farmacêuticas da Anvisa quando autorizado.

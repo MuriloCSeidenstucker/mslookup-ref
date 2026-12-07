@@ -160,6 +160,8 @@ _APPROXIMATE_STOP_WORDS = frozenset(
 class VocabularyBuildResult:
     entries: dict[str, VocabularyEntry]
     ordered_entries: tuple[VocabularyEntry, ...]
+    single_word_entries: tuple[VocabularyEntry, ...]
+    first_token_index: dict[str, tuple[VocabularyEntry, ...]]
     token_index: dict[str, tuple[VocabularyEntry, ...]]
     commercial_names: frozenset[str]
     source_rows_scanned: int
@@ -296,6 +298,7 @@ class PharmaceuticalVocabularyService:
 
         entries: dict[str, VocabularyEntry] = {}
         token_index_lists: dict[str, list[VocabularyEntry]] = {}
+        first_token_lists: dict[str, list[VocabularyEntry]] = {}
         for norm, origs in originals_map.items():
             tokens = _tokenize(norm)
             if not tokens:
@@ -311,6 +314,11 @@ class PharmaceuticalVocabularyService:
                 tokens=tokens,
             )
             entries[norm] = entry
+            first_tok = tokens[0]
+            first_token_lists.setdefault(first_tok, []).append(entry)
+            first_hyphenless = first_tok.replace("-", "")
+            if first_hyphenless != first_tok:
+                first_token_lists.setdefault(first_hyphenless, []).append(entry)
             for token in set(tokens):
                 if len(token) >= 3 and token not in SALT_OR_ESTER_TOKENS:
                     token_index_lists.setdefault(token, []).append(entry)
@@ -325,6 +333,20 @@ class PharmaceuticalVocabularyService:
                 ),
             )
         )
+        single_word_entries = tuple(e for e in ordered if e.word_count == 1)
+        first_token_index = {
+            tok: tuple(
+                sorted(
+                    set(items),
+                    key=lambda item: (
+                        -item.word_count,
+                        -len(item.normalized_name),
+                        item.normalized_name,
+                    ),
+                )
+            )
+            for tok, items in first_token_lists.items()
+        }
         token_index = {
             token: tuple(
                 sorted(
@@ -351,6 +373,8 @@ class PharmaceuticalVocabularyService:
             VocabularyBuildResult(
                 entries=entries,
                 ordered_entries=ordered,
+                single_word_entries=single_word_entries,
+                first_token_index=first_token_index,
                 token_index=token_index,
                 commercial_names=comm_names,
                 source_rows_scanned=rows_count,
@@ -462,7 +486,25 @@ class PharmaceuticalVocabularyService:
         matched_canonicals: set[str],
     ) -> str:
         updated = working
-        for entry in self.__vocab.ordered_entries:
+        present_tokens = set(_tokenize(working))
+        if not present_tokens:
+            return updated
+        candidate_entries_set: set[VocabularyEntry] = set()
+        for tok in present_tokens:
+            candidate_entries_set.update(self.__vocab.first_token_index.get(tok, ()))
+            if "-" in tok:
+                candidate_entries_set.update(
+                    self.__vocab.first_token_index.get(tok.replace("-", ""), ())
+                )
+        candidate_entries = sorted(
+            candidate_entries_set,
+            key=lambda item: (
+                -item.word_count,
+                -len(item.normalized_name),
+                item.normalized_name,
+            ),
+        )
+        for entry in candidate_entries:
             if len(entry.normalized_name) < 3:
                 continue
             variants = [entry.normalized_name]
@@ -635,9 +677,7 @@ class PharmaceuticalVocabularyService:
             exact_family = self.__vocab.token_index.get(tok, ())
             best_entry: VocabularyEntry | None = None
             best_ratio = 0.0
-            for entry in self.__vocab.ordered_entries:
-                if entry.word_count > 1:
-                    continue
+            for entry in self.__vocab.single_word_entries:
                 if entry.normalized_name[0] != tok[0]:
                     continue
                 if abs(len(entry.normalized_name) - len(tok)) > 2:
