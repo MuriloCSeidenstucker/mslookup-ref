@@ -146,11 +146,13 @@ Os contratos JSON completos e exemplos de requisição/resposta residem em [`doc
 
 ---
 
-## 10. Arquitetura Futura (Não Implementada — Pós-Fase 5)
+## 10. Arquitetura Futura (Pós-Fase 6A)
 
 1. **Implementado e operacional na Fase 5 (Fases 5A + 5B consolidadas; Fase 5C absorvida pelo catálogo mínimo entregue na Fase 5B):**
    - Identificação determinística preservando traços técnicos (`src/utils/operational_product_identifier.py`), persistência (`src/repositories/operational_memory_repository.py`), serviço independente (`src/services/operational_memory_service.py`), API `/operational-memory/*` (`src/api/operational_memory_routes.py`), captura segura pós-decisão em `ConferenceService._safe_capture_operational_memory` e pós-importação em `ExternalImportService._capture_applied_external_decisions`, reconciliação idempotente pós-falha em `OperationalMemoryRecoveryService.reconcile_conference_decisions`, reutilização assistida na conferência (`OperationalMemoryReferencesCard.tsx`) via fluxo canônico (`ManualDecisionModal.tsx`), e catálogo mínimo em `/operational-memory` (`OperationalMemoryPage.tsx`, `OperationalProductDetailDrawer.tsx` com exibição humanizada de características técnicas identificadas/conflitantes/desconhecidas e bloco técnico recolhível).
-2. **Próximas etapas planejadas (não iniciadas):**
-   - **Fase 6 — Motor especializado de medicamentos:** evolução dedicada para pesquisa e interpretação farmacêutica (princípio ativo, concentração, forma farmacêutica e apresentação), reutilizando `CommercialIdentityResolverService` e `CommercialSearchBridgeService` de forma isolada por domínio.
+2. **Implementado localmente em módulo independente na Fase 6A (sem acoplamento ao ranqueamento, sem rota HTTP nem frontend nesta etapa):**
+   - Modelo farmacêutico estruturado (`src/core/models/pharmaceutical.py`), construtor de vocabulário oficial (`src/services/pharmaceutical_vocabulary_service.py`), conversor dimensional seguro (`src/services/pharmaceutical_conversion_service.py`), interpretador de editais e apresentações (`src/services/pharmaceutical_interpreter_service.py`), comparador explicável (`src/services/pharmaceutical_comparator_service.py`) e avaliador experimental (`src/tasks/evaluate_pharmaceutical_interpreter.py`).
+3. **Próximas etapas planejadas (não iniciadas):**
+   - **Fase 6B — Motor especializado de pesquisa e ranqueamento de medicamentos:** evolução dedicada para pesquisa/pareamento de medicamentos sobre a base local, aproveitando a fundação da Fase 6A e `CommercialIdentityResolverService`/`CommercialSearchBridgeService` de forma isolada de `medical_devices_search_v2` e sem alterar o comportamento atual até autorização explícita.
    - Curadoria e população segura de `commercial_brands` e `brand_business_associations` para dispositivos médicos (`brand_divergence_status != "UNRESOLVED"` e `manual_unverified == False`).
-   - Aproveitamento auditado de catálogos legados adicionais (`pdf_db.json`).
+   - Aproveitamento auditado de catálogos legados adicionais e eventual ingestão oficial de apresentações farmacêuticas da Anvisa quando autorizado.
