@@ -79,14 +79,12 @@ class OperationalMemoryRecoveryService:
         )
         return conference, items
 
-    def _latest_decision_event_map(self, conference_id: str) -> dict[str, str]:
+    def _latest_decision_event_map(
+        self, conference_id: str
+    ) -> dict[str, ConferenceDecisionEventEntity]:
         rows = list(
-            self.session.execute(
-                select(
-                    ConferenceDecisionEventEntity.item_id,
-                    ConferenceDecisionEventEntity.id,
-                    ConferenceDecisionEventEntity.event_sequence,
-                )
+            self.session.scalars(
+                select(ConferenceDecisionEventEntity)
                 .where(ConferenceDecisionEventEntity.conference_id == conference_id)
                 .order_by(
                     ConferenceDecisionEventEntity.item_id.asc(),
@@ -94,9 +92,9 @@ class OperationalMemoryRecoveryService:
                 )
             ).all()
         )
-        latest: dict[str, str] = {}
-        for item_id, event_id, _seq in rows:
-            latest[item_id] = event_id
+        latest: dict[str, ConferenceDecisionEventEntity] = {}
+        for ev in rows:
+            latest[ev.item_id] = ev
         return latest
 
     def preview_conference_recovery(self, conference_id: str) -> dict:
@@ -413,6 +411,9 @@ class OperationalMemoryRecoveryService:
             },
         }
 
+    def reconcile_conference_decisions(self, conference_id: str) -> dict:
+        return self.apply_preview_to_isolated_catalog(conference_id)
+
     def apply_preview_to_isolated_catalog(self, conference_id: str) -> dict:
         conference, items = self._get_conference_and_items(conference_id)
         latest_events = self._latest_decision_event_map(conference_id)
@@ -424,17 +425,43 @@ class OperationalMemoryRecoveryService:
         observations_reused = 0
         associations_created = 0
         associations_reused = 0
+        reconciled_changes = 0
         skipped_pending = 0
         skipped_exempt = 0
         blocked_unresolved_associations = 0
 
         try:
             for item in items:
+                latest_event = latest_events.get(item.id)
+                existing_item_assocs = (
+                    memory_svc.repo.list_associations_by_conference_item(
+                        item.id, include_inactive=False
+                    )
+                )
+
                 if item.decision_type == SanitaryDecisionType.PENDING:
+                    if existing_item_assocs:
+                        memory_svc.capture_conference_decision(
+                            conference=conference,
+                            item=item,
+                            decision_event=latest_event,
+                            confirm_in_catalog=False,
+                            actor="recovery_reconciliation",
+                        )
+                        reconciled_changes += 1
                     skipped_pending += 1
                     continue
 
                 if item.decision_type in NON_REUSABLE_EXEMPT_TYPES:
+                    if existing_item_assocs:
+                        memory_svc.capture_conference_decision(
+                            conference=conference,
+                            item=item,
+                            decision_event=latest_event,
+                            confirm_in_catalog=False,
+                            actor="recovery_reconciliation",
+                        )
+                        reconciled_changes += 1
                     skipped_exempt += 1
                     continue
 
@@ -447,10 +474,39 @@ class OperationalMemoryRecoveryService:
                 if lookup_res.found and not lookup_res.is_ambiguous:
                     official_base = lookup_res.candidates[0].base
 
+                if existing_item_assocs:
+                    active_regs = {a.registration_number for a in existing_item_assocs}
+                    if item.brand_divergence_status == "UNRESOLVED" or (
+                        reg_raw and active_regs != {reg_raw}
+                    ):
+                        memory_svc.capture_conference_decision(
+                            conference=conference,
+                            item=item,
+                            decision_event=latest_event,
+                            confirm_in_catalog=False,
+                            actor="recovery_reconciliation",
+                        )
+                        reconciled_changes += 1
+                        observations_reused += 1
+                        if item.brand_divergence_status == "UNRESOLVED":
+                            blocked_unresolved_associations += 1
+                        else:
+                            associations_created += 1
+                        continue
+
                 obs_key = f"conf_item:{conference.id}:{item.id}"
+                online_obs_key = (
+                    f"conf_obs:{item.id}:{latest_event.id}"
+                    if latest_event is not None
+                    else None
+                )
                 existing_obs = memory_svc.repo.get_observation_by_idempotency_key(
                     obs_key
                 )
+                if existing_obs is None and online_obs_key:
+                    existing_obs = memory_svc.repo.get_observation_by_idempotency_key(
+                        online_obs_key
+                    )
                 if existing_obs is not None:
                     observations_reused += 1
                     prod = memory_svc.repo.get_product_by_id(existing_obs.product_id)
@@ -491,22 +547,32 @@ class OperationalMemoryRecoveryService:
                 if not reg_raw or not normalize_digits(reg_raw):
                     continue
 
-                assoc_key = f"conf_assoc:{conference.id}:{item.id}:{reg_raw}"
                 origin = _map_decision_source_to_origin(item.decision_source)
+                cat = _map_decision_type_to_category(item.decision_type)
+                already_active = any(
+                    a.product_id == prod.id
+                    and a.registration_number == reg_raw
+                    and a.sanitary_category == cat
+                    and a.origin == origin
+                    for a in existing_item_assocs
+                )
+                if already_active:
+                    associations_reused += 1
+                    continue
+
+                assoc_key = f"conf_assoc:{conference.id}:{item.id}:{reg_raw}"
                 _, created_assoc = memory_svc.register_association(
                     product_id=prod.id,
                     registration_number=reg_raw,
-                    sanitary_category=_map_decision_type_to_category(
-                        item.decision_type
-                    ),
+                    sanitary_category=cat,
                     origin=origin,
                     conference_id=conference.id,
                     conference_item_id=item.id,
-                    decision_event_id=latest_events.get(item.id),
+                    decision_event_id=latest_event.id if latest_event else None,
                     source_observation_id=obs.id,
                     brand_divergence_status=item.brand_divergence_status,
                     evidence=(
-                        f"Recuperado experimentalmente da conferência {conference.name} "
+                        f"Recuperado da conferência {conference.name} "
                         f"(item {item.item_number}, origem {origin})"
                     ),
                     notes="Referência histórica não revisada (requer confirmação explícita).",
@@ -528,6 +594,7 @@ class OperationalMemoryRecoveryService:
                 "observations_reused": observations_reused,
                 "associations_created": associations_created,
                 "associations_reused": associations_reused,
+                "reconciled_changes": reconciled_changes,
                 "skipped_pending": skipped_pending,
                 "skipped_exempt": skipped_exempt,
                 "blocked_unresolved_associations": blocked_unresolved_associations,

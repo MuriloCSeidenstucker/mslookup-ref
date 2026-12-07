@@ -48,3 +48,7 @@ class ConferenceFinalizationError(BadRequestDomainError):
 
 class CommercialKnowledgeUnavailableError(DomainError):
     """Exceção lançada quando as tabelas de conhecimento comercial não estão disponíveis no banco."""
+
+
+class OperationalMemoryUnavailableError(DomainError):
+    """Exceção lançada quando as tabelas de memória operacional não estão disponíveis no banco."""

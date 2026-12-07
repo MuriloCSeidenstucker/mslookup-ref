@@ -7,11 +7,19 @@ import type {
 } from "../api/types";
 import { buildExportPreviewText } from "../utils/sanitary";
 
+export interface ManualDecisionPrefill {
+  decision_type?: SanitaryDecisionType;
+  registration_number?: string;
+  holder_name?: string | null;
+  notes?: string | null;
+}
+
 interface ManualDecisionModalProps {
   open: boolean;
   item: ConferenceItem;
   saving: boolean;
   errorMessage: string | null;
+  prefill?: ManualDecisionPrefill | null;
   onClose: () => void;
   onSubmit: (payload: ItemDecisionRequest) => Promise<void>;
 }
@@ -30,6 +38,7 @@ export function ManualDecisionModal({
   item,
   saving,
   errorMessage,
+  prefill,
   onClose,
   onSubmit,
 }: ManualDecisionModalProps) {
@@ -48,18 +57,23 @@ export function ManualDecisionModal({
   const [supportingLink, setSupportingLink] = useState("");
   const [normativeArticle, setNormativeArticle] = useState("");
   const [officialVerified, setOfficialVerified] = useState(false);
+  const [confirmInOperationalMemory, setConfirmInOperationalMemory] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
     const rawType = (item.decision_type as SanitaryDecisionType) || "PENDING";
-    const initialType = rawType === "PENDING" ? "REGISTERED" : rawType;
-    const initReg = item.selected_registration_number || "";
+    const initialType =
+      prefill?.decision_type || (rawType === "PENDING" ? "REGISTERED" : rawType);
+    const initReg =
+      prefill?.registration_number !== undefined
+        ? prefill.registration_number
+        : item.selected_registration_number || "";
     const initAct = item.normative_act || "";
     const initArticle = item.normative_article || "";
     const initModel = item.selected_model || "";
     const initJust = item.justification || "";
-    const initCustom = item.custom_export_text || "";
+    const initCustom = prefill ? "" : item.custom_export_text || "";
 
     setDecisionType(initialType);
     setRegistrationNumber(initReg);
@@ -67,12 +81,13 @@ export function ManualDecisionModal({
     setNormativeArticle(initArticle);
     setModel(initModel);
     setJustification(initJust);
-    setNotes(item.notes || "");
+    setNotes(prefill?.notes ?? (item.notes || ""));
     setManufacturerName(item.selected_manufacturer_name || "");
-    setHolderName(item.selected_holder_name || "");
+    setHolderName(prefill?.holder_name ?? (item.selected_holder_name || ""));
     setSupportingLink(item.supporting_link || "");
-    setOfficialVerified(item.official_verified);
-    setShowComplementary(false);
+    setOfficialVerified(prefill ? false : item.official_verified);
+    setConfirmInOperationalMemory(false);
+    setShowComplementary(Boolean(prefill?.notes || prefill?.holder_name));
     setLocalError(null);
 
     if (initCustom.trim()) {
@@ -93,7 +108,7 @@ export function ManualDecisionModal({
       );
       setExportTextEdited(false);
     }
-  }, [open, item]);
+  }, [open, item, prefill]);
 
   const isRegOrNotif =
     decisionType === "REGISTERED" ||
@@ -186,6 +201,10 @@ export function ManualDecisionModal({
       notes: notes.trim() || null,
       custom_export_text: customPayloadText,
       official_verified: officialVerified,
+      confirm_in_operational_memory:
+        isRegOrNotif && item.brand_divergence_status !== "UNRESOLVED"
+          ? confirmInOperationalMemory
+          : false,
     });
   }
 
@@ -437,6 +456,26 @@ export function ManualDecisionModal({
                     />
                     <span>Consulta confirmada no portal oficial da Anvisa pelo usuário</span>
                   </label>
+
+                  {isRegOrNotif && (
+                    <label className="flex items-start gap-2.5 rounded-lg border border-outline-variant bg-surface-lowest p-3 text-[13px] text-on-surface">
+                      <input
+                        type="checkbox"
+                        disabled={item.brand_divergence_status === "UNRESOLVED"}
+                        checked={confirmInOperationalMemory}
+                        onChange={(e) =>
+                          setConfirmInOperationalMemory(e.target.checked)
+                        }
+                        className="mt-0.5 h-4 w-4 rounded border-outline-variant text-primary focus:ring-primary disabled:opacity-50"
+                      />
+                      <span>
+                        Confirmar também esta associação na memória operacional
+                        {item.brand_divergence_status === "UNRESOLVED"
+                          ? " (bloqueado por divergência comercial UNRESOLVED)"
+                          : ""}
+                      </span>
+                    </label>
+                  )}
                 </div>
               )}
             </div>

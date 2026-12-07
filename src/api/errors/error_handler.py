@@ -8,6 +8,7 @@ from src.core.errors.domain_errors import (
     DrugNotFoundError,
     InvalidFilterError,
     NotFoundDomainError,
+    OperationalMemoryUnavailableError,
 )
 
 logger = logging.getLogger(__name__)
@@ -34,6 +35,19 @@ def handle_errors(error: Exception) -> JSONResponse:
                 "errors": [
                     {
                         "title": "CommercialKnowledgeUnavailable",
+                        "detail": str(error),
+                    }
+                ]
+            },
+        )
+
+    if isinstance(error, OperationalMemoryUnavailableError):
+        return JSONResponse(
+            status_code=503,
+            content={
+                "errors": [
+                    {
+                        "title": "OperationalMemoryUnavailable",
                         "detail": str(error),
                     }
                 ]

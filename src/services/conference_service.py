@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -41,10 +42,13 @@ from src.services.excel_proposal_service import (
     export_conference_excel,
     parse_proposal_excel,
 )
+from src.services.operational_memory_service import OperationalMemoryService
 from src.services.sanitary_registration_lookup_service import (
     SanitaryRegistrationLookupService,
 )
 from src.utils.device_search_tokens import normalize_digits
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -62,6 +66,8 @@ class DecisionPayload:
     notes: Optional[str] = None
     custom_export_text: Optional[str] = None
     official_verified: bool = False
+    confirm_in_operational_memory: bool = False
+    operational_memory_evidence: Optional[str] = None
 
 
 class ConferenceService:
@@ -409,7 +415,7 @@ class ConferenceService:
             if dtype == SanitaryDecisionType.PENDING
             else DecisionEventAction.SET_DECISION.value
         )
-        self._record_decision_event(
+        recorded_event = self._record_decision_event(
             item=item,
             action_type=action_type,
             chosen_candidate=chosen_candidate,
@@ -418,11 +424,21 @@ class ConferenceService:
         )
 
         self.__session.commit()
+        capture_result = self._safe_capture_operational_memory(
+            conference=conference,
+            item=item,
+            decision_event=recorded_event,
+            confirm_in_catalog=payload.confirm_in_operational_memory,
+            confirmation_evidence=self._clean_optional_text(
+                payload.operational_memory_evidence
+            ),
+        )
 
         result = self.serialize_item(item)
         result["next_pending_item_id"] = self.__repo.find_next_pending_item_id(
             conference_id, item.row_order
         )
+        result["operational_memory_capture"] = capture_result
         return result
 
     def remove_item_decision(self, conference_id: str, item_id: str) -> dict:
@@ -523,7 +539,7 @@ class ConferenceService:
             if item.selected_candidate_id
             else None
         )
-        self._record_decision_event(
+        recorded_event = self._record_decision_event(
             item=item,
             action_type=DecisionEventAction.RESOLVE_BRAND_DIVERGENCE.value,
             chosen_candidate=chosen_candidate,
@@ -538,10 +554,18 @@ class ConferenceService:
             },
         )
         self.__session.commit()
+        capture_result = self._safe_capture_operational_memory(
+            conference=conference,
+            item=item,
+            decision_event=recorded_event,
+            confirm_in_catalog=False,
+            confirmation_evidence=None,
+        )
         result = self.serialize_item(item)
         result["next_pending_item_id"] = self.__repo.find_next_pending_item_id(
             conference_id, item.row_order
         )
+        result["operational_memory_capture"] = capture_result
         return result
 
     def get_item_history(self, conference_id: str, item_id: str) -> dict:
@@ -806,6 +830,42 @@ class ConferenceService:
         self.__repo.add_decision_event(snap)
         self.__session.flush()
 
+    def _safe_capture_operational_memory(
+        self,
+        *,
+        conference: ConferenceEntity,
+        item: ConferenceItemEntity,
+        decision_event: Optional[ConferenceDecisionEventEntity],
+        confirm_in_catalog: bool,
+        confirmation_evidence: Optional[str],
+    ) -> dict:
+        try:
+            mem_service = OperationalMemoryService(self.__session)
+            return mem_service.capture_conference_decision(
+                conference=conference,
+                item=item,
+                decision_event=decision_event,
+                confirm_in_catalog=confirm_in_catalog,
+                confirmation_evidence=confirmation_evidence,
+                actor="conference_operator",
+            )
+        except Exception as exc:
+            logger.warning(
+                "Falha não bloqueante na captura de memória operacional (item=%s): %s",
+                item.id,
+                exc,
+                exc_info=True,
+            )
+            try:
+                self.__session.rollback()
+            except Exception:
+                pass
+            return {
+                "captured": False,
+                "tables_available": True,
+                "error": str(exc),
+            }
+
     def _record_decision_event(
         self,
         *,
@@ -815,7 +875,7 @@ class ConferenceService:
         conference_base_updated_at: Optional[str],
         now: datetime,
         external_metadata: Optional[dict] = None,
-    ) -> None:
+    ) -> ConferenceDecisionEventEntity:
         prev = self.__repo.get_latest_decision_event(item.id)
         search_event = self.__repo.get_search_event(item.last_search_event_id)
         search_origin = search_event.search_origin if search_event else None
@@ -913,6 +973,7 @@ class ConferenceService:
             created_at=now,
         )
         self.__repo.add_decision_event(event)
+        return event
 
     @staticmethod
     def serialize_search_event(event: ConferenceSearchEventEntity) -> dict:

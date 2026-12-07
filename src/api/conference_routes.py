@@ -257,6 +257,8 @@ def set_conference_item_decision(
             notes=payload.notes,
             custom_export_text=payload.custom_export_text,
             official_verified=payload.official_verified,
+            confirm_in_operational_memory=payload.confirm_in_operational_memory,
+            operational_memory_evidence=payload.operational_memory_evidence,
         ),
     )
 

@@ -3,10 +3,17 @@ import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
-from sqlalchemy import inspect
+from sqlalchemy import inspect, select
 from sqlalchemy.orm import Session
 
-from src.core.errors.domain_errors import BadRequestDomainError, NotFoundDomainError
+from src.core.errors.domain_errors import (
+    BadRequestDomainError,
+    ConferenceItemNotFoundError,
+    ConferenceNotFoundError,
+    NotFoundDomainError,
+    OperationalMemoryUnavailableError,
+)
+from src.core.models.conferences import DecisionSource, SanitaryDecisionType
 from src.core.models.operational_memory import (
     AssociationOrigin,
     MemoryEventAction,
@@ -17,6 +24,12 @@ from src.core.models.operational_memory import (
     OperationalReviewStatus,
     SanitaryCategory,
 )
+from src.infra.db.entities.conference_entity import (
+    ConferenceDecisionEventEntity,
+    ConferenceEntity,
+    ConferenceItemEntity,
+)
+from src.infra.db.entities.medical_device_entity import IngestionMetadataEntity
 from src.infra.db.entities.operational_memory_entity import (
     OperationalMemoryEventEntity,
     OperationalProductEntity,
@@ -35,6 +48,7 @@ from src.utils.device_search_tokens import extract_product_tokens_v2, normalize_
 from src.utils.operational_product_identifier import (
     compare_technical_profiles,
     deserialize_technical_profile,
+    extract_detailed_technical_profile,
     identify_product,
 )
 
@@ -112,9 +126,32 @@ class OperationalMemoryService:
 
     def _require_tables(self) -> None:
         if not has_operational_memory_tables(self.session):
-            raise BadRequestDomainError(
-                "Tabelas de memória operacional ainda não foram inicializadas neste banco."
+            raise OperationalMemoryUnavailableError(
+                "Base de memória operacional ainda não foi aplicada ao banco de dados atual."
             )
+
+    def _current_official_base_version(self, base: Optional[str]) -> Optional[str]:
+        if base != "medical_devices":
+            return None
+        insp = inspect(self.session.connection())
+        if not insp.has_table("ingestion_metadata"):
+            return None
+        row = self.session.get(IngestionMetadataEntity, "medical_devices")
+        return row.source_updated_at if row is not None else None
+
+    def get_status(self) -> dict:
+        tables_available = has_operational_memory_tables(self.session)
+        if not tables_available:
+            return {
+                "tables_available": False,
+                "message": "Base de memória operacional ainda não foi aplicada ao banco de dados atual.",
+                "summary": None,
+            }
+        return {
+            "tables_available": True,
+            "message": None,
+            "summary": self.repo.get_summary_counts(),
+        }
 
     def _finish_tx(self) -> None:
         if self.auto_commit:
@@ -170,12 +207,15 @@ class OperationalMemoryService:
                 None,
             )
         unique = res.candidates[0]
-        snapshot_json = json.dumps(unique.to_metadata_dict(), ensure_ascii=False)
+        snapshot_payload = unique.to_metadata_dict()
+        base_ver = self._current_official_base_version(unique.base)
+        snapshot_payload["base_source_updated_at"] = base_ver
+        snapshot_json = json.dumps(snapshot_payload, ensure_ascii=False)
         return (
             OfficialPresenceStatus.PRESENT_SINGLE,
             unique.base,
             snapshot_json,
-            unique.validity_raw,
+            base_ver or unique.validity_raw,
         )
 
     def _record_event(
@@ -965,10 +1005,15 @@ class OperationalMemoryService:
                 )
 
                 assoc.official_presence_status = new_presence
-                assoc.official_base = new_base
-                assoc.official_snapshot_json = new_snapshot_json
+                if new_base and new_base != "ABSENT":
+                    assoc.official_base = new_base
+                elif assoc.official_base is None:
+                    assoc.official_base = new_base
+                if new_snapshot_json is not None:
+                    assoc.official_snapshot_json = new_snapshot_json
                 assoc.official_checked_at = now
-                assoc.base_source_updated_at = new_validity
+                if new_validity is not None:
+                    assoc.base_source_updated_at = new_validity
                 assoc.updated_at = now
 
                 if changed_to_risk or (
@@ -1149,4 +1194,758 @@ class OperationalMemoryService:
             "brand_variant_groups": brand_variant_groups,
             "product_association_conflicts": product_association_conflicts,
             "shared_registration_numbers": shared_registration_numbers,
+        }
+
+    def list_products(
+        self,
+        *,
+        q: Optional[str] = None,
+        filter_mode: str = "all",
+        domain: Optional[str] = None,
+        include_inactive: bool = False,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> dict:
+        if not has_operational_memory_tables(self.session):
+            return {
+                "tables_available": False,
+                "message": "Base de memória operacional ainda não foi aplicada ao banco de dados atual.",
+                "total": 0,
+                "page": page,
+                "page_size": page_size,
+                "count": 0,
+                "items": [],
+            }
+        rows, total = self.repo.search_products(
+            q=q,
+            filter_mode=filter_mode,
+            domain=domain,
+            include_inactive=include_inactive,
+            page=page,
+            page_size=page_size,
+        )
+        items: list[dict] = []
+        for prod in rows:
+            assocs = self.repo.list_associations(
+                product_id=prod.id, include_inactive=include_inactive
+            )
+            active_assocs = [a for a in assocs if a.is_active]
+            distinct_regs = {a.registration_number for a in active_assocs}
+            obs_list = self.repo.list_observations_for_product(prod.id)
+            item_dict = _serialize_product(prod)
+            item_dict["technical_features"] = json.loads(
+                prod.technical_features_json or "{}"
+            )
+            item_dict["observations_count"] = len(obs_list)
+            item_dict["active_associations_count"] = len(active_assocs)
+            item_dict["distinct_registrations_count"] = len(distinct_regs)
+            item_dict["has_conflicts"] = len(distinct_regs) > 1
+            item_dict["has_pending_revaluation"] = any(
+                a.review_status == OperationalReviewStatus.PENDING_REVALUATION
+                for a in active_assocs
+            )
+            item_dict["confirmed_count"] = sum(
+                1
+                for a in active_assocs
+                if a.review_status == OperationalReviewStatus.OPERATIONAL_CONFIRMED
+            )
+            item_dict["unreviewed_count"] = sum(
+                1
+                for a in active_assocs
+                if a.review_status == OperationalReviewStatus.UNREVIEWED_REFERENCE
+            )
+            item_dict["absent_official_count"] = sum(
+                1
+                for a in active_assocs
+                if a.official_presence_status == OfficialPresenceStatus.ABSENT
+            )
+            item_dict["associations"] = [_serialize_association(a) for a in assocs]
+            items.append(item_dict)
+
+        return {
+            "tables_available": True,
+            "message": None,
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "count": len(items),
+            "items": items,
+        }
+
+    def get_product_detail(self, product_id: str) -> dict:
+        self._require_tables()
+        prod = self.repo.get_product_by_id(product_id)
+        if prod is None:
+            raise NotFoundDomainError(
+                f"Produto operacional '{product_id}' não encontrado."
+            )
+        observations = self.repo.list_observations_for_product(product_id)
+        assocs = self.repo.list_associations(
+            product_id=product_id, include_inactive=True
+        )
+        official_cache: dict[
+            str, tuple[str, Optional[str], Optional[dict], Optional[str]]
+        ] = {}
+        serialized_assocs: list[dict] = []
+        for assoc in assocs:
+            payload = _serialize_association(assoc)
+            payload["created_at"] = (
+                assoc.created_at.isoformat() if assoc.created_at else None
+            )
+            payload["updated_at"] = (
+                assoc.updated_at.isoformat() if assoc.updated_at else None
+            )
+            payload["official_snapshot"] = (
+                json.loads(assoc.official_snapshot_json)
+                if assoc.official_snapshot_json
+                else None
+            )
+            if assoc.registration_number not in official_cache:
+                cur_pres, cur_base, cur_snap_json, cur_ver = (
+                    self._lookup_official_status(assoc.registration_number)
+                )
+                official_cache[assoc.registration_number] = (
+                    cur_pres,
+                    cur_base,
+                    json.loads(cur_snap_json) if cur_snap_json else None,
+                    cur_ver,
+                )
+            cur_pres, cur_base, cur_snap, cur_ver = official_cache[
+                assoc.registration_number
+            ]
+            payload["current_official_presence"] = cur_pres
+            payload["current_official_base"] = cur_base
+            payload["current_official_snapshot"] = cur_snap
+            payload["current_base_source_updated_at"] = cur_ver
+            payload["snapshot_differs_from_current"] = bool(
+                assoc.official_presence_status != OfficialPresenceStatus.NOT_CHECKED
+                and (
+                    assoc.official_presence_status != cur_pres
+                    or assoc.official_snapshot_json
+                    != (json.dumps(cur_snap, ensure_ascii=False) if cur_snap else None)
+                )
+            )
+            serialized_assocs.append(payload)
+
+        active_regs = {a.registration_number for a in assocs if a.is_active}
+        prod_dict = _serialize_product(prod)
+        prod_dict["technical_features"] = json.loads(
+            prod.technical_features_json or "{}"
+        )
+        prod_dict["created_at"] = (
+            prod.created_at.isoformat() if prod.created_at else None
+        )
+        prod_dict["updated_at"] = (
+            prod.updated_at.isoformat() if prod.updated_at else None
+        )
+
+        return {
+            "product": prod_dict,
+            "has_conflicts": len(active_regs) > 1,
+            "observations": [
+                {
+                    "id": obs.id,
+                    "product_id": obs.product_id,
+                    "conference_id": obs.conference_id,
+                    "conference_name": obs.conference_name,
+                    "conference_item_id": obs.conference_item_id,
+                    "item_number": obs.item_number,
+                    "observed_domain": obs.observed_domain,
+                    "observed_description": obs.observed_description,
+                    "observed_brand": obs.observed_brand,
+                    "commercial_identity_id": obs.commercial_identity_id,
+                    "brand_divergence_status": obs.brand_divergence_status,
+                    "technical_fingerprint": obs.technical_fingerprint,
+                    "source": obs.source,
+                    "source_decision_type": obs.source_decision_type,
+                    "source_decision_source": obs.source_decision_source,
+                    "observed_registration_number": obs.observed_registration_number,
+                    "notes": obs.notes,
+                    "observed_at": (
+                        obs.observed_at.isoformat() if obs.observed_at else None
+                    ),
+                }
+                for obs in observations
+            ],
+            "associations": serialized_assocs,
+            "history": self.get_history(product_id=product_id),
+        }
+
+    def capture_conference_decision(
+        self,
+        *,
+        conference: ConferenceEntity,
+        item: ConferenceItemEntity,
+        decision_event: Optional[ConferenceDecisionEventEntity] = None,
+        confirm_in_catalog: bool = False,
+        confirmation_evidence: Optional[str] = None,
+        actor: str = "conference_decision",
+    ) -> dict:
+        if not has_operational_memory_tables(self.session):
+            return {"captured": False, "tables_available": False}
+
+        prev_auto_commit = self.auto_commit
+        self.auto_commit = False
+        result_payload: dict
+        try:
+            with self.session.begin_nested():
+                existing_item_assocs = self.repo.list_associations_by_conference_item(
+                    item.id, include_inactive=False
+                )
+                dtype = item.decision_type
+
+                if dtype == SanitaryDecisionType.PENDING.value:
+                    deactivated_count = 0
+                    for old_a in existing_item_assocs:
+                        self.deactivate_association(
+                            association_id=old_a.id,
+                            reason="Decisão da conferência de origem limpa para PENDING",
+                            actor=actor,
+                        )
+                        deactivated_count += 1
+                    result_payload = {
+                        "captured": True,
+                        "tables_available": True,
+                        "action": "CLEARED_ITEM_OCCURRENCE",
+                        "deactivated_count": deactivated_count,
+                    }
+                elif dtype in (
+                    SanitaryDecisionType.EXEMPT.value,
+                    SanitaryDecisionType.NOT_APPLICABLE.value,
+                    SanitaryDecisionType.OTHER.value,
+                ):
+                    obs_key = (
+                        f"conf_obs:{item.id}:{decision_event.id}"
+                        if decision_event is not None
+                        else f"conf_obs:{item.id}:{dtype}:{item.brand_divergence_status or ''}"
+                    )
+                    prod, obs, _ = self.record_observation(
+                        description=item.description,
+                        brand=item.offered_brand,
+                        manufacturer=item.extra_manufacturer,
+                        source=OperationalCatalogSource.CONFERENCE_HISTORY,
+                        source_reference=f"conference:{conference.id}:item:{item.item_number}",
+                        conference_id=conference.id,
+                        conference_name=conference.name,
+                        conference_item_id=item.id,
+                        item_number=item.item_number,
+                        brand_divergence_status=item.brand_divergence_status,
+                        source_decision_type=dtype,
+                        source_decision_source=item.decision_source,
+                        notes=item.notes,
+                        idempotency_key=obs_key,
+                        actor=actor,
+                    )
+                    deactivated_count = 0
+                    for old_a in existing_item_assocs:
+                        self.deactivate_association(
+                            association_id=old_a.id,
+                            reason=f"Decisão da conferência alterada para {dtype}",
+                            actor=actor,
+                        )
+                        deactivated_count += 1
+                    result_payload = {
+                        "captured": True,
+                        "tables_available": True,
+                        "action": "OBSERVATION_ONLY_NON_NUMBERED",
+                        "product_id": prod.id,
+                        "observation_id": obs.id,
+                        "deactivated_count": deactivated_count,
+                    }
+                else:
+                    result_payload = self._capture_numbered_decision(
+                        conference=conference,
+                        item=item,
+                        decision_event=decision_event,
+                        existing_item_assocs=existing_item_assocs,
+                        confirm_in_catalog=confirm_in_catalog,
+                        confirmation_evidence=confirmation_evidence,
+                        actor=actor,
+                    )
+            if prev_auto_commit:
+                self.session.commit()
+            return result_payload
+        except Exception:
+            if prev_auto_commit:
+                self.session.rollback()
+            raise
+        finally:
+            self.auto_commit = prev_auto_commit
+
+    def _capture_numbered_decision(
+        self,
+        *,
+        conference: ConferenceEntity,
+        item: ConferenceItemEntity,
+        decision_event: Optional[ConferenceDecisionEventEntity],
+        existing_item_assocs: list[OperationalSanitaryAssociationEntity],
+        confirm_in_catalog: bool,
+        confirmation_evidence: Optional[str],
+        actor: str,
+    ) -> dict:
+        dtype = item.decision_type
+        reg_raw = (item.selected_registration_number or "").strip()
+        if not reg_raw or not normalize_digits(reg_raw):
+            return {
+                "captured": False,
+                "tables_available": True,
+                "reason": "MISSING_REGISTRATION_NUMBER",
+            }
+
+        origin = (
+            AssociationOrigin.EXTERNAL_SPREADSHEET
+            if item.decision_source == DecisionSource.EXTERNAL_SPREADSHEET.value
+            else (
+                AssociationOrigin.CONFERENCE_SELECTION
+                if item.decision_source == DecisionSource.CANDIDATE_SELECTION.value
+                else AssociationOrigin.MANUAL_ENTRY
+            )
+        )
+        cat = (
+            SanitaryCategory.REGISTERED
+            if dtype == SanitaryDecisionType.REGISTERED.value
+            else (
+                SanitaryCategory.NOTIFIED
+                if dtype == SanitaryDecisionType.NOTIFIED.value
+                else SanitaryCategory.NUMBER_PROVIDED
+            )
+        )
+
+        obs_key = (
+            f"conf_obs:{item.id}:{decision_event.id}"
+            if decision_event is not None
+            else f"conf_obs:{item.id}:{reg_raw}:{item.brand_divergence_status or ''}"
+        )
+        prod, obs, _ = self.record_observation(
+            description=item.description,
+            brand=item.offered_brand,
+            manufacturer=item.extra_manufacturer,
+            source=(
+                OperationalCatalogSource.EXTERNAL_SPREADSHEET
+                if origin == AssociationOrigin.EXTERNAL_SPREADSHEET
+                else OperationalCatalogSource.CONFERENCE_HISTORY
+            ),
+            source_reference=f"conference:{conference.id}:item:{item.item_number}",
+            conference_id=conference.id,
+            conference_name=conference.name,
+            conference_item_id=item.id,
+            item_number=item.item_number,
+            brand_divergence_status=item.brand_divergence_status,
+            source_decision_type=dtype,
+            source_decision_source=item.decision_source,
+            observed_registration_number=reg_raw,
+            notes=item.notes,
+            idempotency_key=obs_key,
+            actor=actor,
+        )
+
+        if item.brand_divergence_status == "UNRESOLVED":
+            for old_a in existing_item_assocs:
+                self.deactivate_association(
+                    association_id=old_a.id,
+                    reason="Divergência comercial não resolvida impede consolidação no catálogo",
+                    actor=actor,
+                )
+            return {
+                "captured": True,
+                "tables_available": True,
+                "action": "BLOCKED_BY_BRAND_DIVERGENCE",
+                "product_id": prod.id,
+                "observation_id": obs.id,
+            }
+
+        should_confirm = bool(
+            confirm_in_catalog and origin != AssociationOrigin.EXTERNAL_SPREADSHEET
+        )
+        same_item_same_reg = next(
+            (
+                a
+                for a in existing_item_assocs
+                if a.product_id == prod.id
+                and a.registration_number == reg_raw
+                and a.sanitary_category == cat
+                and a.origin == origin
+            ),
+            None,
+        )
+
+        if same_item_same_reg is not None:
+            assoc = same_item_same_reg
+            for other_a in existing_item_assocs:
+                if other_a.id != assoc.id:
+                    self.deactivate_association(
+                        association_id=other_a.id,
+                        reason="Substituída por decisão atualizada no item da conferência",
+                        actor=actor,
+                    )
+            if (
+                should_confirm
+                and assoc.review_status != OperationalReviewStatus.OPERATIONAL_CONFIRMED
+            ):
+                assoc = self.confirm_association(
+                    association_id=assoc.id,
+                    evidence=(
+                        confirmation_evidence
+                        or item.justification
+                        or f"Confirmado explicitamente durante a conferência {conference.name} (item {item.item_number})"
+                    ),
+                    actor=actor,
+                )
+        elif existing_item_assocs:
+            primary_old = existing_item_assocs[0]
+            for extra_old in existing_item_assocs[1:]:
+                self.deactivate_association(
+                    association_id=extra_old.id,
+                    reason="Substituída por correção da decisão na conferência",
+                    actor=actor,
+                )
+            _, assoc = self.correct_association(
+                association_id=primary_old.id,
+                new_registration_number=reg_raw,
+                reason=f"Decisão do item {item.item_number} alterada na conferência {conference.name}",
+                actor=actor,
+                new_sanitary_category=cat,
+                evidence=(
+                    confirmation_evidence
+                    or item.justification
+                    or f"Decisão atualizada na conferência {conference.name} (item {item.item_number})"
+                ),
+                confirm_new=should_confirm,
+                check_official=True,
+            )
+        else:
+            assoc_key = (
+                f"conf_assoc:{item.id}:{decision_event.id}"
+                if decision_event is not None
+                else f"conf_assoc:{conference.id}:{item.id}:{reg_raw}:{uuid.uuid4()}"
+            )
+            assoc, _ = self.register_association(
+                product_id=prod.id,
+                registration_number=reg_raw,
+                sanitary_category=cat,
+                origin=origin,
+                conference_id=conference.id,
+                conference_item_id=item.id,
+                decision_event_id=decision_event.id if decision_event else None,
+                source_observation_id=obs.id,
+                brand_divergence_status=item.brand_divergence_status,
+                evidence=(
+                    confirmation_evidence
+                    or item.justification
+                    or f"Capturado da conferência {conference.name} (item {item.item_number})"
+                ),
+                notes=item.notes,
+                confirm=should_confirm,
+                confirmed_by=actor if should_confirm else None,
+                check_official=True,
+                idempotency_key=assoc_key,
+                actor=actor,
+            )
+
+        return {
+            "captured": True,
+            "tables_available": True,
+            "action": "CAPTURED",
+            "product_id": prod.id,
+            "observation_id": obs.id,
+            "association_id": assoc.id,
+            "review_status": assoc.review_status,
+        }
+
+    def get_references_for_conference_item(
+        self, conference_id: str, item_id: str
+    ) -> dict:
+        conference = self.session.get(ConferenceEntity, conference_id)
+        if conference is None:
+            raise ConferenceNotFoundError(
+                f"Conferência {conference_id} não encontrada."
+            )
+        item = self.session.scalar(
+            select(ConferenceItemEntity).where(
+                ConferenceItemEntity.conference_id == conference_id,
+                ConferenceItemEntity.id == item_id,
+            )
+        )
+        if item is None:
+            raise ConferenceItemNotFoundError(
+                f"Item {item_id} não encontrado na conferência {conference_id}."
+            )
+
+        if not has_operational_memory_tables(self.session):
+            return {
+                "tables_available": False,
+                "message": "Memória operacional indisponível neste banco.",
+                "conference_id": conference.id,
+                "item_id": item.id,
+                "blocked_by_brand_divergence": item.brand_divergence_status
+                == "UNRESOLVED",
+                "excluded_self_references_count": 0,
+                "total_references": 0,
+                "recommended_references": [],
+                "unreviewed_references": [],
+                "conflicting_references": [],
+                "absent_from_official_references": [],
+                "pending_revaluation_references": [],
+                "insufficient_or_incompatible_references": [],
+            }
+
+        req_profile = extract_detailed_technical_profile(item.description)
+        req_dict = req_profile.to_dict()
+        matches = self.find_matching_products(
+            description=item.description,
+            brand=item.offered_brand,
+            include_inactive=False,
+            limit=25,
+        )
+
+        active_assocs_all = self.repo.list_associations(include_inactive=False)
+        product_regs_map: dict[str, set[str]] = {}
+        for a in active_assocs_all:
+            product_regs_map.setdefault(a.product_id, set()).add(a.registration_number)
+
+        recommended_references: list[dict] = []
+        unreviewed_references: list[dict] = []
+        conflicting_references: list[dict] = []
+        absent_from_official_references: list[dict] = []
+        pending_revaluation_references: list[dict] = []
+        insufficient_or_incompatible_references: list[dict] = []
+
+        excluded_self_count = 0
+        current_item_reg = (item.selected_registration_number or "").strip()
+        is_unresolved_div = item.brand_divergence_status == "UNRESOLVED"
+        official_cache: dict[
+            str, tuple[str, Optional[str], Optional[dict], Optional[str]]
+        ] = {}
+
+        for match in matches:
+            prod_data = match["product"]
+            prod_id = prod_data["id"]
+            assocs = self.repo.list_associations(
+                product_id=prod_id, include_inactive=False
+            )
+            if not assocs:
+                continue
+            observations = self.repo.list_observations_for_product(prod_id)
+            obs_by_id = {o.id: o for o in observations}
+            obs_by_item = {
+                o.conference_item_id: o for o in observations if o.conference_item_id
+            }
+
+            cand_profile_dict = json.loads(
+                self.repo.get_product_by_id(prod_id).technical_features_json or "{}"
+            )
+            missing_attrs: list[str] = []
+            for key in ("materials", "concentrations", "dosage_forms", "specs"):
+                if req_dict.get(key) and not cand_profile_dict.get(key):
+                    missing_attrs.append(key)
+            for key in ("sterility", "latex", "powder"):
+                if req_dict.get(key) and not cand_profile_dict.get(key):
+                    missing_attrs.append(key)
+
+            missing_warning: Optional[str] = None
+            if missing_attrs:
+                missing_warning = (
+                    "Atributos técnicos do edital ausentes no produto armazenado "
+                    f"({', '.join(missing_attrs)}). Ausência de atributo técnico não equivale a compatibilidade comprovada."
+                )
+
+            has_product_reg_conflict = len(product_regs_map.get(prod_id, set())) > 1
+            tech_conflicts = list(match["technical_conflicts"])
+            same_brand = match["same_brand"]
+
+            for assoc in assocs:
+                if (
+                    assoc.conference_item_id == item.id
+                    and current_item_reg
+                    and assoc.registration_number == current_item_reg
+                ):
+                    excluded_self_count += 1
+                    continue
+
+                if assoc.registration_number not in official_cache:
+                    cur_pres, cur_base, cur_snap_json, cur_ver = (
+                        self._lookup_official_status(assoc.registration_number)
+                    )
+                    official_cache[assoc.registration_number] = (
+                        cur_pres,
+                        cur_base,
+                        json.loads(cur_snap_json) if cur_snap_json else None,
+                        cur_ver,
+                    )
+                cur_pres, cur_base, cur_snap, cur_ver = official_cache[
+                    assoc.registration_number
+                ]
+
+                src_obs = (
+                    obs_by_id.get(assoc.source_observation_id)
+                    if assoc.source_observation_id
+                    else None
+                )
+                if src_obs is None and assoc.conference_item_id:
+                    src_obs = obs_by_item.get(assoc.conference_item_id)
+                if src_obs is None and observations:
+                    src_obs = observations[0]
+
+                is_same_conference = assoc.conference_id == conference.id
+                source_conf_name = (
+                    src_obs.conference_name
+                    if src_obs and src_obs.conference_name
+                    else None
+                )
+                if source_conf_name is None and assoc.conference_id:
+                    conf_ent = self.session.get(ConferenceEntity, assoc.conference_id)
+                    source_conf_name = conf_ent.name if conf_ent is not None else None
+
+                reuse_block_reason: Optional[str] = None
+                if is_unresolved_div:
+                    reuse_block_reason = "Divergência comercial não resolvida (UNRESOLVED) bloqueia reutilização direta neste item."
+                elif tech_conflicts:
+                    reuse_block_reason = f"Incompatibilidade técnica detectada: {', '.join(tech_conflicts)}."
+                elif same_brand is False:
+                    reuse_block_reason = "Marca diferente da informada no item atual."
+                elif assoc.review_status == OperationalReviewStatus.PENDING_REVALUATION:
+                    reuse_block_reason = "Associação pendente de reavaliação após mudança nas bases oficiais."
+                elif has_product_reg_conflict:
+                    reuse_block_reason = "Produto possui múltiplos registros conflitantes no histórico operacional."
+                elif (
+                    missing_attrs
+                    and assoc.review_status
+                    != OperationalReviewStatus.OPERATIONAL_CONFIRMED
+                ):
+                    reuse_block_reason = "Dados técnicos insuficientes no catálogo para reutilização direta sem revisão."
+
+                can_direct_reuse = reuse_block_reason is None
+
+                ref_entry = {
+                    "association_id": assoc.id,
+                    "product_id": prod_id,
+                    "registration_number": assoc.registration_number,
+                    "sanitary_category": assoc.sanitary_category,
+                    "origin": assoc.origin,
+                    "review_status": assoc.review_status,
+                    "classification": match["classification"],
+                    "match_score": match["match_score"],
+                    "is_definitive_equivalence": False,
+                    "source_conference_id": assoc.conference_id,
+                    "source_conference_name": source_conf_name,
+                    "source_item_id": assoc.conference_item_id,
+                    "source_item_number": src_obs.item_number if src_obs else None,
+                    "is_same_conference": is_same_conference,
+                    "source_description": (
+                        src_obs.observed_description
+                        if src_obs
+                        else prod_data["original_description"]
+                    ),
+                    "source_brand": (
+                        src_obs.observed_brand
+                        if src_obs
+                        else prod_data["offered_brand"]
+                    ),
+                    "historical_official_presence": assoc.official_presence_status,
+                    "historical_official_base": assoc.official_base,
+                    "historical_base_source_updated_at": assoc.base_source_updated_at,
+                    "current_official_presence": cur_pres,
+                    "current_official_base": cur_base,
+                    "current_base_source_updated_at": cur_ver,
+                    "current_commercial_name": (
+                        cur_snap.get("commercial_name") if cur_snap else None
+                    ),
+                    "current_holder_name": (
+                        cur_snap.get("holder_name") if cur_snap else None
+                    ),
+                    "evidence": assoc.evidence,
+                    "notes": assoc.notes,
+                    "confirmed_by": assoc.confirmed_by,
+                    "confirmed_at": (
+                        assoc.confirmed_at.isoformat() if assoc.confirmed_at else None
+                    ),
+                    "technical_matches": match["technical_matches"],
+                    "technical_conflicts": tech_conflicts,
+                    "missing_technical_attributes_warning": missing_warning,
+                    "brand_compatible": same_brand,
+                    "commercial_identity_compatible": match[
+                        "commercial_identity_compatible"
+                    ],
+                    "has_product_reg_conflict": has_product_reg_conflict,
+                    "can_direct_reuse": can_direct_reuse,
+                    "reuse_block_reason": reuse_block_reason,
+                }
+
+                if (
+                    tech_conflicts
+                    or same_brand is False
+                    or (
+                        missing_attrs
+                        and assoc.review_status
+                        != OperationalReviewStatus.OPERATIONAL_CONFIRMED
+                    )
+                ):
+                    insufficient_or_incompatible_references.append(ref_entry)
+                elif assoc.review_status == OperationalReviewStatus.PENDING_REVALUATION:
+                    pending_revaluation_references.append(ref_entry)
+                elif has_product_reg_conflict:
+                    conflicting_references.append(ref_entry)
+                elif cur_pres == OfficialPresenceStatus.ABSENT:
+                    absent_from_official_references.append(ref_entry)
+                elif (
+                    assoc.review_status == OperationalReviewStatus.UNREVIEWED_REFERENCE
+                ):
+                    unreviewed_references.append(ref_entry)
+                else:
+                    recommended_references.append(ref_entry)
+
+        def _sort_refs(bucket: list[dict]) -> list[dict]:
+            return sorted(
+                bucket,
+                key=lambda r: (
+                    (
+                        0
+                        if r["review_status"]
+                        == OperationalReviewStatus.OPERATIONAL_CONFIRMED
+                        else 1
+                    ),
+                    (
+                        0
+                        if r["current_official_presence"]
+                        == OfficialPresenceStatus.PRESENT_SINGLE
+                        else 1
+                    ),
+                    0 if r["brand_compatible"] is True else 1,
+                    0 if r["commercial_identity_compatible"] else 1,
+                    -r["match_score"],
+                    1 if r["is_same_conference"] else 0,
+                ),
+            )
+
+        recommended_references = _sort_refs(recommended_references)
+        unreviewed_references = _sort_refs(unreviewed_references)
+        conflicting_references = _sort_refs(conflicting_references)
+        absent_from_official_references = _sort_refs(absent_from_official_references)
+        pending_revaluation_references = _sort_refs(pending_revaluation_references)
+        insufficient_or_incompatible_references = _sort_refs(
+            insufficient_or_incompatible_references
+        )
+        total_refs = (
+            len(recommended_references)
+            + len(unreviewed_references)
+            + len(conflicting_references)
+            + len(absent_from_official_references)
+            + len(pending_revaluation_references)
+            + len(insufficient_or_incompatible_references)
+        )
+
+        return {
+            "tables_available": True,
+            "message": None,
+            "conference_id": conference.id,
+            "item_id": item.id,
+            "blocked_by_brand_divergence": is_unresolved_div,
+            "excluded_self_references_count": excluded_self_count,
+            "total_references": total_refs,
+            "recommended_references": recommended_references,
+            "unreviewed_references": unreviewed_references,
+            "conflicting_references": conflicting_references,
+            "absent_from_official_references": absent_from_official_references,
+            "pending_revaluation_references": pending_revaluation_references,
+            "insufficient_or_incompatible_references": insufficient_or_incompatible_references,
         }

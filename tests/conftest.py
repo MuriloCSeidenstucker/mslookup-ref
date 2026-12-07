@@ -30,6 +30,12 @@ from src.infra.db.entities.medical_device_entity import (
     MedicalDeviceEntity,
     MedicalDeviceModelEntity,
 )
+from src.infra.db.entities.operational_memory_entity import (
+    OperationalMemoryEventEntity,
+    OperationalProductEntity,
+    OperationalProductObservationEntity,
+    OperationalSanitaryAssociationEntity,
+)
 from src.infra.db.settings.base import Base
 from src.infra.db.settings.connection import get_engine
 from src.infra.db.settings.create_tables import ensure_fts_index

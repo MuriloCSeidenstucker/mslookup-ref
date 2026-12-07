@@ -56,8 +56,8 @@ Configurada em [`src/infra/db/settings/connection.py`](../../src/infra/db/settin
    - `conference_search_events` (`ConferenceSearchEventEntity`), `conference_decision_events` (`ConferenceDecisionEventEntity`), `conference_external_imports` (`ConferenceExternalImportEntity`)
 3. **Conhecimento Comercial (Fases 4A e 4C — schema, reconciliação oficial, legado e curadoria seletiva aplicados ao `mslookup.db` operacional; integração ao ranqueamento desativada por padrão):**
    - `business_identities`, `business_names`, `business_aliases`, `commercial_brands`, `brand_business_associations`, `business_relationships`, `knowledge_import_batches`, `commercial_curation_events` (histórico append-only de curadoria; registros operacionais usam desativação lógica via `is_active`, `deactivated_at` e `deactivation_reason`).
-4. **Memória Operacional e Catálogo de Produtos (Fase 5A — implementada e validada isoladamente; ainda não aplicada ao `mslookup.db` operacional):**
-   - `operational_products`, `operational_product_observations`, `operational_sanitary_associations`, `operational_memory_events` (`src/infra/db/entities/operational_memory_entity.py`, criadas explicitamente via `ensure_operational_memory_tables(engine)` em bancos isolados).
+4. **Memória Operacional e Catálogo de Produtos (Fase 5 — implementada e aplicada ao `mslookup.db` operacional):**
+   - `operational_products`, `operational_product_observations`, `operational_sanitary_associations`, `operational_memory_events` (`src/infra/db/entities/operational_memory_entity.py`, criadas automaticamente via `create_tables()` / `ensure_operational_memory_tables(engine)`).
 
 ---
 
@@ -69,7 +69,7 @@ Os contratos JSON completos e exemplos de requisição/resposta residem em [`doc
 - **Conferências, consulta manual compartilhada e pesquisa assíncrona:**
   - `SanitaryRegistrationLookupService` (`src/services/sanitary_registration_lookup_service.py`) centraliza a consulta exata por dígitos (com preservação de zeros à esquerda) em `MedicalDevicesRepository` e `DrugsRepository.list_by_registration_number` tanto para `ConferenceService` quanto para `ExternalImportService`, tratando correspondências ausentes ou ambíguas (`AMBIGUOUS`) explicitamente.
   - `POST /conferences/{id}/search` altera `search_running=True` e executa `ConferenceSearchService._execute_batch` em `threading.Thread` (ou síncrono com `run_async=false`), persistindo progresso consultado via `GET /conferences/{id}/progress`.
-- **Interface React (`frontend/src/App.tsx`):** seis rotas principais (`/`, `/conferences/new`, `/conferences/:conferenceId`, `/conferences/:conferenceId/review`, `/lookup`, `/commercial-knowledge`), coluna única central (`max-w-[780px]`), seguindo [`docs/design/README.md`](../design/README.md) e [`docs/design/DESIGN.md`](../design/DESIGN.md), incluindo o painel lateral [`CompanyDetailDrawer.tsx`](../../frontend/src/components/CompanyDetailDrawer.tsx), revisão estruturada de vínculos [`RelationshipReviewForm.tsx`](../../frontend/src/components/RelationshipReviewForm.tsx) e o modal contextual [`ContextualCommercialModal.tsx`](../../frontend/src/components/ContextualCommercialModal.tsx) durante a conferência.
+- **Interface React (`frontend/src/App.tsx`):** sete rotas principais (`/`, `/conferences/new`, `/conferences/:conferenceId`, `/conferences/:conferenceId/review`, `/lookup`, `/commercial-knowledge`, `/operational-memory`), coluna única central (`max-w-[780px]`), seguindo [`docs/design/README.md`](../design/README.md) e [`docs/design/DESIGN.md`](../design/DESIGN.md), incluindo o painel lateral [`CompanyDetailDrawer.tsx`](../../frontend/src/components/CompanyDetailDrawer.tsx), revisão estruturada de vínculos [`RelationshipReviewForm.tsx`](../../frontend/src/components/RelationshipReviewForm.tsx), modal contextual [`ContextualCommercialModal.tsx`](../../frontend/src/components/ContextualCommercialModal.tsx), referências assistidas [`OperationalMemoryReferencesCard.tsx`](../../frontend/src/components/OperationalMemoryReferencesCard.tsx) na conferência e catálogo [`OperationalMemoryPage.tsx`](../../frontend/src/pages/OperationalMemoryPage.tsx) com [`OperationalProductDetailDrawer.tsx`](../../frontend/src/components/OperationalProductDetailDrawer.tsx).
 
 ---
 
@@ -146,12 +146,11 @@ Os contratos JSON completos e exemplos de requisição/resposta residem em [`doc
 
 ---
 
-## 10. Arquitetura Futura (Não Implementada — Planejamento Pós-5A)
+## 10. Arquitetura Futura (Não Implementada — Pós-Fase 5)
 
-1. **Fase 5A implementada localmente (aguardando Fase 5B / aplicação operacional autorizada):**
-   - Identificação determinística preservando traços técnicos (`src/utils/operational_product_identifier.py`), persistência (`src/repositories/operational_memory_repository.py`), serviço independente (`src/services/operational_memory_service.py`) e prévia/experimento de recuperação (`src/services/operational_memory_recovery_service.py`, `src/tasks/preview_operational_memory_recovery.py`).
+1. **Implementado e operacional na Fase 5 (Fases 5A + 5B consolidadas; Fase 5C absorvida pelo catálogo mínimo entregue na Fase 5B):**
+   - Identificação determinística preservando traços técnicos (`src/utils/operational_product_identifier.py`), persistência (`src/repositories/operational_memory_repository.py`), serviço independente (`src/services/operational_memory_service.py`), API `/operational-memory/*` (`src/api/operational_memory_routes.py`), captura segura pós-decisão em `ConferenceService._safe_capture_operational_memory` e pós-importação em `ExternalImportService._capture_applied_external_decisions`, reconciliação idempotente pós-falha em `OperationalMemoryRecoveryService.reconcile_conference_decisions`, reutilização assistida na conferência (`OperationalMemoryReferencesCard.tsx`) via fluxo canônico (`ManualDecisionModal.tsx`), e catálogo mínimo em `/operational-memory` (`OperationalMemoryPage.tsx`, `OperationalProductDetailDrawer.tsx` com exibição humanizada de características técnicas identificadas/conflitantes/desconhecidas e bloco técnico recolhível).
 2. **Próximas etapas planejadas (não iniciadas):**
-   - **Fase 5B:** consulta assistida não intrusiva à memória operacional durante conferências, UI/API de revisão de produtos e associações pendentes e aplicação controlada ao `mslookup.db` mediante homologação e backup.
+   - **Fase 6 — Motor especializado de medicamentos:** evolução dedicada para pesquisa e interpretação farmacêutica (princípio ativo, concentração, forma farmacêutica e apresentação), reutilizando `CommercialIdentityResolverService` e `CommercialSearchBridgeService` de forma isolada por domínio.
    - Curadoria e população segura de `commercial_brands` e `brand_business_associations` para dispositivos médicos (`brand_divergence_status != "UNRESOLVED"` e `manual_unverified == False`).
-   - Evolução dedicada para pesquisa de medicamentos (interpretador farmacêutico completo) reutilizando `CommercialIdentityResolverService` e `CommercialSearchBridgeService`.
    - Aproveitamento auditado de catálogos legados adicionais (`pdf_db.json`).

@@ -99,6 +99,7 @@ class ConferenceItemSchema(BaseModel):
     decided_at: Optional[str] = None
     updated_at: Optional[str] = None
     next_pending_item_id: Optional[str] = None
+    operational_memory_capture: Optional[dict] = None
 
 
 class ConferenceItemListResponseSchema(BaseModel):
@@ -192,6 +193,8 @@ class ItemDecisionRequestSchema(BaseModel):
     notes: Optional[str] = None
     custom_export_text: Optional[str] = None
     official_verified: bool = False
+    confirm_in_operational_memory: bool = False
+    operational_memory_evidence: Optional[str] = None
 
 
 class ConferenceItemFilterQuerySchema(BaseModel):

@@ -387,4 +387,73 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
     await expect(page.getByTestId("contextual-divergence-blocked")).toBeVisible();
     await page.getByRole("dialog").getByRole("button", { name: "Fechar" }).last().click();
   });
+
+  test("reutiliza memória operacional com confirmação explícita e consulta catálogo mínimo", async ({
+    page,
+  }) => {
+    await page.goto("/conferences/conf-e2e-5b");
+    await page.getByLabel(/ir ao item/i).fill("1");
+    await page.getByLabel(/ir ao item/i).press("Enter");
+    await expect(page.getByTestId("hero-item-number")).toHaveText("Item 1");
+
+    const memSection = page.getByLabel("Memória operacional do produto");
+    await expect(memSection).toBeVisible();
+    await expect(memSection).toContainText("80698130001");
+    await expect(memSection).toContainText("Conferência Histórica E2E");
+
+    // Reutilizar exige confirmação explícita via fluxo canônico ManualDecisionModal
+    await memSection.getByRole("button", { name: /Revisar e aplicar/i }).click();
+    const modal = page.getByRole("dialog");
+    await expect(modal).toBeVisible();
+    await expect(modal.getByPlaceholder(/10330660112/i)).toHaveValue("80698130001");
+    await modal.getByRole("button", { name: "Salvar decisão" }).click();
+    await expect(modal).not.toBeVisible();
+
+    await expect(page.getByTestId("saved-decision-banner")).toContainText(
+      "80698130001",
+    );
+
+    // Navegar mantendo estado e verificar página do catálogo operacional
+    await page.getByRole("button", { name: /^próximo item$/i }).click();
+    await expect(page.getByTestId("hero-item-number")).toHaveText("Item 2");
+    await page.getByRole("button", { name: /^item anterior$/i }).click();
+    await expect(page.getByTestId("hero-item-number")).toHaveText("Item 1");
+    await expect(page.getByTestId("saved-decision-banner")).toContainText(
+      "80698130001",
+    );
+
+    await page.goto("/");
+    await page.getByRole("link", { name: "Memória operacional" }).click();
+    await page.waitForURL(/\/operational-memory/);
+    await expect(
+      page.getByRole("heading", { name: "Memória Operacional" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Atadura de crepe 15cm x 1,8m"),
+    ).toBeVisible();
+
+    await page.getByText("Atadura de crepe 15cm x 1,8m").click();
+    const drawer = page.getByRole("dialog", {
+      name: "Detalhes do produto operacional",
+    });
+    await expect(drawer).toBeVisible();
+    await expect(
+      drawer.getByText("Características técnicas identificadas"),
+    ).toBeVisible();
+    const techDetails = drawer.locator("details", { hasText: "Detalhes técnicos" });
+    await expect(techDetails).not.toHaveAttribute("open", "");
+    await techDetails.locator("summary").click();
+    await expect(techDetails).toHaveAttribute("open", "");
+
+    const panel = page.getByTestId("operational-product-detail-panel");
+    const noHorizontalOverflow = await panel.evaluate(
+      (el) => el.scrollWidth <= el.clientWidth,
+    );
+    expect(noHorizontalOverflow).toBe(true);
+
+    await page
+      .getByRole("button", { name: /Reavaliar base atual/i })
+      .click();
+    await expect(drawer).toContainText("80698130001");
+  });
 });

@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -26,6 +27,9 @@ from src.infra.db.entities.conference_entity import (
     ConferenceExternalImportEntity,
     ConferenceItemEntity,
 )
+from src.infra.db.entities.operational_memory_entity import (
+    has_operational_memory_tables,
+)
 from src.repositories.conferences_repository import ConferencesRepository
 from src.repositories.medical_devices_repository import MedicalDevicesRepository
 from src.services.conference_service import ConferenceService
@@ -33,9 +37,12 @@ from src.services.excel_proposal_service import (
     ExternalResultRow,
     parse_external_results_excel,
 )
+from src.services.operational_memory_service import OperationalMemoryService
 from src.services.sanitary_registration_lookup_service import (
     SanitaryRegistrationLookupService,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -520,6 +527,9 @@ class ExternalImportService:
         skipped_conflict_or_divergence = 0
         skipped_unmatched = 0
         skipped_duplicate = 0
+        applied_captures: list[
+            tuple[ConferenceItemEntity, ConferenceDecisionEventEntity]
+        ] = []
 
         try:
             for ev in evaluated:
@@ -570,7 +580,7 @@ class ExternalImportService:
                     ev=ev,
                     now=now,
                 )
-                self._record_external_decision_event(
+                recorded_event = self._record_external_decision_event(
                     item=item,
                     ev=ev,
                     import_id=import_id,
@@ -580,6 +590,7 @@ class ExternalImportService:
                     previous_brand=previous_brand,
                     brand_resolution_label=brand_resolution_label,
                 )
+                applied_captures.append((item, recorded_event))
                 applied_count += 1
 
             if (
@@ -626,6 +637,11 @@ class ExternalImportService:
             self.__session.rollback()
             raise
 
+        op_memory_capture = self._capture_applied_external_decisions(
+            conference=conference,
+            applied_captures=applied_captures,
+        )
+
         return {
             "import_id": import_id,
             "conference_id": conference.id,
@@ -639,6 +655,59 @@ class ExternalImportService:
             "skipped_unmatched": skipped_unmatched,
             "skipped_duplicate": skipped_duplicate,
             "summary": self.__repo.get_summary_counts(conference.id),
+            "operational_memory_capture": op_memory_capture,
+        }
+
+    def _capture_applied_external_decisions(
+        self,
+        *,
+        conference: ConferenceEntity,
+        applied_captures: list[
+            tuple[ConferenceItemEntity, ConferenceDecisionEventEntity]
+        ],
+    ) -> dict:
+        if not applied_captures:
+            return {
+                "tables_available": has_operational_memory_tables(self.__session),
+                "captured_count": 0,
+                "failed_count": 0,
+            }
+        if not has_operational_memory_tables(self.__session):
+            return {
+                "tables_available": False,
+                "captured_count": 0,
+                "failed_count": 0,
+            }
+        mem_svc = OperationalMemoryService(self.__session)
+        captured_count = 0
+        failed_count = 0
+        for item, ev_ent in applied_captures:
+            try:
+                res = mem_svc.capture_conference_decision(
+                    conference=conference,
+                    item=item,
+                    decision_event=ev_ent,
+                    confirm_in_catalog=False,
+                    actor="external_import",
+                )
+                if res.get("captured"):
+                    captured_count += 1
+            except Exception as exc:
+                failed_count += 1
+                logger.warning(
+                    "Falha não bloqueante na captura externa para memória operacional (item=%s): %s",
+                    item.id,
+                    exc,
+                    exc_info=True,
+                )
+                try:
+                    self.__session.rollback()
+                except Exception:
+                    pass
+        return {
+            "tables_available": True,
+            "captured_count": captured_count,
+            "failed_count": failed_count,
         }
 
     @staticmethod
@@ -773,7 +842,7 @@ class ExternalImportService:
         now: datetime,
         previous_brand: Optional[str] = None,
         brand_resolution_label: Optional[str] = None,
-    ) -> None:
+    ) -> ConferenceDecisionEventEntity:
         prev = self.__repo.get_latest_decision_event(item.id)
         search_event = self.__repo.get_search_event(item.last_search_event_id)
         search_origin = search_event.search_origin if search_event else None
@@ -851,3 +920,4 @@ class ExternalImportService:
             created_at=now,
         )
         self.__repo.add_decision_event(event)
+        return event

@@ -4,6 +4,7 @@ import { ConferenceWorkspacePage } from "./pages/ConferenceWorkspacePage";
 import { HomePage } from "./pages/HomePage";
 import { LookupPage } from "./pages/LookupPage";
 import { NewConferencePage } from "./pages/NewConferencePage";
+import { OperationalMemoryPage } from "./pages/OperationalMemoryPage";
 import { ReviewExportPage } from "./pages/ReviewExportPage";
 
 export function App() {
@@ -19,6 +20,7 @@ export function App() {
         />
         <Route path="/lookup" element={<LookupPage />} />
         <Route path="/commercial-knowledge" element={<CommercialKnowledgePage />} />
+        <Route path="/operational-memory" element={<OperationalMemoryPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>

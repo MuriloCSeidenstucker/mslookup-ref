@@ -102,6 +102,13 @@ def _seed_database(
 ) -> None:
     create_tables()
     engine = get_engine()
+    from src.core.models.operational_memory import AssociationOrigin
+    from src.infra.db.entities.operational_memory_entity import (
+        ensure_operational_memory_tables,
+    )
+    from src.services.operational_memory_service import OperationalMemoryService
+
+    ensure_operational_memory_tables(engine)
     with Session(engine) as db:
         devices = [
             MedicalDeviceEntity(
@@ -137,6 +144,26 @@ def _seed_database(
                 holder_name_normalized="kolplast ci ltda",
                 manufacturer_name="KOLPLAST CI LTDA",
                 manufacturer_name_normalized="kolplast ci ltda",
+                manufacturer_country="BRASIL",
+                publication_date=None,
+                validity_raw="VIGENTE",
+                validity_date=None,
+                is_indeterminate_validity=True,
+                source_updated_at="11/30/2026 19:00:00",
+            ),
+            MedicalDeviceEntity(
+                registration_number="80698130001",
+                process_number="25351692440201196",
+                technical_name="Ataduras",
+                technical_name_normalized="ataduras",
+                risk_class="I",
+                commercial_name="ERIMAX",
+                commercial_name_normalized="erimax",
+                holder_cnpj="08365410000120",
+                holder_name="ERIMAX INDUSTRIA TEXTIL LTDA",
+                holder_name_normalized="erimax industria textil ltda",
+                manufacturer_name="ERIMAX INDUSTRIA TEXTIL LTDA",
+                manufacturer_name_normalized="erimax industria textil ltda",
                 manufacturer_country="BRASIL",
                 publication_date=None,
                 validity_raw="VIGENTE",
@@ -307,6 +334,78 @@ def _seed_database(
                     offered_brand="NATHY",
                     original_offered_brand="NATHY",
                     brand_divergence_status="UNRESOLVED",
+                    is_quoted=True,
+                    has_incomplete_data=False,
+                    selected_for_search=True,
+                    search_status="CANDIDATES_AVAILABLE",
+                    candidate_count=1,
+                    review_status="AWAITING_REVIEW",
+                    decision_type="PENDING",
+                ),
+            ]
+        )
+        db.commit()
+
+        mem_svc = OperationalMemoryService(db)
+        prod_e2e, obs_e2e, _ = mem_svc.record_observation(
+            description="Atadura de crepe 15cm x 1,8m",
+            brand="ERIMAX",
+            conference_id="conf-hist-e2e",
+            conference_item_id="item-hist-e2e-1",
+            item_number="15",
+            conference_name="Conferência Histórica E2E",
+        )
+        mem_svc.register_association(
+            product_id=prod_e2e.id,
+            registration_number="80698130001",
+            origin=AssociationOrigin.CONFERENCE_SELECTION.value,
+            conference_id="conf-hist-e2e",
+            conference_item_id="item-hist-e2e-1",
+            source_observation_id=obs_e2e.id,
+            confirm=True,
+            confirmed_by="auditor_e2e",
+            evidence="Referência histórica E2E",
+        )
+
+        db.add(
+            ConferenceEntity(
+                id="conf-e2e-5b",
+                name="Conferência Assistida 5B E2E",
+                source_filename="e2e_5b.xlsx",
+                source_system="digitagrp",
+                status="IN_REVIEW",
+                total_items=2,
+                quoted_items=2,
+                incomplete_items=0,
+                search_total=2,
+                search_processed=2,
+                search_running=False,
+            )
+        )
+        db.add_all(
+            [
+                ConferenceItemEntity(
+                    id="item-e2e-5b-1",
+                    conference_id="conf-e2e-5b",
+                    row_order=1,
+                    item_number="1",
+                    description="Atadura de crepe 15cm x 1,8m",
+                    offered_brand="ERIMAX",
+                    is_quoted=True,
+                    has_incomplete_data=False,
+                    selected_for_search=True,
+                    search_status="NOT_FOUND",
+                    candidate_count=0,
+                    review_status="AWAITING_REVIEW",
+                    decision_type="PENDING",
+                ),
+                ConferenceItemEntity(
+                    id="item-e2e-5b-2",
+                    conference_id="conf-e2e-5b",
+                    row_order=2,
+                    item_number="2",
+                    description="Seringa descartável 10ml sem agulha",
+                    offered_brand="Descarpack",
                     is_quoted=True,
                     has_incomplete_data=False,
                     selected_for_search=True,

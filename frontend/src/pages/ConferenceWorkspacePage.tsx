@@ -31,13 +31,17 @@ import {
   saveItemDecision,
   startConferenceSearch,
 } from "../api/conferences";
+import { getConferenceItemOperationalReferences } from "../api/operationalMemory";
 import type {
   Candidate,
   Conference,
   ConferenceItem,
+  ConferenceItemOperationalReference,
+  ConferenceItemOperationalReferencesResponse,
   ConferenceProgress,
   ItemDecisionRequest,
   ResearchItemRequest,
+  SanitaryDecisionType,
 } from "../api/types";
 import { CandidateCard } from "../components/CandidateCard";
 import {
@@ -46,7 +50,11 @@ import {
 } from "../components/ComplementarySearchBox";
 import { ContextualCommercialModal } from "../components/ContextualCommercialModal";
 import { ItemListModal, type ItemListFilterKey } from "../components/ItemListModal";
-import { ManualDecisionModal } from "../components/ManualDecisionModal";
+import {
+  ManualDecisionModal,
+  type ManualDecisionPrefill,
+} from "../components/ManualDecisionModal";
+import { OperationalMemoryReferencesCard } from "../components/OperationalMemoryReferencesCard";
 import {
   DECISION_SOURCE_LABELS,
   DECISION_TYPE_LABELS,
@@ -111,7 +119,13 @@ export function ConferenceWorkspacePage() {
     useState<ItemListFilterKey>("all");
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [manualModalError, setManualModalError] = useState<string | null>(null);
+  const [manualPrefill, setManualPrefill] = useState<ManualDecisionPrefill | null>(
+    null,
+  );
   const [contextualModalOpen, setContextualModalOpen] = useState(false);
+  const [operationalRefs, setOperationalRefs] =
+    useState<ConferenceItemOperationalReferencesResponse | null>(null);
+  const [loadingOperationalRefs, setLoadingOperationalRefs] = useState(false);
 
   const currentItemRef = useRef<ConferenceItem | null>(null);
   currentItemRef.current = currentItem;
@@ -252,6 +266,34 @@ export function ConferenceWorkspacePage() {
   }, [conferenceId]);
 
   useEffect(() => {
+    if (!conferenceId || !currentItem?.id) {
+      setOperationalRefs(null);
+      return;
+    }
+    let cancelled = false;
+    setLoadingOperationalRefs(true);
+    getConferenceItemOperationalReferences(conferenceId, currentItem.id)
+      .then((res) => {
+        if (!cancelled) setOperationalRefs(res);
+      })
+      .catch(() => {
+        if (!cancelled) setOperationalRefs(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingOperationalRefs(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    conferenceId,
+    currentItem?.id,
+    currentItem?.decision_type,
+    currentItem?.selected_registration_number,
+    currentItem?.brand_divergence_status,
+  ]);
+
+  useEffect(() => {
     if (!conferenceId || !progress?.search_running) return;
     const timer = window.setInterval(async () => {
       try {
@@ -389,6 +431,7 @@ export function ConferenceWorkspacePage() {
     try {
       const updated = await saveItemDecision(conferenceId, currentItem.id, payload);
       setManualModalOpen(false);
+      setManualPrefill(null);
       await refreshProgressAndSyncItem(updated);
       setActionNotice("Decisão manual salva com sucesso.");
     } catch (err) {
@@ -401,6 +444,24 @@ export function ConferenceWorkspacePage() {
       savingRef.current = false;
       setSaving(false);
     }
+  }
+
+  function handleUseOperationalReference(ref: ConferenceItemOperationalReference) {
+    if (!ref.can_direct_reuse) return;
+    const targetType: SanitaryDecisionType =
+      ref.sanitary_category === "REGISTERED" || ref.sanitary_category === "NOTIFIED"
+        ? (ref.sanitary_category as SanitaryDecisionType)
+        : "NUMBER_PROVIDED";
+    setManualModalError(null);
+    setManualPrefill({
+      decision_type: targetType,
+      registration_number: ref.registration_number,
+      holder_name: ref.current_holder_name || null,
+      notes: `Reutilização assistida da memória operacional (${
+        ref.source_conference_name || "histórico"
+      }${ref.source_item_number ? ` · Item ${ref.source_item_number}` : ""}).`,
+    });
+    setManualModalOpen(true);
   }
 
   async function handleMarkPendingRevision() {
@@ -1158,10 +1219,17 @@ export function ConferenceWorkspacePage() {
                 </div>
               )}
 
+              <OperationalMemoryReferencesCard
+                data={operationalRefs}
+                loading={loadingOperationalRefs}
+                onUseReference={handleUseOperationalReference}
+              />
+
               <button
                 type="button"
                 onClick={() => {
                   setManualModalError(null);
+                  setManualPrefill(null);
                   setManualModalOpen(true);
                 }}
                 className="group flex w-full items-center justify-between gap-4 rounded-xl border border-outline-variant bg-surface-lowest p-5 text-left shadow-xs transition-colors hover:border-primary"
@@ -1192,7 +1260,11 @@ export function ConferenceWorkspacePage() {
           item={currentItem}
           saving={saving}
           errorMessage={manualModalError}
-          onClose={() => setManualModalOpen(false)}
+          prefill={manualPrefill}
+          onClose={() => {
+            setManualModalOpen(false);
+            setManualPrefill(null);
+          }}
           onSubmit={handleSaveManualDecision}
         />
       )}

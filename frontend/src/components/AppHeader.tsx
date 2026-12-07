@@ -1,5 +1,5 @@
 import { Link, useLocation } from "react-router-dom";
-import { Building2, FileSpreadsheet, Plus, Search } from "lucide-react";
+import { Archive, Building2, FileSpreadsheet, Plus, Search } from "lucide-react";
 
 export function AppHeader() {
   const location = useLocation();
@@ -7,6 +7,7 @@ export function AppHeader() {
   const isNew = location.pathname === "/conferences/new";
   const isLookup = location.pathname === "/lookup";
   const isCommercial = location.pathname === "/commercial-knowledge";
+  const isOperationalMemory = location.pathname === "/operational-memory";
 
   return (
     <header className="sticky top-0 z-40 border-b border-outline-variant/40 bg-surface/95 backdrop-blur-md">
@@ -67,6 +68,17 @@ export function AppHeader() {
           >
             <Building2 className="h-4 w-4" />
             <span>Conhecimento comercial</span>
+          </Link>
+          <Link
+            to="/operational-memory"
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors ${
+              isOperationalMemory
+                ? "bg-surface-high text-on-surface"
+                : "text-on-surface-variant hover:bg-surface-low hover:text-on-surface"
+            }`}
+          >
+            <Archive className="h-4 w-4" />
+            <span>Memória operacional</span>
           </Link>
         </nav>
       </div>

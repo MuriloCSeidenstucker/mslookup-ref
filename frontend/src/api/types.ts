@@ -185,6 +185,8 @@ export interface ItemDecisionRequest {
   notes?: string | null;
   custom_export_text?: string | null;
   official_verified: boolean;
+  confirm_in_operational_memory?: boolean;
+  operational_memory_evidence?: string | null;
 }
 
 export interface ResearchItemRequest {
@@ -603,4 +605,215 @@ export interface ContextualCreateResponse {
   term: string;
   is_shared: boolean;
   shared_identities: CommercialIdentityBrief[];
+}
+
+export interface OperationalMemorySummary {
+  products_total: number;
+  observations_total: number;
+  associations_total: number;
+  unreviewed_associations: number;
+  confirmed_associations: number;
+  pending_revaluation_associations: number;
+  absent_official_associations: number;
+  conflicting_products_count: number;
+  events_total: number;
+}
+
+export interface OperationalMemoryStatusResponse {
+  tables_available: boolean;
+  message: string | null;
+  summary: OperationalMemorySummary | null;
+}
+
+export interface OperationalAssociationBrief {
+  id: string;
+  product_id: string;
+  registration_number: string;
+  sanitary_category: string;
+  origin: string;
+  review_status: string;
+  official_presence_status: string;
+  official_base: string | null;
+  base_source_updated_at: string | null;
+  revaluation_reason: string | null;
+  conference_id: string | null;
+  conference_item_id: string | null;
+  decision_event_id: string | null;
+  source_observation_id: string | null;
+  brand_divergence_status: string | null;
+  evidence: string | null;
+  notes: string | null;
+  supersedes_association_id: string | null;
+  confirmed_at: string | null;
+  confirmed_by: string | null;
+  is_active: boolean;
+  deactivated_at: string | null;
+  deactivation_reason: string | null;
+}
+
+export interface OperationalAssociationDetail extends OperationalAssociationBrief {
+  created_at: string | null;
+  updated_at: string | null;
+  official_snapshot: Record<string, unknown> | null;
+  current_official_presence: string | null;
+  current_official_base: string | null;
+  current_official_snapshot: Record<string, unknown> | null;
+  current_base_source_updated_at: string | null;
+  snapshot_differs_from_current: boolean;
+}
+
+export interface OperationalProductListItem {
+  id: string;
+  identity_key: string;
+  domain: string;
+  original_description: string;
+  normalized_description: string;
+  offered_brand: string | null;
+  normalized_brand: string | null;
+  commercial_identity_id: string | null;
+  commercial_identity_label: string | null;
+  commercial_resolution_status: string | null;
+  technical_fingerprint: string;
+  comparison_fingerprint: string;
+  normalization_version: string;
+  source: string;
+  source_reference: string | null;
+  is_active: boolean;
+  technical_features: Record<string, unknown>;
+  observations_count: number;
+  active_associations_count: number;
+  distinct_registrations_count: number;
+  has_conflicts: boolean;
+  has_pending_revaluation: boolean;
+  confirmed_count: number;
+  unreviewed_count: number;
+  absent_official_count: number;
+  associations: OperationalAssociationBrief[];
+}
+
+export interface OperationalProductListResponse {
+  tables_available: boolean;
+  message: string | null;
+  total: number;
+  page: number;
+  page_size: number;
+  count: number;
+  items: OperationalProductListItem[];
+}
+
+export interface OperationalObservation {
+  id: string;
+  product_id: string;
+  conference_id: string | null;
+  conference_name: string | null;
+  conference_item_id: string | null;
+  item_number: string | null;
+  observed_domain: string;
+  observed_description: string;
+  observed_brand: string | null;
+  commercial_identity_id: string | null;
+  brand_divergence_status: string | null;
+  technical_fingerprint: string;
+  source: string;
+  source_decision_type: string | null;
+  source_decision_source: string | null;
+  observed_registration_number: string | null;
+  notes: string | null;
+  observed_at: string | null;
+}
+
+export interface OperationalMemoryEvent {
+  id: string;
+  entity_type: string;
+  entity_id: string;
+  product_id: string | null;
+  action: string;
+  payload_before: Record<string, unknown> | null;
+  payload_after: Record<string, unknown> | null;
+  reason: string | null;
+  actor: string | null;
+  created_at: string | null;
+}
+
+export interface OperationalProductDetailResponse {
+  product: {
+    id: string;
+    identity_key: string;
+    domain: string;
+    original_description: string;
+    normalized_description: string;
+    offered_brand: string | null;
+    normalized_brand: string | null;
+    commercial_identity_id: string | null;
+    commercial_identity_label: string | null;
+    commercial_resolution_status: string | null;
+    technical_fingerprint: string;
+    comparison_fingerprint: string;
+    normalization_version: string;
+    source: string;
+    source_reference: string | null;
+    is_active: boolean;
+    technical_features: Record<string, unknown>;
+    created_at: string | null;
+    updated_at: string | null;
+  };
+  has_conflicts: boolean;
+  observations: OperationalObservation[];
+  associations: OperationalAssociationDetail[];
+  history: OperationalMemoryEvent[];
+}
+
+export interface ConferenceItemOperationalReference {
+  association_id: string;
+  product_id: string;
+  registration_number: string;
+  sanitary_category: string;
+  origin: string;
+  review_status: string;
+  classification: string;
+  match_score: number;
+  is_definitive_equivalence: boolean;
+  source_conference_id: string | null;
+  source_conference_name: string | null;
+  source_item_id: string | null;
+  source_item_number: string | null;
+  is_same_conference: boolean;
+  source_description: string;
+  source_brand: string | null;
+  historical_official_presence: string;
+  historical_official_base: string | null;
+  historical_base_source_updated_at: string | null;
+  current_official_presence: string;
+  current_official_base: string | null;
+  current_base_source_updated_at: string | null;
+  current_commercial_name: string | null;
+  current_holder_name: string | null;
+  evidence: string | null;
+  notes: string | null;
+  confirmed_by: string | null;
+  confirmed_at: string | null;
+  technical_matches: string[];
+  technical_conflicts: string[];
+  missing_technical_attributes_warning: string | null;
+  brand_compatible: boolean | null;
+  commercial_identity_compatible: boolean;
+  has_product_reg_conflict: boolean;
+  can_direct_reuse: boolean;
+  reuse_block_reason: string | null;
+}
+
+export interface ConferenceItemOperationalReferencesResponse {
+  tables_available: boolean;
+  message: string | null;
+  conference_id: string;
+  item_id: string;
+  blocked_by_brand_divergence: boolean;
+  excluded_self_references_count: number;
+  total_references: number;
+  recommended_references: ConferenceItemOperationalReference[];
+  unreviewed_references: ConferenceItemOperationalReference[];
+  conflicting_references: ConferenceItemOperationalReference[];
+  absent_from_official_references: ConferenceItemOperationalReference[];
+  pending_revaluation_references: ConferenceItemOperationalReference[];
+  insufficient_or_incompatible_references: ConferenceItemOperationalReference[];
 }

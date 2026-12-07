@@ -29,6 +29,13 @@ from src.infra.db.entities.medical_device_entity import (
     MedicalDeviceEntity,
     MedicalDeviceModelEntity,
 )
+from src.infra.db.entities.operational_memory_entity import (
+    OperationalMemoryEventEntity,
+    OperationalProductEntity,
+    OperationalProductObservationEntity,
+    OperationalSanitaryAssociationEntity,
+    ensure_operational_memory_tables,
+)
 from src.infra.db.settings.base import Base
 from src.infra.db.settings.connection import get_engine
 
@@ -306,6 +313,7 @@ def create_tables() -> None:
         ensure_fts_index(engine)
         ensure_dataset_generation_tracking(engine)
         ensure_conference_history_schema(engine)
+        ensure_operational_memory_tables(engine)
         logger.debug("Database schema successfully created.")
 
     except SQLAlchemyError as exc:

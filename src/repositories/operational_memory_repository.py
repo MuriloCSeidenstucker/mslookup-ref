@@ -1,14 +1,24 @@
+# pylint: disable=E1102:not-callable
+
 from datetime import datetime, timezone
 from typing import Optional
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from src.core.models.operational_memory import (
+    OfficialPresenceStatus,
+    OperationalReviewStatus,
+)
 from src.infra.db.entities.operational_memory_entity import (
     OperationalMemoryEventEntity,
     OperationalProductEntity,
     OperationalProductObservationEntity,
     OperationalSanitaryAssociationEntity,
+)
+from src.utils.operational_product_identifier import (
+    normalize_brand_label,
+    normalize_product_description,
 )
 
 
@@ -220,3 +230,215 @@ class OperationalMemoryRepository:
     def touch_product_updated_at(self, product: OperationalProductEntity) -> None:
         product.updated_at = _utc_now()
         self.session.flush()
+
+    def list_associations_by_conference_item(
+        self, conference_item_id: str, *, include_inactive: bool = False
+    ) -> list[OperationalSanitaryAssociationEntity]:
+        stmt = select(OperationalSanitaryAssociationEntity).where(
+            OperationalSanitaryAssociationEntity.conference_item_id
+            == conference_item_id
+        )
+        if not include_inactive:
+            stmt = stmt.where(OperationalSanitaryAssociationEntity.is_active.is_(True))
+        stmt = stmt.order_by(OperationalSanitaryAssociationEntity.created_at.asc())
+        return list(self.session.scalars(stmt).all())
+
+    def get_summary_counts(self) -> dict:
+        products_total = (
+            self.session.scalar(
+                select(func.count())
+                .select_from(OperationalProductEntity)
+                .where(OperationalProductEntity.is_active.is_(True))
+            )
+            or 0
+        )
+        observations_total = (
+            self.session.scalar(
+                select(func.count()).select_from(OperationalProductObservationEntity)
+            )
+            or 0
+        )
+        associations_total = (
+            self.session.scalar(
+                select(func.count())
+                .select_from(OperationalSanitaryAssociationEntity)
+                .where(OperationalSanitaryAssociationEntity.is_active.is_(True))
+            )
+            or 0
+        )
+        unreviewed_associations = (
+            self.session.scalar(
+                select(func.count())
+                .select_from(OperationalSanitaryAssociationEntity)
+                .where(
+                    OperationalSanitaryAssociationEntity.is_active.is_(True),
+                    OperationalSanitaryAssociationEntity.review_status
+                    == OperationalReviewStatus.UNREVIEWED_REFERENCE,
+                )
+            )
+            or 0
+        )
+        confirmed_associations = (
+            self.session.scalar(
+                select(func.count())
+                .select_from(OperationalSanitaryAssociationEntity)
+                .where(
+                    OperationalSanitaryAssociationEntity.is_active.is_(True),
+                    OperationalSanitaryAssociationEntity.review_status
+                    == OperationalReviewStatus.OPERATIONAL_CONFIRMED,
+                )
+            )
+            or 0
+        )
+        pending_revaluation_associations = (
+            self.session.scalar(
+                select(func.count())
+                .select_from(OperationalSanitaryAssociationEntity)
+                .where(
+                    OperationalSanitaryAssociationEntity.is_active.is_(True),
+                    OperationalSanitaryAssociationEntity.review_status
+                    == OperationalReviewStatus.PENDING_REVALUATION,
+                )
+            )
+            or 0
+        )
+        absent_official_associations = (
+            self.session.scalar(
+                select(func.count())
+                .select_from(OperationalSanitaryAssociationEntity)
+                .where(
+                    OperationalSanitaryAssociationEntity.is_active.is_(True),
+                    OperationalSanitaryAssociationEntity.official_presence_status
+                    == OfficialPresenceStatus.ABSENT,
+                )
+            )
+            or 0
+        )
+        conflict_subq = (
+            select(OperationalSanitaryAssociationEntity.product_id)
+            .where(OperationalSanitaryAssociationEntity.is_active.is_(True))
+            .group_by(OperationalSanitaryAssociationEntity.product_id)
+            .having(
+                func.count(
+                    func.distinct(
+                        OperationalSanitaryAssociationEntity.registration_number
+                    )
+                )
+                > 1
+            )
+            .subquery()
+        )
+        conflicting_products_count = (
+            self.session.scalar(select(func.count()).select_from(conflict_subq)) or 0
+        )
+        events_total = (
+            self.session.scalar(
+                select(func.count()).select_from(OperationalMemoryEventEntity)
+            )
+            or 0
+        )
+        return {
+            "products_total": int(products_total),
+            "observations_total": int(observations_total),
+            "associations_total": int(associations_total),
+            "unreviewed_associations": int(unreviewed_associations),
+            "confirmed_associations": int(confirmed_associations),
+            "pending_revaluation_associations": int(pending_revaluation_associations),
+            "absent_official_associations": int(absent_official_associations),
+            "conflicting_products_count": int(conflicting_products_count),
+            "events_total": int(events_total),
+        }
+
+    def search_products(
+        self,
+        *,
+        q: Optional[str] = None,
+        filter_mode: str = "all",
+        domain: Optional[str] = None,
+        include_inactive: bool = False,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> tuple[list[OperationalProductEntity], int]:
+        stmt = select(OperationalProductEntity)
+        if not include_inactive:
+            stmt = stmt.where(OperationalProductEntity.is_active.is_(True))
+        if domain:
+            stmt = stmt.where(OperationalProductEntity.domain == domain)
+
+        q_clean = (q or "").strip()
+        if q_clean:
+            q_norm = normalize_product_description(q_clean)
+            q_brand = normalize_brand_label(q_clean) or q_clean.lower()
+            matching_prod_by_reg = select(
+                OperationalSanitaryAssociationEntity.product_id
+            ).where(
+                OperationalSanitaryAssociationEntity.registration_number.contains(
+                    q_clean
+                )
+            )
+            predicates = [
+                OperationalProductEntity.original_description.ilike(f"%{q_clean}%"),
+                OperationalProductEntity.normalized_description.contains(
+                    q_norm or q_clean.lower()
+                ),
+                OperationalProductEntity.offered_brand.ilike(f"%{q_clean}%"),
+                OperationalProductEntity.normalized_brand.contains(q_brand),
+                OperationalProductEntity.id.in_(matching_prod_by_reg),
+            ]
+            stmt = stmt.where(or_(*predicates))
+
+        if filter_mode == "conflicts":
+            conflict_ids = (
+                select(OperationalSanitaryAssociationEntity.product_id)
+                .where(OperationalSanitaryAssociationEntity.is_active.is_(True))
+                .group_by(OperationalSanitaryAssociationEntity.product_id)
+                .having(
+                    func.count(
+                        func.distinct(
+                            OperationalSanitaryAssociationEntity.registration_number
+                        )
+                    )
+                    > 1
+                )
+            )
+            stmt = stmt.where(OperationalProductEntity.id.in_(conflict_ids))
+        elif filter_mode == "pending_revaluation":
+            subq = select(OperationalSanitaryAssociationEntity.product_id).where(
+                OperationalSanitaryAssociationEntity.is_active.is_(True),
+                OperationalSanitaryAssociationEntity.review_status
+                == OperationalReviewStatus.PENDING_REVALUATION,
+            )
+            stmt = stmt.where(OperationalProductEntity.id.in_(subq))
+        elif filter_mode == "unreviewed":
+            subq = select(OperationalSanitaryAssociationEntity.product_id).where(
+                OperationalSanitaryAssociationEntity.is_active.is_(True),
+                OperationalSanitaryAssociationEntity.review_status
+                == OperationalReviewStatus.UNREVIEWED_REFERENCE,
+            )
+            stmt = stmt.where(OperationalProductEntity.id.in_(subq))
+        elif filter_mode == "confirmed":
+            subq = select(OperationalSanitaryAssociationEntity.product_id).where(
+                OperationalSanitaryAssociationEntity.is_active.is_(True),
+                OperationalSanitaryAssociationEntity.review_status
+                == OperationalReviewStatus.OPERATIONAL_CONFIRMED,
+            )
+            stmt = stmt.where(OperationalProductEntity.id.in_(subq))
+        elif filter_mode == "absent_official":
+            subq = select(OperationalSanitaryAssociationEntity.product_id).where(
+                OperationalSanitaryAssociationEntity.is_active.is_(True),
+                OperationalSanitaryAssociationEntity.official_presence_status
+                == OfficialPresenceStatus.ABSENT,
+            )
+            stmt = stmt.where(OperationalProductEntity.id.in_(subq))
+
+        count_stmt = select(func.count()).select_from(stmt.subquery())
+        total = int(self.session.scalar(count_stmt) or 0)
+        offset = max(0, (page - 1) * page_size)
+        rows = list(
+            self.session.scalars(
+                stmt.order_by(OperationalProductEntity.updated_at.desc())
+                .offset(offset)
+                .limit(page_size)
+            ).all()
+        )
+        return rows, total
