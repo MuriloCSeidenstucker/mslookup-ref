@@ -13,6 +13,7 @@ class ConferenceSummaryCountsSchema(BaseModel):
     unquoted_items: int = 0
     official_verified: int
     base_change_alerts: int
+    selected_for_search_count: int = 0
     selected_awaiting_search: int = 0
     selected_search_error: int = 0
     by_search_status: dict[str, int]
@@ -26,6 +27,9 @@ class ConferenceSchema(BaseModel):
     name: str
     source_filename: str
     source_system: str
+    source_sheet_name: Optional[str] = None
+    header_row_number: Optional[int] = None
+    import_warnings: list[dict] = Field(default_factory=list)
     conference_domain: Optional[str] = "MEDICAL_DEVICES"
     status: str
     total_items: int
@@ -54,7 +58,11 @@ class ConferenceItemSchema(BaseModel):
     id: str
     conference_id: str
     row_order: int
+    source_sheet_name: Optional[str] = None
+    source_row_number: Optional[int] = None
     item_number: str
+    item_number_generated: bool = False
+    has_duplicate_item_number: bool = False
     description: str
     unit: Optional[str] = None
     quantity: Optional[str] = None
@@ -146,6 +154,8 @@ class CandidateSchema(BaseModel):
 class CandidateListResponseSchema(BaseModel):
     item_id: str
     total_found: int
+    evaluated_count: Optional[int] = None
+    retrieved_count: Optional[int] = None
     stored_candidates: int
     page: int
     page_size: int
@@ -254,3 +264,123 @@ class ExternalImportResolutionsSchema(BaseModel):
     description_divergence_policy: str = "skip"
     conflict_policy: str = "skip"
     item_actions: dict[str, str] = Field(default_factory=dict)
+
+
+class SheetCandidateSchema(BaseModel):
+    name: str
+    index: int
+    is_active: bool
+    row_count: int
+    col_count: int
+    detected_header_row: Optional[int] = None
+    score: int
+    is_recommended: bool
+    source_system_hint: str
+    reason: str
+
+
+class DetectedColumnSchema(BaseModel):
+    col_index: int
+    column_letter: str
+    raw_header: str
+    normalized_header: str
+    mapped_field: Optional[str] = None
+    confidence: str
+    ambiguous_candidates: list[str] = Field(default_factory=list)
+
+
+class PreviewItemSchema(BaseModel):
+    row_order: int
+    excel_row: int
+    source_sheet_name: str
+    item_number: str
+    item_number_generated: bool
+    is_duplicate_item_number: bool
+    description: str
+    unit: Optional[str] = None
+    quantity: Optional[str] = None
+    offered_brand: Optional[str] = None
+    unit_price: Optional[str] = None
+    extra_manufacturer: Optional[str] = None
+    extra_model: Optional[str] = None
+    extra_commercial_code: Optional[str] = None
+    is_quoted: bool
+    selected_for_search: bool
+    has_incomplete_data: bool
+    warnings: list[str] = Field(default_factory=list)
+
+
+class IgnoredRowSchema(BaseModel):
+    excel_row: int
+    reason_code: str
+    reason: str
+    raw_preview: str
+
+
+class DoubtfulRowSchema(BaseModel):
+    excel_row: int
+    reason: str
+    raw_preview: str
+    description_candidate: Optional[str] = None
+    included: bool
+
+
+class ImportIssueSchema(BaseModel):
+    code: str
+    severity: str
+    message: str
+    excel_row: Optional[int] = None
+    field: Optional[str] = None
+    details: Optional[dict] = None
+
+
+class DuplicateItemNumberSchema(BaseModel):
+    item_number: str
+    excel_rows: list[int]
+    count: int
+
+
+class ProposalImportPreviewSummarySchema(BaseModel):
+    total_items: int
+    selected_for_search_items: int
+    quoted_items: int
+    unquoted_items: int
+    incomplete_items: int
+    ignored_rows_count: int
+    doubtful_rows_count: int
+    generated_item_numbers_count: int
+    missing_item_numbers_count: int
+    duplicate_item_numbers_count: int
+    ambiguous_numbers_count: int
+
+
+class ProposalImportEffectiveConfigSchema(BaseModel):
+    sheet_name: str
+    header_row: int
+    column_mapping: dict[str, Optional[int]]
+    search_selection_mode: str
+    selected_rows: list[int] = Field(default_factory=list)
+    generate_missing_item_numbers: bool
+    included_doubtful_rows: list[int] = Field(default_factory=list)
+    number_convention: str
+    conference_domain: str
+
+
+class ProposalImportPreviewResponseSchema(BaseModel):
+    file_sha256: str
+    preview_token: str
+    filename: str
+    source_system: str
+    can_confirm: bool
+    requires_manual_intervention: bool
+    effective_config: ProposalImportEffectiveConfigSchema
+    sheets: list[SheetCandidateSchema]
+    header_candidates: list[int]
+    columns: list[DetectedColumnSchema]
+    summary: ProposalImportPreviewSummarySchema
+    sample_items: list[PreviewItemSchema]
+    items: list[PreviewItemSchema]
+    ignored_rows: list[IgnoredRowSchema]
+    doubtful_rows: list[DoubtfulRowSchema]
+    ambiguities: list[ImportIssueSchema]
+    duplicate_item_numbers: list[DuplicateItemNumberSchema]

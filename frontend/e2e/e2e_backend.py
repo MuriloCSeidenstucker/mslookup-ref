@@ -577,6 +577,21 @@ def _create_fixture_workbooks() -> None:
         ws_mixed.append(r)
     wb_mixed.save(TMP_DIR / "proposta_mista_e2e.xlsx")
 
+    wb_gen = Workbook()
+    ws_capa = wb_gen.active
+    ws_capa.title = "Capa"
+    ws_capa.append(["Pregão Genérico E2E"])
+    ws_gen = wb_gen.create_sheet("Itens_Cotacao")
+    ws_gen.append(["PREFEITURA E2E - TERMO DE REFERÊNCIA"])
+    ws_gen.merge_cells("A1:B1")
+    ws_gen.append([])
+    ws_gen.append([])
+    ws_gen.append(["Especificação Técnica", "Qtd."])
+    ws_gen.append(["LOTE 01 - DISPOSITIVOS", ""])
+    ws_gen.append(["PINCA ANATOMICA KOLPLAST ESTERIL", "15"])
+    ws_gen.append(["SERINGA DESCARTAVEL 10ML DESCARPACK", "100"])
+    wb_gen.save(TMP_DIR / "proposta_generica_e2e.xlsx")
+
 
 def main() -> None:
     (

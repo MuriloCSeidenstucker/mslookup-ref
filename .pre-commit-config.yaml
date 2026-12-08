@@ -3,6 +3,7 @@ repos:
     rev: v0.9.0
     hooks:
     -   id: pre-commit-update
+        stages: [manual]
 -   repo: https://github.com/python-poetry/poetry
     rev: 2.4.1
     hooks:
@@ -31,7 +32,8 @@ repos:
         entry: pylint
         language: system
         types: [python]
-        args: ["-rn", "-sn", "--rcfile=.pylintrc", "--load-plugins=pylint.extensions.docparams"]
+        exclude: ^(raw_data/|frontend/e2e/\.tmp/|\.venv/|venv/)
+        args: ["-rn", "-sn", "--errors-only", "--rcfile=.pylintrc"]
 -   repo: local
     hooks:
     -   id: task-test

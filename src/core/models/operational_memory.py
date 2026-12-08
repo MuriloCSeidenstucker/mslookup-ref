@@ -80,6 +80,7 @@ class TechnicalProfile:
     concentrations: list[str] = field(default_factory=list)
     dosage_forms: list[str] = field(default_factory=list)
     specs: list[str] = field(default_factory=list)
+    nominal_sizes: list[str] = field(default_factory=list)
     sterility: Optional[str] = None
     latex: Optional[str] = None
     powder: Optional[str] = None
@@ -89,7 +90,7 @@ class TechnicalProfile:
     extra_traits: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
-        return {
+        data = {
             "materials": sorted(set(self.materials)),
             "concentrations": sorted(set(self.concentrations)),
             "dosage_forms": sorted(set(self.dosage_forms)),
@@ -102,6 +103,9 @@ class TechnicalProfile:
             "reusability": self.reusability,
             "extra_traits": sorted(set(self.extra_traits)),
         }
+        if self.nominal_sizes:
+            data["nominal_sizes"] = sorted(set(self.nominal_sizes))
+        return data
 
     def fingerprint(self) -> str:
         payload = self.to_dict()
@@ -111,6 +115,7 @@ class TechnicalProfile:
             "concentrations",
             "dosage_forms",
             "specs",
+            "nominal_sizes",
             "extra_traits",
         ):
             vals = payload.get(key) or []
@@ -131,6 +136,7 @@ class TechnicalProfile:
 
 
 OPERATIONAL_NORMALIZATION_VERSION = "op_mem_norm_v1"
+OPERATIONAL_COMPARISON_PROFILE_VERSION = "op_mem_cmp_v2"
 
 
 @dataclass

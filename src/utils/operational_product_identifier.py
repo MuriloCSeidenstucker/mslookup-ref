@@ -1,6 +1,7 @@
 import hashlib
 import re
 import unicodedata
+from decimal import Decimal, InvalidOperation
 from typing import Optional
 
 from src.core.models.operational_memory import (
@@ -10,6 +11,9 @@ from src.core.models.operational_memory import (
     TechnicalProfile,
 )
 from src.repositories.commercial_knowledge_repository import normalize_commercial_text
+from src.services.pharmaceutical_conversion_service import (
+    PharmaceuticalConversionService,
+)
 from src.utils.device_search_tokens import (
     ADMIN_PHRASES_RE,
     extract_product_tokens_v2,
@@ -130,8 +134,194 @@ def normalize_brand_label(brand: Optional[str]) -> Optional[str]:
     return norm or None
 
 
+def canonicalize_decimal_str(raw: str) -> str:
+    cleaned = raw.replace(",", ".").strip()
+    try:
+        dec = Decimal(cleaned)
+    except InvalidOperation:
+        return cleaned
+    text = format(dec.normalize(), "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text or "0"
+
+
 def _canon_num(raw: str) -> str:
-    return raw.replace(",", ".").strip()
+    return canonicalize_decimal_str(raw)
+
+
+_UNIT_FOLLOWUP_RE = re.compile(
+    r"^\s*(?:ml|mcg|ug|mg|kg|cm|mm|fr|ch|gauge|ui|iu|unid|unidades|un|pares|par|cx|caixa|pct|fios|l|m|g|%|x\s*\d)",
+    re.IGNORECASE,
+)
+_EXPLICIT_SIZE_RE = re.compile(
+    r"(?<!\d)\b(?:tam(?:anho)?|n[oº°.]?|nro\.?|num(?:ero)?)\s*[:.]?\s*(?:(\d+(?:[.,]\d{1,2})?)|(pp|gg|xg|eg|p|m|g))\b",
+    re.IGNORECASE,
+)
+_GLOVE_WORD_RE = re.compile(r"\bluva(?:s)?\b", re.IGNORECASE)
+_GLOVE_NUMERIC_RE = re.compile(r"(?:\(\s*|\b)(\d{1,2}(?:[.,]\d{1,2})?)\s*(?:\)|\b)")
+_NON_SIZE_BEFORE_RE = re.compile(
+    r"(?:lote|reg(?:istro)?|proc(?:esso)?|catmat|gms|cod(?:igo)?|ref|cx|caixa|emb(?:alagem)?|qtd|quantidade)\s*[:.\-/]*\s*$",
+    re.IGNORECASE,
+)
+_CONC_PARSE_RE = re.compile(
+    r"^(\d+(?:\.\d+)?)(mcg/ml|ug/ml|mg/ml|g/ml|ui/ml|mg/g|mg/5ml|%)$",
+    re.IGNORECASE,
+)
+
+CONTROLLED_MEMORY_ABBREV_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
+    (re.compile(r"\bac\.(?=\s|$)", re.IGNORECASE), " acido ", "ABBREV_ACIDO"),
+    (
+        re.compile(r"\bcompr?\.?(?=\s|$|\d)", re.IGNORECASE),
+        " comprimido ",
+        "ABBREV_COMPRIMIDO",
+    ),
+    (re.compile(r"\bcaps\.?(?=\s|$|\d)", re.IGNORECASE), " capsula ", "ABBREV_CAPSULA"),
+    (
+        re.compile(r"\bsol\.?\s*inj\.?(?=\s|$)", re.IGNORECASE),
+        " solucao injetavel ",
+        "ABBREV_SOL_INJ",
+    ),
+    (
+        re.compile(r"\bsol\.?\s*or\.?(?=\s|$)", re.IGNORECASE),
+        " solucao oral ",
+        "ABBREV_SOL_ORAL",
+    ),
+    (
+        re.compile(r"\bcirurg?\.?(?=\s|$)", re.IGNORECASE),
+        " cirurgica ",
+        "ABBREV_CIRURGICA",
+    ),
+)
+
+CONTROLLED_PHARMA_ALIASES: dict[str, tuple[str, ...]] = {
+    "aas": ("acido acetilsalicilico",),
+    "hctz": ("hidroclorotiazida",),
+    "dip": ("dipirona",),
+}
+
+_MEMORY_SINGULAR_MAP: dict[str, str] = {
+    "luvas": "luva",
+    "cirurgicas": "cirurgica",
+    "cirurgicos": "cirurgico",
+    "descartaveis": "descartavel",
+    "estereis": "esteril",
+    "seringas": "seringa",
+    "agulhas": "agulha",
+    "ataduras": "atadura",
+    "compressas": "compressa",
+    "comprimidos": "comprimido",
+    "capsulas": "capsula",
+    "ampolas": "ampola",
+    "frascos": "frasco",
+    "sondas": "sonda",
+    "cateteres": "cateter",
+    "equipos": "equipo",
+    "pincas": "pinca",
+    "especulos": "especulo",
+}
+
+
+def expand_controlled_memory_abbreviations(text: str) -> tuple[str, list[str]]:
+    if not text:
+        return "", []
+    s = unicodedata.normalize("NFKD", text)
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    applied: list[str] = []
+    for pat, repl, code in CONTROLLED_MEMORY_ABBREV_RULES:
+        if pat.search(s):
+            s = pat.sub(repl, s)
+            if code not in applied:
+                applied.append(code)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s, applied
+
+
+def extract_memory_retrieval_tokens(
+    description: str,
+) -> tuple[Optional[str], list[str], list[str]]:
+    expanded, abbrevs = expand_controlled_memory_abbreviations(description or "")
+    head_raw, all_raw = extract_product_tokens_v2(expanded)
+    tokens = [_MEMORY_SINGULAR_MAP.get(tok, tok) for tok in all_raw]
+    head_first = head_raw[0] if head_raw else None
+    head = _MEMORY_SINGULAR_MAP.get(head_first, head_first) if head_first else None
+    deduped = list(dict.fromkeys(tokens))
+    return head, deduped, abbrevs
+
+
+def extract_nominal_sizes(norm_text: str) -> list[str]:
+    if not norm_text:
+        return []
+    sizes: list[str] = []
+    for match in _EXPLICIT_SIZE_RE.finditer(norm_text):
+        prefix = norm_text[max(0, match.start() - 25) : match.start()]
+        if _NON_SIZE_BEFORE_RE.search(prefix):
+            continue
+        trailing = norm_text[match.end() :]
+        if match.group(1):
+            if _UNIT_FOLLOWUP_RE.match(trailing):
+                continue
+            sizes.append(canonicalize_decimal_str(match.group(1)))
+        elif match.group(2):
+            if _UNIT_FOLLOWUP_RE.match(trailing):
+                continue
+            sizes.append(match.group(2).upper())
+
+    if _GLOVE_WORD_RE.search(norm_text):
+        for match in _GLOVE_NUMERIC_RE.finditer(norm_text):
+            raw_num = match.group(1)
+            prefix = norm_text[max(0, match.start() - 25) : match.start()]
+            if _NON_SIZE_BEFORE_RE.search(prefix):
+                continue
+            trailing = norm_text[match.end() :]
+            if _UNIT_FOLLOWUP_RE.match(trailing):
+                continue
+            canon = canonicalize_decimal_str(raw_num)
+            try:
+                val = Decimal(canon)
+            except InvalidOperation:
+                continue
+            has_paren = match.group(0).lstrip().startswith("(")
+            if Decimal("4") <= val <= Decimal("12") and (
+                "." in canon
+                or has_paren
+                or val
+                in {
+                    Decimal("6"),
+                    Decimal("7"),
+                    Decimal("8"),
+                    Decimal("9"),
+                    Decimal("10"),
+                }
+            ):
+                sizes.append(canon)
+    return sorted(set(sizes))
+
+
+def _normalize_concentration_str(raw: str) -> str:
+    compact = re.sub(r"\s+", "", raw.lower())
+    m = re.match(r"^(\d+(?:[.,]\d+)?)(.*)$", compact)
+    if not m:
+        return compact
+    return f"{canonicalize_decimal_str(m.group(1))}{m.group(2)}"
+
+
+def _concentration_family_and_value(conc: str) -> tuple[str, str]:
+    m = _CONC_PARSE_RE.match(conc)
+    if not m:
+        return f"raw:{conc}", conc
+    val = Decimal(m.group(1))
+    unit = m.group(2).lower()
+    if unit in {"mcg/ml", "ug/ml", "mg/ml", "g/ml"}:
+        num_unit = unit.split("/")[0]
+        src_u = "mcg" if num_unit == "ug" else num_unit
+        conv = PharmaceuticalConversionService.convert_mass(val, src_u, "mg")
+        if conv.converted and conv.target_value is not None:
+            return (
+                "mass_per_ml",
+                f"{canonicalize_decimal_str(str(conv.target_value))}mg/ml",
+            )
+    return f"unit:{unit}", f"{canonicalize_decimal_str(m.group(1))}{unit}"
 
 
 def extract_detailed_technical_profile(description: Optional[str]) -> TechnicalProfile:
@@ -157,7 +347,7 @@ def extract_detailed_technical_profile(description: Optional[str]) -> TechnicalP
     profile.materials = sorted(set(materials))
 
     concentrations = [
-        _canon_num(re.sub(r"\s+", "", match.group(0)))
+        _normalize_concentration_str(match.group(0))
         for match in CONCENTRATION_RE.finditer(norm)
     ]
     profile.concentrations = sorted(set(concentrations))
@@ -173,6 +363,8 @@ def extract_detailed_technical_profile(description: Optional[str]) -> TechnicalP
         unit = match.group(2)
         if unit in {"unid", "unidades"}:
             unit = "un"
+        elif unit == "ug":
+            unit = "mcg"
         specs.append(f"{num}{unit}")
     for match in DIM_SPEC_RE.finditer(norm):
         a = _canon_num(match.group(1))
@@ -191,6 +383,38 @@ def extract_detailed_technical_profile(description: Optional[str]) -> TechnicalP
     elif re.search(r"\bluer\s*slip\b|\bbico\s+simples\b", norm):
         extra_traits.append("luer_slip")
     profile.extra_traits = sorted(set(extra_traits))
+    return profile
+
+
+_GAUGE_CONTEXT_RE = re.compile(
+    r"\b(?:cateter|agulha|scalp|jelco|canula|trocar|abocath|puncao|introdutor|calibre|gauge)\b",
+    re.IGNORECASE,
+)
+_COMPACT_UPPER_GAUGE_RE = re.compile(r"(?<![.,\d])\b(1[2-9]|2[0-9]|3[0-2])G\b")
+
+
+def _rewrite_gauge_before_lower(text: str) -> str:
+    if not text:
+        return ""
+    if _GAUGE_CONTEXT_RE.search(text):
+        return re.sub(
+            r"(?<![.,\d])\b(1[0-9]|2[0-9]|3[0-4])\s*g\b",
+            r"\1gauge",
+            text,
+            flags=re.IGNORECASE,
+        )
+    return _COMPACT_UPPER_GAUGE_RE.sub(r"\1gauge", text)
+
+
+def extract_comparison_technical_profile(
+    description: Optional[str],
+) -> TechnicalProfile:
+    raw = description or ""
+    expanded, _ = expand_controlled_memory_abbreviations(raw)
+    gauge_aware = _rewrite_gauge_before_lower(expanded)
+    profile = extract_detailed_technical_profile(gauge_aware)
+    norm_cmp = normalize_product_description(gauge_aware)
+    profile.nominal_sizes = extract_nominal_sizes(norm_cmp)
     return profile
 
 
@@ -260,11 +484,65 @@ def identify_product(
     )
 
 
-def _split_spec_unit(spec: str) -> Optional[tuple[str, str]]:
+def _split_spec_unit(spec: str) -> Optional[tuple[str, str, str, str]]:
     match = re.match(r"^(\d+(?:\.\d+)?(?:x\d+(?:\.\d+)?)?)([a-z%]*)$", spec)
     if not match:
         return None
-    return match.group(1), match.group(2) or "_dim"
+    val_raw, unit_raw = match.group(1), (match.group(2) or "_dim").lower()
+    if "x" in val_raw:
+        parts = [canonicalize_decimal_str(p) for p in val_raw.split("x", 1)]
+        norm_val = f"{parts[0]}x{parts[1]}"
+        return norm_val, unit_raw, unit_raw, norm_val
+    canon_val = canonicalize_decimal_str(val_raw)
+    if unit_raw in {"mcg", "ug", "mg", "g", "kg"}:
+        src_u = "mcg" if unit_raw == "ug" else unit_raw
+        conv = PharmaceuticalConversionService.convert_mass(
+            Decimal(canon_val), src_u, "mg"
+        )
+        if conv.converted and conv.target_value is not None:
+            return (
+                canonicalize_decimal_str(str(conv.target_value)),
+                "_mass",
+                src_u,
+                canon_val,
+            )
+    if unit_raw in {"ml", "l"}:
+        conv = PharmaceuticalConversionService.convert_volume(
+            Decimal(canon_val), unit_raw, "ml"
+        )
+        if conv.converted and conv.target_value is not None:
+            return (
+                canonicalize_decimal_str(str(conv.target_value)),
+                "_volume",
+                unit_raw,
+                canon_val,
+            )
+    return canon_val, unit_raw, unit_raw, canon_val
+
+
+def _group_specs_by_family(
+    specs: list[str],
+) -> dict[str, tuple[set[str], set[str], set[str]]]:
+    grouped: dict[str, tuple[set[str], set[str], set[str]]] = {}
+    for spec in specs:
+        parsed = _split_spec_unit(spec)
+        if parsed:
+            canon_fam_val, fam, raw_u, raw_v = parsed
+            fam_vals, raw_units, raw_vals = grouped.setdefault(
+                fam, (set(), set(), set())
+            )
+            fam_vals.add(canon_fam_val)
+            raw_units.add(raw_u)
+            raw_vals.add(raw_v)
+    return grouped
+
+
+def _group_concentrations_by_family(concs: list[str]) -> dict[str, set[str]]:
+    grouped: dict[str, set[str]] = {}
+    for c in concs:
+        fam, val = _concentration_family_and_value(c)
+        grouped.setdefault(fam, set()).add(val)
+    return grouped
 
 
 def compare_technical_profiles(
@@ -296,13 +574,17 @@ def compare_technical_profiles(
                 f"material:{','.join(req.materials)}!={','.join(cand.materials)}"
             )
 
-    if req.concentrations and cand.concentrations:
-        if set(req.concentrations) == set(cand.concentrations):
-            matches.append(f"concentration:{','.join(req.concentrations)}")
-        else:
-            conflicts.append(
-                f"concentration:{','.join(req.concentrations)}!={','.join(cand.concentrations)}"
-            )
+    req_concs = _group_concentrations_by_family(req.concentrations)
+    cand_concs = _group_concentrations_by_family(cand.concentrations)
+    for fam, r_vals in req_concs.items():
+        if fam in cand_concs:
+            c_vals = cand_concs[fam]
+            if r_vals == c_vals:
+                matches.append(f"concentration:{','.join(sorted(r_vals))}")
+            else:
+                conflicts.append(
+                    f"concentration:{','.join(sorted(r_vals))}!={','.join(sorted(c_vals))}"
+                )
 
     if req.dosage_forms and cand.dosage_forms:
         if set(req.dosage_forms) == set(cand.dosage_forms):
@@ -310,6 +592,14 @@ def compare_technical_profiles(
         else:
             conflicts.append(
                 f"dosage_form:{','.join(req.dosage_forms)}!={','.join(cand.dosage_forms)}"
+            )
+
+    if req.nominal_sizes and cand.nominal_sizes:
+        if set(req.nominal_sizes) == set(cand.nominal_sizes):
+            matches.append(f"nominal_size:{','.join(sorted(req.nominal_sizes))}")
+        else:
+            conflicts.append(
+                f"nominal_size:{','.join(sorted(req.nominal_sizes))}!={','.join(sorted(cand.nominal_sizes))}"
             )
 
     if req.extra_traits and cand.extra_traits:
@@ -327,27 +617,105 @@ def compare_technical_profiles(
                 else:
                     conflicts.append(f"{label}:{r_side}!={c_side}")
 
-    req_by_unit: dict[str, set[str]] = {}
-    cand_by_unit: dict[str, set[str]] = {}
-    for spec in req.specs:
-        parsed = _split_spec_unit(spec)
-        if parsed:
-            req_by_unit.setdefault(parsed[1], set()).add(parsed[0])
-    for spec in cand.specs:
-        parsed = _split_spec_unit(spec)
-        if parsed:
-            cand_by_unit.setdefault(parsed[1], set()).add(parsed[0])
-    for unit, req_vals in req_by_unit.items():
-        if unit in cand_by_unit:
-            cand_vals = cand_by_unit[unit]
-            if req_vals == cand_vals:
-                matches.append(f"spec[{unit}]:{','.join(sorted(req_vals))}")
+    req_by_fam = _group_specs_by_family(req.specs)
+    cand_by_fam = _group_specs_by_family(cand.specs)
+    for fam, (req_vals, req_units, req_raw_vals) in req_by_fam.items():
+        if fam in cand_by_fam:
+            cand_vals, cand_units, cand_raw_vals = cand_by_fam[fam]
+            same_literal_unit = len(req_units) == 1 and req_units == cand_units
+            if same_literal_unit:
+                u_label = next(iter(req_units))
+                if req_vals == cand_vals:
+                    matches.append(f"spec[{u_label}]:{','.join(sorted(req_raw_vals))}")
+                else:
+                    conflicts.append(
+                        f"spec[{u_label}]:{','.join(sorted(req_raw_vals))}!={','.join(sorted(cand_raw_vals))}"
+                    )
             else:
-                conflicts.append(
-                    f"spec[{unit}]:{','.join(sorted(req_vals))}!={','.join(sorted(cand_vals))}"
+                fam_label = (
+                    "mass_mg"
+                    if fam == "_mass"
+                    else ("volume_ml" if fam == "_volume" else fam)
                 )
+                if req_vals == cand_vals:
+                    matches.append(f"spec[{fam_label}]:{','.join(sorted(req_vals))}")
+                else:
+                    conflicts.append(
+                        f"spec[{fam_label}]:{','.join(sorted(req_vals))}!={','.join(sorted(cand_vals))}"
+                    )
 
     return matches, conflicts
+
+
+def find_missing_critical_attributes(
+    req: TechnicalProfile, cand: TechnicalProfile
+) -> list[str]:
+    missing: list[str] = []
+    if req.materials and not cand.materials:
+        missing.append("materials")
+    if req.dosage_forms and not cand.dosage_forms:
+        missing.append("dosage_forms")
+    if req.nominal_sizes and not cand.nominal_sizes:
+        missing.append("nominal_sizes")
+
+    req_concs = _group_concentrations_by_family(req.concentrations)
+    cand_concs = _group_concentrations_by_family(cand.concentrations)
+    if req_concs and not any(fam in cand_concs for fam in req_concs):
+        missing.append("concentrations")
+
+    req_specs = _group_specs_by_family(req.specs)
+    cand_specs = _group_specs_by_family(cand.specs)
+    for fam in req_specs:
+        if fam not in cand_specs:
+            label = "volume_or_dose" if fam in {"_mass", "_volume"} else f"spec[{fam}]"
+            if label not in missing:
+                missing.append(label)
+
+    for key in (
+        "sterility",
+        "latex",
+        "powder",
+        "surgical_scope",
+        "patient_group",
+        "reusability",
+    ):
+        if getattr(req, key) and not getattr(cand, key):
+            missing.append(key)
+
+    if req.extra_traits:
+        cand_set = set(cand.extra_traits)
+        for a, b, label in (
+            ("with_needle", "without_needle", "needle"),
+            ("luer_lock", "luer_slip", "connector"),
+        ):
+            if (a in req.extra_traits or b in req.extra_traits) and not (
+                a in cand_set or b in cand_set
+            ):
+                missing.append(label)
+
+    return missing
+
+
+def find_unrequested_historical_attributes(
+    req: TechnicalProfile, cand: TechnicalProfile
+) -> list[str]:
+    extras: list[str] = []
+    if cand.materials and not req.materials:
+        extras.append(f"material:{','.join(cand.materials)}")
+    if cand.nominal_sizes and not req.nominal_sizes:
+        extras.append(f"nominal_size:{','.join(cand.nominal_sizes)}")
+    for key in (
+        "sterility",
+        "latex",
+        "powder",
+        "surgical_scope",
+        "patient_group",
+        "reusability",
+    ):
+        val = getattr(cand, key)
+        if val and not getattr(req, key):
+            extras.append(f"{key}:{val}")
+    return extras
 
 
 def deserialize_technical_profile(data: dict) -> TechnicalProfile:
@@ -356,6 +724,7 @@ def deserialize_technical_profile(data: dict) -> TechnicalProfile:
         concentrations=list(data.get("concentrations") or []),
         dosage_forms=list(data.get("dosage_forms") or []),
         specs=list(data.get("specs") or []),
+        nominal_sizes=list(data.get("nominal_sizes") or []),
         sterility=data.get("sterility"),
         latex=data.get("latex"),
         powder=data.get("powder"),

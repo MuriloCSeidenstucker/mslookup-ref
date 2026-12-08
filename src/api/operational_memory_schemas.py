@@ -208,6 +208,11 @@ class ConferenceItemOperationalReferenceSchema(BaseModel):
     classification: str
     match_score: float
     is_definitive_equivalence: bool = False
+    comparison_profile_version: str = "op_mem_cmp_v2"
+    retrieval_strategy: str = "TOKEN_OVERLAP"
+    retrieval_reason: Optional[str] = None
+    technical_compatibility_status: str = "COMPATIBLE"
+    eligibility_status: str = "REQUIRES_HUMAN_REVIEW"
     source_conference_id: Optional[str] = None
     source_conference_name: Optional[str] = None
     source_item_id: Optional[str] = None
@@ -229,6 +234,8 @@ class ConferenceItemOperationalReferenceSchema(BaseModel):
     confirmed_at: Optional[str] = None
     technical_matches: list[str] = Field(default_factory=list)
     technical_conflicts: list[str] = Field(default_factory=list)
+    missing_critical_attributes: list[str] = Field(default_factory=list)
+    unrequested_historical_attributes: list[str] = Field(default_factory=list)
     missing_technical_attributes_warning: Optional[str] = None
     brand_compatible: Optional[bool] = None
     commercial_identity_compatible: bool = False

@@ -8,27 +8,65 @@
 @import "@fontsource/jetbrains-mono/600.css";
 
 @theme {
-  --color-surface: #e9edf3;
-  --color-surface-dim: #dbe2ec;
+  --color-primary: #0037b0;
+  --color-on-primary: #ffffff;
+  --color-primary-container: #1d4ed8;
+  --color-on-primary-container: #ffffff;
+  --color-primary-soft: #eff6ff;
+  --color-on-primary-soft: #002682;
+  --color-primary-fixed: #dbeafe;
+  --color-on-primary-fixed: #1e3a8a;
+
+  --color-nav: #172f54;
+  --color-on-nav: #ffffff;
+  --color-sidebar: #e2e8f0;
+  --color-product-surface: #eff6ff;
+  --color-selected-surface: #dbeafe;
+  --color-complementary-surface: #f8fafc;
+
+  --color-copy-surface: #dbeafe;
+  --color-copy-border: #93c5fd;
+  --color-copy-text: #1d4ed8;
+
+  --color-memory-surface: #f5f3ff;
+  --color-memory-border: #ddd6fe;
+  --color-memory-soft: #ede9fe;
+  --color-memory-accent: #6d28d9;
+
+  --color-secondary: #4d5b94;
+  --color-on-secondary: #ffffff;
+  --color-secondary-container: #dce1ff;
+  --color-on-secondary-container: #1d2c63;
+
+  --color-surface: #f1f5f9;
+  --color-surface-dim: #e2e8f0;
   --color-surface-lowest: #ffffff;
-  --color-surface-low: #f4f6fa;
+  --color-surface-low: #f8fafc;
   --color-surface-container: #e2e8f0;
   --color-surface-high: #cbd5e1;
   --color-surface-highest: #cbd5e1;
-  --color-on-surface: #0f172a;
-  --color-on-surface-variant: #475569;
+
+  --color-on-surface: #1a1b23;
+  --color-on-surface-variant: #434655;
   --color-outline: #64748b;
   --color-outline-variant: #cbd5e1;
-  --color-primary: #1e40af;
-  --color-primary-container: #1d4ed8;
-  --color-primary-fixed: #dbeafe;
-  --color-on-primary-fixed: #1e3a8a;
-  --color-secondary: #1e40af;
-  --color-tertiary: #065f46;
-  --color-tertiary-fixed: #d1fae5;
-  --color-error: #b91c1c;
-  --color-error-container: #fee2e2;
-  --color-on-error-container: #7f1d1d;
+
+  --color-success: #15803d;
+  --color-on-success: #ffffff;
+  --color-success-container: #dcfce7;
+  --color-on-success-container: #14532d;
+  --color-tertiary: #15803d;
+  --color-tertiary-fixed: #dcfce7;
+
+  --color-warning: #b45309;
+  --color-on-warning: #ffffff;
+  --color-warning-container: #fef3c7;
+  --color-on-warning-container: #78350f;
+
+  --color-error: #ba1a1a;
+  --color-on-error: #ffffff;
+  --color-error-container: #ffdad6;
+  --color-on-error-container: #93000a;
 
   --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;

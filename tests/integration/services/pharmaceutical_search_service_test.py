@@ -520,3 +520,63 @@ def test_commercial_match_never_overrides_critical_incompatibility_and_devices_p
     from src.services.conference_search_service import AUTO_SEARCH_ALGORITHM_VERSION
 
     assert AUTO_SEARCH_ALGORITHM_VERSION == "medical_devices_search_v2"
+
+
+def test_cmed_presentation_with_needle_accessory_does_not_crash_search(
+    tmp_path: Path,
+):
+    db_path = tmp_path / "needle_isolated.db"
+    csv_path = tmp_path / "cmed_needle.csv"
+    engine = _seed_isolated_db(db_path)
+
+    headers = [
+        "SUBSTÂNCIA",
+        "CNPJ",
+        "LABORATÓRIO",
+        "CÓDIGO GGREM",
+        "REGISTRO",
+        "EAN 1",
+        "EAN 2",
+        "EAN 3",
+        "PRODUTO",
+        "APRESENTAÇÃO",
+        "CLASSE TERAPÊUTICA",
+        "TIPO DE PRODUTO (STATUS DO PRODUTO)",
+        "LISTA DE CONCESSÃO DE CRÉDITO TRIBUTÁRIO (PIS/COFINS)",
+        "COMERCIALIZAÇÃO 2025",
+    ]
+    rows = [
+        [
+            "AMOXICILINA",
+            "11.111.111/0001-11",
+            "LABORATORIO ALFA LTDA",
+            "001122334455667",
+            "0123456780015",
+            "0789123456789",
+            "-",
+            "-",
+            "AMOXICILINA",
+            "500 MG SUS INJ CT SER PREENC X 1 ML + HASTE + AGULHA",
+            "ANTIBIOTICO",
+            "Genérico",
+            "Não",
+            "Sim",
+        ],
+    ]
+    lines = [";".join(headers)] + [";".join(row) for row in rows]
+    csv_path.write_text("\n".join(lines), encoding="utf-8-sig")
+
+    with Session(engine) as session:
+        vocab = PharmaceuticalVocabularyService.from_session(session)
+        DrugPresentationIngestionService(
+            session, PharmaceuticalInterpreterService(vocab)
+        ).ingest_cmed_csv(csv_path, ensure_tables=False)
+        engine_search = PharmaceuticalSearchService(session, vocab)
+        res = engine_search.search(
+            description="AMOXICILINA 500 MG COMPRIMIDO",
+            brand_or_lab="ALFA",
+            limit=250,
+            use_presentations=True,
+        )
+        assert res.total_candidates_evaluated >= 1
+        assert len(res.candidates) >= 1

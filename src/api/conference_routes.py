@@ -15,6 +15,7 @@ from src.api.conference_schemas import (
     ExternalImportResolutionsSchema,
     ItemDecisionRequestSchema,
     MarkPendingRevisionRequestSchema,
+    ProposalImportPreviewResponseSchema,
     ResearchItemRequestSchema,
     ResolveBrandDivergenceRequestSchema,
     StartSearchRequestSchema,
@@ -62,12 +63,90 @@ ExternalImportServiceDep = Annotated[
 ]
 
 
+def _parse_optional_json_dict(
+    raw_json: Optional[str], field_label: str
+) -> Optional[dict]:
+    if not raw_json:
+        return None
+    try:
+        parsed = json.loads(raw_json)
+    except ValueError as exc:
+        raise InvalidExcelProposalError(f"JSON inválido em {field_label}.") from exc
+    if not isinstance(parsed, dict):
+        raise InvalidExcelProposalError(f"{field_label} deve ser um objeto JSON.")
+    return parsed
+
+
+def _parse_optional_json_int_list(
+    raw_json: Optional[str], field_label: str
+) -> Optional[list[int]]:
+    if not raw_json:
+        return None
+    try:
+        parsed = json.loads(raw_json)
+    except ValueError as exc:
+        raise InvalidExcelProposalError(f"JSON inválido em {field_label}.") from exc
+    if not isinstance(parsed, list) or not all(isinstance(v, int) for v in parsed):
+        raise InvalidExcelProposalError(
+            f"{field_label} deve ser uma lista de números inteiros."
+        )
+    return parsed
+
+
+@conferences_router.post(
+    "/import/preview", response_model=ProposalImportPreviewResponseSchema
+)
+async def preview_conference_import_excel(
+    service: ConferenceServiceDep,
+    file: UploadFile = File(...),
+    conference_domain: Optional[str] = Form("MEDICAL_DEVICES"),
+    sheet_name: Optional[str] = Form(None),
+    header_row: Optional[int] = Form(None),
+    column_mapping_json: Optional[str] = Form(None),
+    search_selection_mode: Optional[str] = Form(None),
+    selected_rows_json: Optional[str] = Form(None),
+    generate_missing_item_numbers: Optional[bool] = Form(None),
+    included_doubtful_rows_json: Optional[str] = Form(None),
+    number_convention: str = Form("AUTO"),
+):
+    content = await file.read()
+    return service.preview_proposal_import(
+        file_bytes=content,
+        filename=file.filename or "proposta.xlsx",
+        conference_domain=conference_domain,
+        sheet_name=sheet_name or None,
+        header_row=header_row,
+        column_mapping=_parse_optional_json_dict(
+            column_mapping_json, "column_mapping_json"
+        ),
+        search_selection_mode=search_selection_mode or None,
+        selected_rows=_parse_optional_json_int_list(
+            selected_rows_json, "selected_rows_json"
+        ),
+        generate_missing_item_numbers=generate_missing_item_numbers,
+        included_doubtful_rows=_parse_optional_json_int_list(
+            included_doubtful_rows_json, "included_doubtful_rows_json"
+        ),
+        number_convention=number_convention or "AUTO",
+    )
+
+
 @conferences_router.post("/import", response_model=ConferenceSchema, status_code=201)
 async def import_conference_excel(
     service: ConferenceServiceDep,
     file: UploadFile = File(...),
     name: Optional[str] = Form(None),
     conference_domain: Optional[str] = Form("MEDICAL_DEVICES"),
+    sheet_name: Optional[str] = Form(None),
+    header_row: Optional[int] = Form(None),
+    column_mapping_json: Optional[str] = Form(None),
+    search_selection_mode: Optional[str] = Form(None),
+    selected_rows_json: Optional[str] = Form(None),
+    generate_missing_item_numbers: Optional[bool] = Form(None),
+    included_doubtful_rows_json: Optional[str] = Form(None),
+    number_convention: str = Form("AUTO"),
+    expected_file_sha256: Optional[str] = Form(None),
+    preview_token: Optional[str] = Form(None),
 ):
     content = await file.read()
     return service.import_proposal(
@@ -75,6 +154,22 @@ async def import_conference_excel(
         filename=file.filename or "proposta.xlsx",
         name=name,
         conference_domain=conference_domain,
+        sheet_name=sheet_name or None,
+        header_row=header_row,
+        column_mapping=_parse_optional_json_dict(
+            column_mapping_json, "column_mapping_json"
+        ),
+        search_selection_mode=search_selection_mode or None,
+        selected_rows=_parse_optional_json_int_list(
+            selected_rows_json, "selected_rows_json"
+        ),
+        generate_missing_item_numbers=generate_missing_item_numbers,
+        included_doubtful_rows=_parse_optional_json_int_list(
+            included_doubtful_rows_json, "included_doubtful_rows_json"
+        ),
+        number_convention=number_convention or "AUTO",
+        expected_file_sha256=expected_file_sha256 or None,
+        expected_preview_token=preview_token or None,
     )
 
 

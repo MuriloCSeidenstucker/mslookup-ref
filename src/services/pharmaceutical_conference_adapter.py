@@ -561,6 +561,7 @@ def search_drugs_specialized_for_item(
             ]
         ],
         "total_candidates_evaluated": res.total_candidates_evaluated,
+        "retrieved_pool_count": len(res.candidates),
         "warnings": res.warnings,
     }
     return (

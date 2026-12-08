@@ -8,6 +8,7 @@ const FIXTURE_E2E = path.join(TMP_DIR, "proposta_e2e.xlsx");
 const FIXTURE_220 = path.join(TMP_DIR, "proposta_220_itens.xlsx");
 const FIXTURE_DISC = path.join(TMP_DIR, "proposta_descontinua_e2e.xlsx");
 const FIXTURE_EXT = path.join(TMP_DIR, "resultados_externos_e2e.xlsx");
+const FIXTURE_GENERIC = path.join(TMP_DIR, "proposta_generica_e2e.xlsx");
 
 test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
   let conferenceUrl = "";
@@ -32,7 +33,7 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
 
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 1");
     await expect(
-      page.getByRole("heading", { name: /1 registro encontrado para este produto/i }),
+      page.getByRole("heading", { name: /1 candidato disponibilizado/i }),
     ).toBeVisible({ timeout: 20_000 });
 
     const hasHorizontalOverflow = await page.evaluate(
@@ -113,7 +114,7 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
     await page.getByRole("button", { name: /^próximo item$/i }).click();
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 3");
     await expect(
-      page.getByRole("heading", { name: /25 registros encontrados para este produto/i }),
+      page.getByRole("heading", { name: /25 candidatos disponibilizados/i }),
     ).toBeVisible({ timeout: 15_000 });
     await page.getByRole("button", { name: /carregar mais registros/i }).click();
     await expect(page.getByText("CATETER PERIFERICO MEDPLUS MODELO 25")).toBeVisible();
@@ -237,7 +238,7 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
       page.getByTestId("hero-item-number"),
     ).toHaveText("Item 1");
     await expect(
-      page.getByRole("heading", { name: /1 registro encontrado para este produto/i }),
+      page.getByRole("heading", { name: /1 candidato disponibilizado/i }),
     ).toBeVisible({ timeout: 20_000 });
 
     await page.getByLabel(/ir ao item/i).fill("53");
@@ -270,6 +271,7 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
     await expect(page.getByTestId("saved-decision-banner")).toContainText(
       "Regularização ANVISA nº 10237610014",
     );
+    await page.getByRole("button", { name: /refinar pesquisa/i }).click();
     await page.getByRole("button", { name: /repetir busca automática/i }).click();
     await expect(page.getByTestId("saved-decision-banner")).toContainText(
       "Regularização ANVISA nº 10237610014",
@@ -283,7 +285,8 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
     await page.getByLabel(/nome da conferência/i).fill(`Lote 220 Itens ${testInfo.project.name}`);
     await page.locator('input[type="file"]').setInputFiles(FIXTURE_220);
     await page.getByRole("button", { name: /importar proposta/i }).click();
-    await expect(page.getByText("220")).toBeVisible();
+    await expect(page.getByText("Proposta importada")).toBeVisible();
+    await expect(page.getByText("220", { exact: true })).toBeVisible();
 
     await page
       .getByRole("button", { name: /iniciar pesquisa na base anvisa/i })
@@ -514,7 +517,9 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
 
     await page.getByRole("button", { name: /^próximo item$/i }).click();
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 2");
-    await expect(page.getByText("PINCA ANATOMICA KOLPLAST")).toBeVisible({
+    await expect(
+      page.getByText("PINCA ANATOMICA KOLPLAST", { exact: true }),
+    ).toBeVisible({
       timeout: 10000,
     });
     const dmArticle = page.locator("article").filter({ hasText: "10237610014" }).first();
@@ -522,10 +527,36 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
 
     await page.getByRole("button", { name: /^próximo item$/i }).click();
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 3");
-    await expect(
-      page.getByText(/Domínio indeterminado: selecione manualmente/i),
-    ).toBeVisible();
+    await expect(page.getByText(/Domínio indeterminado: selecione manualmente/i)).toBeVisible();
     await page.getByRole("button", { name: "Definir como Medicamento" }).click();
     await expect(page.getByLabel("Domínio do item")).toHaveValue("MEDICATION");
+  });
+
+  test("importa planilha genérica multi-aba com cabeçalho na 4ª linha via prévia", async ({
+    page,
+  }) => {
+    await page.goto("/conferences/new");
+    await page.getByLabel(/nome da conferência/i).fill("Generica Flexivel E2E");
+    await page.locator('input[type="file"]').setInputFiles(FIXTURE_GENERIC);
+
+    await expect(page.getByText("Estrutura identificada")).toBeVisible();
+    await expect(page.getByText(/Itens_Cotacao/)).toBeVisible();
+    await expect(page.getByText(/Linha 4/)).toBeVisible();
+    await expect(page.getByText("PINCA ANATOMICA KOLPLAST ESTERIL")).toBeVisible();
+
+    await page.getByRole("button", { name: /importar proposta/i }).click();
+    await expect(page.getByText("Proposta importada")).toBeVisible();
+    await expect(page.getByText("Sistema identificado:")).toContainText("generic");
+
+    await page
+      .getByRole("button", { name: /iniciar pesquisa na base anvisa/i })
+      .click();
+    await page.waitForURL(/\/conferences\/[a-f0-9-]+/);
+    await expect(page.getByTestId("hero-item-number")).toHaveText("Item 1");
+    await expect(
+      page.getByText("PINCA ANATOMICA KOLPLAST", { exact: true }),
+    ).toBeVisible({
+      timeout: 10_000,
+    });
   });
 });

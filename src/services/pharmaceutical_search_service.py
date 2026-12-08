@@ -969,13 +969,45 @@ class PharmaceuticalSearchService:
         entity: DrugPresentationEntity,
     ) -> PresentationMatchResult:
         pres_profile = deserialize_pharmaceutical_profile(entity.profile_json)
+        if (
+            not pres_profile.is_medication_likely
+            and entity.source_origin == "CMED_ANVISA_CSV"
+            and "+" in (entity.original_description or "")
+        ):
+            pres_profile = self.__interpreter.interpret(
+                entity.original_description,
+                source_kind_hint="ANVISA_PRESENTATION",
+            )
         pres_profile.active_ingredients = list(query_profile.active_ingredients)
         cmp_res = self.__comparator.compare(query_profile, pres_profile)
 
         delta = 0.0
         evidences: list[str] = []
 
-        conc_status = cmp_res.attributes["concentration_and_dose"].status
+        med_nature_attr = cmp_res.attributes.get("medication_nature")
+        conc_attr = cmp_res.attributes.get("concentration_and_dose")
+        if conc_attr is None:
+            if med_nature_attr is not None:
+                evidences.append(
+                    f"Apresentação {entity.original_description}: {med_nature_attr.reason}"
+                )
+            return PresentationMatchResult(
+                presentation_id=entity.id,
+                presentation_registration_number=entity.presentation_registration_number,
+                ggrem_code=entity.ggrem_code,
+                original_description=entity.original_description,
+                source_origin=entity.source_origin,
+                is_historical=entity.is_historical,
+                commercialization_status=entity.commercialization_status,
+                compatibility_status=cmp_res.overall_status,
+                score_adjustment=round(delta, 2),
+                comparison=cmp_res,
+                evidences=evidences,
+                source_version=entity.source_version,
+                absent_from_latest_source=entity.absent_from_latest_source,
+            )
+
+        conc_status = conc_attr.status
         if conc_status == ComparisonAttributeStatus.COMPATIBLE:
             delta += 45.0
             evidences.append(
@@ -992,7 +1024,8 @@ class PharmaceuticalSearchService:
                 f"Apresentação {entity.original_description}: concentração ambígua para comparação."
             )
 
-        form_status = cmp_res.attributes["pharmaceutical_form"].status
+        form_attr = cmp_res.attributes.get("pharmaceutical_form")
+        form_status = form_attr.status if form_attr else None
         if form_status == ComparisonAttributeStatus.COMPATIBLE:
             delta += 30.0
             evidences.append(
@@ -1004,28 +1037,32 @@ class PharmaceuticalSearchService:
                 f"Forma farmacêutica incompatível ({query_profile.pharmaceutical_form} vs {pres_profile.pharmaceutical_form})."
             )
 
-        release_status = cmp_res.attributes["release_type"].status
+        release_attr = cmp_res.attributes.get("release_type")
+        release_status = release_attr.status if release_attr else None
         if release_status == ComparisonAttributeStatus.COMPATIBLE:
             delta += 15.0
         elif release_status == ComparisonAttributeStatus.INCOMPATIBLE:
             delta -= 50.0
             evidences.append("Tipo de liberação incompatível.")
 
-        route_status = cmp_res.attributes["administration_route"].status
+        route_attr = cmp_res.attributes.get("administration_route")
+        route_status = route_attr.status if route_attr else None
         if route_status == ComparisonAttributeStatus.COMPATIBLE:
             delta += 10.0
         elif route_status == ComparisonAttributeStatus.INCOMPATIBLE:
             delta -= 35.0
             evidences.append("Via de administração incompatível.")
 
-        vol_status = cmp_res.attributes["volume_per_container"].status
+        vol_attr = cmp_res.attributes.get("volume_per_container")
+        vol_status = vol_attr.status if vol_attr else None
         if vol_status == ComparisonAttributeStatus.COMPATIBLE:
             delta += 10.0
         elif vol_status == ComparisonAttributeStatus.INCOMPATIBLE:
             delta -= 20.0
             evidences.append("Volume por recipiente divergente.")
 
-        pkg_status = cmp_res.attributes["units_per_package"].status
+        pkg_attr = cmp_res.attributes.get("units_per_package")
+        pkg_status = pkg_attr.status if pkg_attr else None
         if pkg_status == ComparisonAttributeStatus.COMPATIBLE:
             delta += 5.0
         elif pkg_status == ComparisonAttributeStatus.INCOMPATIBLE:

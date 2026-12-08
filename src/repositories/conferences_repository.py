@@ -381,10 +381,12 @@ class ConferencesRepository:
         base_alerts = 0
         selected_awaiting_search = 0
         selected_search_error = 0
+        selected_for_search_count = 0
 
         for item in items:
             by_search[item.search_status] = by_search.get(item.search_status, 0) + 1
             if item.selected_for_search:
+                selected_for_search_count += 1
                 if item.search_status == ItemSearchStatus.AWAITING_SEARCH.value:
                     selected_awaiting_search += 1
                 elif item.search_status == ItemSearchStatus.SEARCH_ERROR.value:
@@ -414,6 +416,7 @@ class ConferencesRepository:
             "unquoted_items": unquoted_items,
             "official_verified": official_verified,
             "base_change_alerts": base_alerts,
+            "selected_for_search_count": selected_for_search_count,
             "selected_awaiting_search": selected_awaiting_search,
             "selected_search_error": selected_search_error,
             "by_search_status": by_search,

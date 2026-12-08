@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { AlertTriangle, Check, ChevronDown, ChevronUp, Copy, ExternalLink, Info, Search } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronUp, ExternalLink, Info, Search } from "lucide-react";
 import { searchDrugsGrouped, searchDrugsSpecialized } from "../api/drugs";
 import {
   getMedicalDevicesMetadata,
@@ -13,6 +13,7 @@ import type {
   PharmaceuticalSpecializedResponse,
 } from "../api/types";
 import { AppHeader } from "../components/AppHeader";
+import { CopyRegistrationButton } from "../components/CopyRegistrationButton";
 import { DrugCandidateCard } from "../components/DrugCandidateCard";
 import { GroupedDrugCandidatesList } from "../components/GroupedDrugCandidatesList";
 import { formatCnpj, formatEvidenceLabel } from "../utils/sanitary";
@@ -35,7 +36,6 @@ export function LookupPage() {
   const [devError, setDevError] = useState<string | null>(null);
   const [devSearched, setDevSearched] = useState(false);
   const [expandedRegs, setExpandedRegs] = useState<Record<string, boolean>>({});
-  const [copiedReg, setCopiedReg] = useState<string | null>(null);
 
   // Drugs state
   const [drugMode, setDrugMode] = useState<DrugLookupMode>("basic");
@@ -157,16 +157,6 @@ export function LookupPage() {
   async function handleSpecializedDrugSubmit(e: FormEvent) {
     e.preventDefault();
     await runSpecializedSearch(20);
-  }
-
-  async function copyNumber(reg: string) {
-    try {
-      await navigator.clipboard.writeText(reg);
-      setCopiedReg(reg);
-      window.setTimeout(() => setCopiedReg(null), 1600);
-    } catch {
-      // ignore
-    }
   }
 
   const devTotalPages = Math.max(1, Math.ceil(devTotal / 20));
@@ -302,13 +292,16 @@ export function LookupPage() {
                           <h2 className="text-[15px] font-semibold text-on-surface">
                             {item.commercial_name}
                           </h2>
-                          <p className="text-[13px] text-on-surface-variant">
-                            Reg. Anvisa:{" "}
-                            <strong className="font-mono-tabular text-on-surface">
-                              {item.registration_number}
-                            </strong>{" "}
-                            • Detentor: {item.holder_name}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-2 text-[13px] text-on-surface-variant">
+                            <span>
+                              Reg. Anvisa:{" "}
+                              <strong className="font-mono-tabular text-primary">
+                                {item.registration_number}
+                              </strong>
+                            </span>
+                            <CopyRegistrationButton value={item.registration_number} />
+                            <span>• Detentor: {item.holder_name}</span>
+                          </div>
                         </div>
 
                         <button
@@ -397,20 +390,11 @@ export function LookupPage() {
                               <span>Consultar na Anvisa</span>
                               <ExternalLink className="h-3.5 w-3.5" />
                             </a>
-                            <button
-                              type="button"
-                              onClick={() => copyNumber(item.registration_number)}
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant bg-surface-lowest px-3 py-1.5 text-[12px] font-medium text-on-surface-variant hover:bg-surface-low"
-                            >
-                              {copiedReg === item.registration_number ? (
-                                <Check className="h-3.5 w-3.5 text-tertiary" />
-                              ) : (
-                                <Copy className="h-3.5 w-3.5" />
-                              )}
-                              <span>
-                                {copiedReg === item.registration_number ? "Número copiado" : "Copiar número"}
-                              </span>
-                            </button>
+                            <CopyRegistrationButton
+                              value={item.registration_number}
+                              label="Copiar número"
+                              ariaLabel={`Copiar número expandido ${item.registration_number}`}
+                            />
                           </div>
                         </div>
                       )}
@@ -601,13 +585,14 @@ export function LookupPage() {
                                 </span>
                               </div>
 
-                              <div className="flex flex-wrap gap-x-3 gap-y-1 text-[13px] text-on-surface-variant">
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-on-surface-variant">
                                 <span>
                                   Reg. Anvisa:{" "}
-                                  <strong className="font-mono-tabular text-on-surface">
+                                  <strong className="font-mono-tabular text-primary">
                                     {drug.registration_number}
                                   </strong>
                                 </span>
+                                <CopyRegistrationButton value={drug.registration_number} />
                                 <span>•</span>
                                 <span>Detentor: {drug.registration_holder}</span>
                               </div>
@@ -633,22 +618,6 @@ export function LookupPage() {
                                 <span>Consultar na Anvisa</span>
                                 <ExternalLink className="h-3.5 w-3.5" />
                               </a>
-
-                              <button
-                                type="button"
-                                onClick={() => copyNumber(drug.registration_number)}
-                                aria-label={`Copiar número ${drug.registration_number}`}
-                                className="inline-flex items-center gap-1 rounded-lg border border-outline-variant/60 bg-surface-lowest px-2.5 py-1.5 text-[12px] font-medium text-on-surface-variant hover:bg-surface-low hover:text-on-surface"
-                              >
-                                {copiedReg === drug.registration_number ? (
-                                  <Check className="h-3.5 w-3.5 text-tertiary" />
-                                ) : (
-                                  <Copy className="h-3.5 w-3.5" />
-                                )}
-                                <span>
-                                  {copiedReg === drug.registration_number ? "Copiado" : "Copiar registro"}
-                                </span>
-                              </button>
 
                               <button
                                 type="button"

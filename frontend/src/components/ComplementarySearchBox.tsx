@@ -79,7 +79,7 @@ export function ComplementarySearchBox({
   return (
     <section
       aria-label="Pesquisa complementar na base Anvisa"
-      className="rounded-xl border border-outline-variant bg-surface-lowest p-4 shadow-xs"
+      className="rounded-md border border-outline-variant bg-complementary-surface p-4"
     >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
@@ -87,8 +87,8 @@ export function ComplementarySearchBox({
             <Search className="h-4 w-4 text-primary" />
             <span>
               {isMedication
-                ? "Pesquisar medicamentos na base Anvisa"
-                : "Pesquisar na base Anvisa"}
+                ? "Refinar pesquisa de medicamentos na base Anvisa"
+                : "Refinar pesquisa na base Anvisa"}
             </span>
           </h3>
           {searchTermsUsed && (
@@ -106,7 +106,7 @@ export function ComplementarySearchBox({
           }
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 rounded-lg border border-outline-variant bg-surface-low px-2.5 py-1 text-[12px] font-medium text-secondary hover:text-primary"
+          className="inline-flex items-center gap-1 rounded border border-outline-variant bg-surface-lowest px-2.5 py-1 text-[12px] font-medium text-secondary hover:text-primary"
         >
           <span>Portal oficial Anvisa</span>
           <ExternalLink className="h-3.5 w-3.5" />

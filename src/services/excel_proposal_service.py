@@ -1,7 +1,7 @@
 import io
 import re
-from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any, Optional
 
 from openpyxl import Workbook, load_workbook
@@ -13,6 +13,12 @@ from src.core.models.conferences import SanitaryDecisionType
 from src.infra.db.entities.conference_entity import (
     ConferenceEntity,
     ConferenceItemEntity,
+)
+from src.services.excel_import_analyzer import (
+    analyze_proposal_excel,
+    format_item_number_cell,
+    map_columns_smart,
+    parse_numeric_cell,
 )
 from src.utils.device_search_tokens import build_official_urls
 
@@ -43,6 +49,11 @@ class ImportedProposalItem:
     extra_commercial_code: Optional[str]
     is_quoted: bool
     has_incomplete_data: bool
+    selected_for_search: bool = False
+    excel_row: Optional[int] = None
+    source_sheet_name: Optional[str] = None
+    item_number_generated: bool = False
+    is_duplicate_item_number: bool = False
 
 
 @dataclass
@@ -52,6 +63,11 @@ class ParsedProposalWorkbook:
     total_items: int
     quoted_items: int
     incomplete_items: int
+    source_sheet_name: Optional[str] = None
+    header_row: int = 1
+    file_sha256: Optional[str] = None
+    preview_token: Optional[str] = None
+    warnings: list[dict[str, Any]] = field(default_factory=list)
 
 
 def sanitize_excel_text(value: Optional[str]) -> str:
@@ -64,81 +80,16 @@ def sanitize_excel_text(value: Optional[str]) -> str:
 
 
 def _parse_decimal(raw_val: Any) -> Optional[Decimal]:
-    if raw_val is None:
-        return None
-    if isinstance(raw_val, Decimal):
-        return raw_val
-    if isinstance(raw_val, (int, float)):
-        return Decimal(str(raw_val))
-    cleaned = str(raw_val).strip().replace("R$", "").replace(" ", "")
-    if not cleaned:
-        return None
-    if "," in cleaned and "." in cleaned:
-        cleaned = cleaned.replace(".", "").replace(",", ".")
-    elif "," in cleaned:
-        cleaned = cleaned.replace(",", ".")
-    try:
-        return Decimal(cleaned)
-    except InvalidOperation:
-        return None
+    return parse_numeric_cell(raw_val).decimal_value
 
 
 def _format_item_number(raw_val: Any) -> Optional[str]:
-    if raw_val is None:
-        return None
-    if isinstance(raw_val, int):
-        return str(raw_val)
-    if isinstance(raw_val, float):
-        return str(int(raw_val)) if raw_val.is_integer() else str(raw_val)
-    text = str(raw_val).strip()
-    if not text:
-        return None
-    return text.split(".", maxsplit=1)[0] if re.fullmatch(r"\d+\.0+", text) else text
-
-
-def _detect_source_system(sheet_title: str, headers: list[str]) -> str:
-    title_low = sheet_title.strip().lower()
-    joined = " ".join(headers)
-    if "digitagrp" in title_low or "cp1252" in joined:
-        return "digitagrp"
-    if "sicp" in title_low:
-        return "sicp"
-    return "generic"
+    return format_item_number_cell(raw_val)
 
 
 def _map_columns(headers: list[str]) -> dict[str, int]:
-    col_map: dict[str, int] = {}
-    for idx, name in enumerate(headers):
-        if "item" in name and "item_number" not in col_map:
-            col_map["item_number"] = idx
-        elif "descri" in name and "description" not in col_map:
-            col_map["description"] = idx
-        elif "unid" in name and "unit" not in col_map:
-            col_map["unit"] = idx
-        elif "quant" in name and "quantity" not in col_map:
-            col_map["quantity"] = idx
-        elif "marca" in name and "brand" not in col_map:
-            col_map["brand"] = idx
-        elif (
-            "valor" in name or "preco" in name or "preço" in name
-        ) and "price" not in col_map:
-            col_map["price"] = idx
-        elif "fabric" in name and "manufacturer" not in col_map:
-            col_map["manufacturer"] = idx
-        elif "modelo" in name and "model" not in col_map:
-            col_map["model"] = idx
-        elif (
-            "codigo" in name or "código" in name or "refer" in name
-        ) and "commercial_code" not in col_map:
-            col_map["commercial_code"] = idx
-    return col_map
-
-
-def _row_cell(row: tuple, col_map: dict[str, int], key: str) -> Any:
-    pos = col_map.get(key)
-    if pos is None or pos >= len(row):
-        return None
-    return row[pos]
+    col_map, _detected, _issues = map_columns_smart(headers)
+    return {k: v for k, v in col_map.items() if v is not None}
 
 
 def _optional_str(value: Any) -> Optional[str]:
@@ -148,92 +99,97 @@ def _optional_str(value: Any) -> Optional[str]:
     return cleaned or None
 
 
-def _parse_proposal_row(
-    row_order: int, row: tuple, col_map: dict[str, int]
-) -> Optional[ImportedProposalItem]:
-    item_number = _format_item_number(_row_cell(row, col_map, "item_number"))
-    raw_desc = _row_cell(row, col_map, "description")
-    description = str(raw_desc).strip() if raw_desc is not None else ""
-    if item_number is None and not description:
-        return None
-    if item_number is None:
-        raise InvalidExcelProposalError(
-            f"Linha {row_order + 1}: número do item ausente."
-        )
-
-    brand_val = _optional_str(_row_cell(row, col_map, "brand"))
-    price_dec = _parse_decimal(_row_cell(row, col_map, "price"))
-    qty_dec = _parse_decimal(_row_cell(row, col_map, "quantity"))
-    has_price = price_dec is not None and price_dec > Decimal("0")
-    is_quoted = bool(brand_val) or has_price
-    has_incomplete = (not description) or (
-        is_quoted and (not brand_val or not has_price)
+def parse_proposal_excel(
+    file_bytes: bytes,
+    *,
+    filename: str = "proposta.xlsx",
+    conference_domain: Optional[str] = "MEDICAL_DEVICES",
+    sheet_name: Optional[str] = None,
+    header_row: Optional[int] = None,
+    column_mapping: Optional[dict[str, Optional[int]]] = None,
+    search_selection_mode: Optional[str] = None,
+    selected_rows: Optional[list[int]] = None,
+    generate_missing_item_numbers: Optional[bool] = None,
+    included_doubtful_rows: Optional[list[int]] = None,
+    number_convention: str = "AUTO",
+    expected_file_sha256: Optional[str] = None,
+    expected_preview_token: Optional[str] = None,
+) -> ParsedProposalWorkbook:
+    analyzed = analyze_proposal_excel(
+        file_bytes,
+        filename=filename,
+        conference_domain=conference_domain,
+        sheet_name=sheet_name,
+        header_row=header_row,
+        column_mapping=column_mapping,
+        search_selection_mode=search_selection_mode,
+        selected_rows=selected_rows,
+        generate_missing_item_numbers=generate_missing_item_numbers,
+        included_doubtful_rows=included_doubtful_rows,
+        number_convention=number_convention,
     )
 
-    return ImportedProposalItem(
-        row_order=row_order,
-        item_number=item_number,
-        description=description,
-        unit=_optional_str(_row_cell(row, col_map, "unit")),
-        quantity=str(qty_dec) if qty_dec is not None else None,
-        offered_brand=brand_val,
-        unit_price=str(price_dec) if price_dec is not None else None,
-        extra_manufacturer=_optional_str(_row_cell(row, col_map, "manufacturer")),
-        extra_model=_optional_str(_row_cell(row, col_map, "model")),
-        extra_commercial_code=_optional_str(_row_cell(row, col_map, "commercial_code")),
-        is_quoted=is_quoted,
-        has_incomplete_data=has_incomplete,
-    )
-
-
-def parse_proposal_excel(file_bytes: bytes) -> ParsedProposalWorkbook:
-    if not file_bytes:
-        raise InvalidExcelProposalError("Arquivo Excel vazio.")
-
-    try:
-        wb = load_workbook(io.BytesIO(file_bytes), data_only=True, read_only=True)
-    except Exception as exc:
+    if expected_file_sha256 and analyzed.file_sha256 != expected_file_sha256:
         raise InvalidExcelProposalError(
-            "Não foi possível ler o arquivo Excel (.xlsx)."
-        ) from exc
-
-    try:
-        ws = wb.active
-        rows = list(ws.iter_rows(values_only=True))
-        sheet_title = ws.title or ""
-    finally:
-        wb.close()
-
-    if not rows:
-        raise InvalidExcelProposalError("Planilha Excel sem linhas.")
-
-    headers = [str(h).strip().lower() if h is not None else "" for h in rows[0]]
-    col_map = _map_columns(headers)
-    if "item_number" not in col_map or "description" not in col_map:
-        raise InvalidExcelProposalError(
-            "Planilha deve conter ao menos as colunas de Item e Descrição."
+            "O arquivo enviado difere da planilha analisada na prévia. Gere uma nova prévia antes de confirmar."
         )
-    if "brand" not in col_map and "price" not in col_map:
+    if expected_preview_token and analyzed.preview_token != expected_preview_token:
         raise InvalidExcelProposalError(
-            "Planilha deve conter ao menos uma coluna de Marca ou Valor Unitário."
+            "A configuração ou planilha enviada difere da prévia analisada. Gere uma nova prévia antes de confirmar."
         )
 
-    source_system = _detect_source_system(sheet_title, headers)
-    items: list[ImportedProposalItem] = []
-    for row_order, row in enumerate(rows[1:], start=1):
-        parsed_item = _parse_proposal_row(row_order, row, col_map)
-        if parsed_item is not None:
-            items.append(parsed_item)
+    if not analyzed.can_confirm:
+        blocking = next(
+            (a.message for a in analyzed.ambiguities if a.severity == "blocking"),
+            "Não foi possível confirmar a importação da planilha.",
+        )
+        raise InvalidExcelProposalError(blocking)
 
-    if not items:
-        raise InvalidExcelProposalError("Nenhum item encontrado na planilha importada.")
+    items = [
+        ImportedProposalItem(
+            row_order=item.row_order,
+            item_number=item.item_number,
+            description=item.description,
+            unit=item.unit,
+            quantity=item.quantity,
+            offered_brand=item.offered_brand,
+            unit_price=item.unit_price,
+            extra_manufacturer=item.extra_manufacturer,
+            extra_model=item.extra_model,
+            extra_commercial_code=item.extra_commercial_code,
+            is_quoted=item.is_quoted,
+            has_incomplete_data=item.has_incomplete_data,
+            selected_for_search=item.selected_for_search,
+            excel_row=item.excel_row,
+            source_sheet_name=item.source_sheet_name,
+            item_number_generated=item.item_number_generated,
+            is_duplicate_item_number=item.is_duplicate_item_number,
+        )
+        for item in analyzed.items
+    ]
+
+    warnings_payload = [
+        {
+            "code": a.code,
+            "severity": a.severity,
+            "message": a.message,
+            "excel_row": a.excel_row,
+            "field": a.field,
+        }
+        for a in analyzed.ambiguities
+    ]
 
     return ParsedProposalWorkbook(
-        source_system=source_system,
+        source_system=analyzed.source_system,
         items=items,
-        total_items=len(items),
-        quoted_items=sum(1 for item in items if item.is_quoted),
-        incomplete_items=sum(1 for item in items if item.has_incomplete_data),
+        total_items=analyzed.total_items,
+        quoted_items=analyzed.quoted_items,
+        incomplete_items=analyzed.incomplete_items,
+        source_sheet_name=analyzed.effective_config["sheet_name"],
+        header_row=analyzed.effective_config["header_row"],
+        file_sha256=analyzed.file_sha256,
+        preview_token=analyzed.preview_token,
+        warnings=warnings_payload,
     )
 
 

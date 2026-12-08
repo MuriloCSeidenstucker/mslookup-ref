@@ -15,6 +15,9 @@ class ConferenceEntity(Base):
     name: Mapped[str] = mapped_column(String, nullable=False)
     source_filename: Mapped[str] = mapped_column(String, nullable=False)
     source_system: Mapped[str] = mapped_column(String, nullable=False)
+    source_sheet_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    header_row_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    import_warnings_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     conference_domain: Mapped[str | None] = mapped_column(String, nullable=True)
     status: Mapped[str] = mapped_column(String, nullable=False)
     total_items: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -43,7 +46,12 @@ class ConferenceItemEntity(Base):
         String, ForeignKey("conferences.id", ondelete="CASCADE"), nullable=False
     )
     row_order: Mapped[int] = mapped_column(Integer, nullable=False)
+    source_sheet_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    source_row_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     item_number: Mapped[str] = mapped_column(String, nullable=False)
+    item_number_generated: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
     description: Mapped[str] = mapped_column(Text, nullable=False)
     unit: Mapped[str | None] = mapped_column(String, nullable=True)
     quantity: Mapped[str | None] = mapped_column(String, nullable=True)

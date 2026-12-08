@@ -732,6 +732,7 @@ def test_rename_and_transactional_delete_conference(
     listed_ids = {c["id"] for c in client.get("/conferences/").json()}
     assert listed_ids == {c2_id}
 
+    # pylint: disable=not-callable
     assert (
         db.execute(
             select(func.count(ConferenceEntity.id)).where(ConferenceEntity.id == c1_id)
@@ -772,3 +773,4 @@ def test_rename_and_transactional_delete_conference(
     )
     assert db.execute(select(func.count(MedicalDeviceEntity.id))).scalar() == 2
     assert db.execute(select(func.count(DrugEntity.id))).scalar() == 1
+    # pylint: enable=not-callable

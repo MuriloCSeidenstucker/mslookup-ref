@@ -8,13 +8,23 @@ import {
   Building2,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   ClipboardList,
   Download,
+  ExternalLink,
   FileCheck2,
   Flag,
+  Globe,
+  History,
   ListChecks,
+  Loader2,
+  PanelLeft,
   Play,
+  RotateCcw,
+  Search,
+  SearchX,
   SlidersHorizontal,
   Trash2,
   X,
@@ -74,7 +84,7 @@ const FILTER_LABELS: Record<ItemListFilterKey, string> = {
   decided: "Concluídos",
   no_candidates: "Sem candidatos",
   quoted: "Apenas cotados",
-  pending_revision: "Pendente de revisão",
+  pending_revision: "Revisão",
   incomplete: "Dados incompletos",
 };
 
@@ -89,11 +99,56 @@ function matchesListFilter(item: ConferenceItem, filterKey: ItemListFilterKey): 
     return item.decision_type === "PENDING" || item.review_status === "PENDING_REVISION";
   }
   if (filterKey === "decided") return item.decision_type !== "PENDING";
-  if (filterKey === "no_candidates") return item.search_status === "NOT_FOUND";
+  if (filterKey === "no_candidates") {
+    return item.search_status === "NOT_FOUND" || item.search_status === "SEARCH_ERROR";
+  }
   if (filterKey === "quoted") return item.is_quoted;
   if (filterKey === "pending_revision") return item.review_status === "PENDING_REVISION";
   if (filterKey === "incomplete") return item.has_incomplete_data;
   return true;
+}
+
+function getSidebarItemBadge(item: ConferenceItem): { label: string; cls: string } {
+  if (item.decision_type !== "PENDING") {
+    return {
+      label: "Selecionado",
+      cls: "bg-success-container text-on-success-container",
+    };
+  }
+  if (item.review_status === "PENDING_REVISION") {
+    return {
+      label: "Revisão",
+      cls: "bg-warning-container text-on-warning-container",
+    };
+  }
+  if (item.search_status === "SEARCH_ERROR") {
+    return {
+      label: "Falha na busca",
+      cls: "bg-error-container text-on-error-container",
+    };
+  }
+  if (item.search_status === "NOT_FOUND") {
+    return {
+      label: "Sem resultados",
+      cls: "bg-error-container text-on-error-container",
+    };
+  }
+  if (item.search_status === "AWAITING_SEARCH") {
+    return {
+      label: "Não pesquisado",
+      cls: "bg-surface-container text-on-surface-variant",
+    };
+  }
+  if (item.search_status === "SEARCHING") {
+    return {
+      label: "Pesquisando",
+      cls: "bg-primary-soft text-on-primary-soft",
+    };
+  }
+  return {
+    label: "Pendente",
+    cls: "bg-warning-container text-on-warning-container",
+  };
 }
 
 export function ConferenceWorkspacePage() {
@@ -106,13 +161,21 @@ export function ConferenceWorkspacePage() {
   const [orderedItems, setOrderedItems] = useState<ConferenceItem[]>([]);
   const [currentItem, setCurrentItem] = useState<ConferenceItem | null>(null);
   const [activeNavFilter, setActiveNavFilter] = useState<ItemListFilterKey>("all");
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1024 : true,
+  );
+  const [sidebarQuery, setSidebarQuery] = useState("");
+  const [showRefineSearch, setShowRefineSearch] = useState(false);
 
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [totalFound, setTotalFound] = useState(0);
+  const [evaluatedCount, setEvaluatedCount] = useState<number | null>(null);
+  const [retrievedCount, setRetrievedCount] = useState<number | null>(null);
   const [storedCandidates, setStoredCandidates] = useState(0);
   const [loadingMoreCandidates, setLoadingMoreCandidates] = useState(false);
 
   const [showSecondaryDetails, setShowSecondaryDetails] = useState(false);
+  const [showSearchScopeDetails, setShowSearchScopeDetails] = useState(false);
   const [jumpNumberInput, setJumpNumberInput] = useState("");
   const [jumpError, setJumpError] = useState<string | null>(null);
   const [exportingExcel, setExportingExcel] = useState(false);
@@ -144,6 +207,7 @@ export function ConferenceWorkspacePage() {
   currentItemRef.current = currentItem;
   const selectionEpochRef = useRef(0);
   const savingRef = useRef(false);
+  const operationalSectionRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     function handleBeforeUnload(e: BeforeUnloadEvent) {
@@ -171,6 +235,8 @@ export function ConferenceWorkspacePage() {
       try {
         const res = await listItemCandidates(confId, itemId, 1, targetLimit);
         setTotalFound(res.total_found);
+        setEvaluatedCount(res.evaluated_count ?? res.total_found);
+        setRetrievedCount(res.retrieved_count ?? null);
         setStoredCandidates(res.stored_candidates);
         setCandidates(res.candidates);
       } catch (err) {
@@ -195,8 +261,13 @@ export function ConferenceWorkspacePage() {
       setJumpError(null);
       setActionNotice(null);
       setShowSecondaryDetails(false);
+      setShowSearchScopeDetails(false);
+      setShowRefineSearch(false);
+      setLoadingCandidates(true);
       setCandidates([]);
       setTotalFound(0);
+      setEvaluatedCount(null);
+      setRetrievedCount(null);
       setStoredCandidates(0);
       setSearchParams({ item: itemId }, { replace: true });
 
@@ -210,11 +281,12 @@ export function ConferenceWorkspacePage() {
         await loadCandidatesForItem(
           confId,
           itemId,
-          detail.item_domain === "MEDICATION" ? 50 : 5,
+          detail.item_domain === "MEDICATION" ? 100 : 5,
           false,
         );
       } catch (err) {
         if (selectionEpochRef.current !== epoch) return;
+        setLoadingCandidates(false);
         setPageError(
           err instanceof Error ? err.message : "Erro ao carregar dados do item.",
         );
@@ -271,7 +343,7 @@ export function ConferenceWorkspacePage() {
       await loadCandidatesForItem(
         conferenceId,
         target.id,
-        detail.item_domain === "MEDICATION" ? 50 : 5,
+        detail.item_domain === "MEDICATION" ? 100 : 5,
         false,
       );
     } catch (err) {
@@ -338,7 +410,7 @@ export function ConferenceWorkspacePage() {
             await loadCandidatesForItem(
               conferenceId,
               refreshed.id,
-              refreshed.item_domain === "MEDICATION" ? 50 : 5,
+              refreshed.item_domain === "MEDICATION" ? 100 : 5,
               false,
             );
           }
@@ -353,7 +425,7 @@ export function ConferenceWorkspacePage() {
             await loadCandidatesForItem(
               conferenceId,
               refreshed.id,
-              refreshed.item_domain === "MEDICATION" ? 50 : 5,
+              refreshed.item_domain === "MEDICATION" ? 100 : 5,
               false,
             );
           }
@@ -376,6 +448,26 @@ export function ConferenceWorkspacePage() {
     return filtered;
   }, [orderedItems, activeNavFilter, currentItem]);
 
+  const sidebarItems = useMemo(() => {
+    const base =
+      activeNavFilter === "all"
+        ? orderedItems
+        : orderedItems.filter((item) => matchesListFilter(item, activeNavFilter));
+    const q = sidebarQuery.trim().toLowerCase();
+    if (!q) return base;
+    const exact = base.filter(
+      (i) => i.item_number.trim().toLowerCase() === q,
+    );
+    const partial = base.filter(
+      (i) =>
+        i.item_number.trim().toLowerCase() !== q &&
+        (i.item_number.toLowerCase().includes(q) ||
+          i.description.toLowerCase().includes(q) ||
+          (i.offered_brand || "").toLowerCase().includes(q)),
+    );
+    return [...exact, ...partial];
+  }, [orderedItems, activeNavFilter, sidebarQuery]);
+
   const currentIndex = useMemo(() => {
     if (!currentItem) return -1;
     return navItems.findIndex((i) => i.id === currentItem.id);
@@ -386,6 +478,31 @@ export function ConferenceWorkspacePage() {
     currentIndex >= 0 && currentIndex < navItems.length - 1
       ? navItems[currentIndex + 1]
       : null;
+
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      if (!conferenceId || savingRef.current) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.altKey && e.key === "ArrowUp" && prevItem) {
+        e.preventDefault();
+        selectAndLoadItem(conferenceId, prevItem.id);
+      } else if (e.altKey && e.key === "ArrowDown" && nextItem) {
+        e.preventDefault();
+        selectAndLoadItem(conferenceId, nextItem.id);
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [conferenceId, prevItem, nextItem, selectAndLoadItem]);
 
   async function refreshProgressAndSyncItem(updatedItem: ConferenceItem) {
     setCurrentItem(updatedItem);
@@ -596,7 +713,7 @@ export function ConferenceWorkspacePage() {
       await loadCandidatesForItem(
         conferenceId,
         currentItem.id,
-        updated.item_domain === "MEDICATION" ? 50 : 5,
+        updated.item_domain === "MEDICATION" ? 100 : 5,
         false,
       );
       setActionNotice("Pesquisa complementar concluída.");
@@ -722,6 +839,12 @@ export function ConferenceWorkspacePage() {
     (bySearch.CANDIDATES_AVAILABLE ?? 0) +
     (bySearch.INSUFFICIENT_MATCH ?? 0) +
     (bySearch.NOT_FOUND ?? 0);
+  const pendingRevisionCount = orderedItems.filter(
+    (i) => i.review_status === "PENDING_REVISION",
+  ).length;
+  const noCandidatesCount = orderedItems.filter(
+    (i) => i.search_status === "NOT_FOUND" || i.search_status === "SEARCH_ERROR",
+  ).length;
 
   const hasExtraProposalMetadata = Boolean(
     currentItem?.extra_manufacturer ||
@@ -738,60 +861,122 @@ export function ConferenceWorkspacePage() {
     );
   }, [currentItem]);
 
+  const effectiveEvaluated = evaluatedCount ?? totalFound;
+  const isEmptyOrErrorSearch =
+    Boolean(currentItem) &&
+    !loadingCandidates &&
+    candidates.length === 0 &&
+    (currentItem?.search_status === "NOT_FOUND" ||
+      currentItem?.search_status === "INSUFFICIENT_MATCH" ||
+      currentItem?.search_status === "SEARCH_ERROR" ||
+      currentItem?.search_status === "AWAITING_SEARCH" ||
+      currentItem?.search_status === "SEARCHING");
+
+  const refinePanelVisible =
+    showRefineSearch ||
+    (Boolean(currentItem) &&
+      candidates.length === 0 &&
+      (currentItem?.search_status === "NOT_FOUND" ||
+        currentItem?.search_status === "INSUFFICIENT_MATCH" ||
+        currentItem?.search_status === "SEARCH_ERROR"));
+
+  const operationalRefsCount = operationalRefs
+    ? operationalRefs.recommended_references.length +
+      operationalRefs.unreviewed_references.length +
+      operationalRefs.conflicting_references.length
+    : 0;
+
+  const portalUrlForItem =
+    currentItem?.item_domain === "MEDICATION"
+      ? "https://consultas.anvisa.gov.br/#/medicamentos/"
+      : "https://consultas.anvisa.gov.br/#/saude/";
+
   return (
-    <div className="min-h-screen bg-surface pb-16">
-      <header className="sticky top-0 z-40 border-b border-outline-variant bg-surface-lowest/95 backdrop-blur-md">
-        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-4 md:px-6">
-          <div className="flex min-w-0 items-center gap-2.5">
+    <div className="flex min-h-screen flex-col bg-surface text-on-surface">
+      <header className="sticky top-0 z-40 border-b border-nav bg-nav px-4 py-2 text-on-nav lg:px-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 lg:flex-nowrap">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
             <button
               type="button"
               onClick={() => navigate("/")}
-              className="shrink-0 text-base font-semibold tracking-tight text-primary hover:text-primary-container"
+              className="shrink-0 text-[18px] font-bold tracking-tight text-on-nav hover:text-primary-fixed"
             >
               MSLookup
             </button>
-            <span className="hidden rounded border border-outline-variant bg-surface-low px-2 py-0.5 text-[11px] font-semibold tracking-wider text-outline uppercase sm:inline-block">
+            <span className="hidden shrink-0 rounded-sm bg-white/15 px-2 py-0.5 text-[11px] font-semibold text-on-nav sm:inline-block">
               Conferência
             </span>
             {conference && (
-              <span className="hidden truncate text-[13px] font-medium text-on-surface-variant md:inline-block">
+              <span
+                title={conference.name}
+                className="hidden max-w-[160px] truncate text-[13.5px] font-semibold text-on-nav md:inline-block lg:max-w-[200px] xl:max-w-[320px]"
+              >
                 {conference.name}
               </span>
             )}
-          </div>
 
-          <div
-            data-testid="completion-progress"
-            className="font-mono-tabular flex items-center gap-1.5 rounded-lg border border-outline-variant bg-surface-low px-3 py-1 text-[12px] text-on-surface-variant"
-          >
-            <strong className="text-on-surface">{decidedNumerator}</strong>
-            <span>de {totalDenominator}</span>
-            <span className="hidden sm:inline">
-              ({completionPct}% • {pendingCount} {pendingCount === 1 ? "pendente" : "pendentes"})
-            </span>
+            <div
+              data-testid="completion-progress"
+              className="hidden shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-white/25 bg-white/10 px-2.5 py-1 text-[11.5px] text-on-nav md:flex"
+            >
+              <div className="h-1.5 w-14 overflow-hidden rounded-full bg-white/25">
+                <div
+                  className="h-full rounded-full bg-copy-border transition-all"
+                  style={{ width: `${Math.min(100, completionPct)}%` }}
+                />
+              </div>
+              <span className="font-mono-tabular">
+                <strong className="font-semibold text-on-nav">{decidedNumerator} de {totalDenominator}</strong>{" "}
+                <span className="text-white/80">
+                  ({completionPct}% · {pendingCount} {pendingCount === 1 ? "pendente" : "pendentes"})
+                </span>
+              </span>
+            </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
+              aria-label="Alternar barra lateral de itens"
+              aria-expanded={sidebarOpen}
+              title="Alternar barra lateral de itens"
+              onClick={() => setSidebarOpen((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded border px-2.5 py-1.5 text-[12.5px] font-semibold transition-colors ${
+                sidebarOpen
+                  ? "border-white bg-surface-lowest text-nav hover:bg-selected-surface"
+                  : "border-white/25 bg-white/10 text-on-nav hover:bg-white/20"
+              }`}
+            >
+              <PanelLeft className="h-4 w-4 shrink-0" />
+              <span className="hidden xl:inline">Lista lateral</span>
+            </button>
+
+            <button
+              type="button"
               aria-label="Ver lista de itens"
+              title="Ver lista completa de itens"
               onClick={() => {
                 setItemListInitialFilter(activeNavFilter);
                 setItemListOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-on-surface-variant transition-colors hover:bg-surface-low hover:text-on-surface"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded border border-white/25 bg-white/10 px-2.5 py-1.5 text-[12.5px] font-semibold text-on-nav transition-colors hover:bg-white/20"
             >
-              <ClipboardList className="h-4 w-4" />
-              <span className="hidden md:inline">Lista de itens</span>
+              <ClipboardList className="h-4 w-4 shrink-0" />
+              <span className="hidden 2xl:inline">Lista completa</span>
             </button>
 
             <Link
               to={`/conferences/${conferenceId}/review`}
               aria-label="Revisão e exportação"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant bg-surface-lowest px-2.5 py-1.5 text-[13px] font-medium text-on-surface hover:bg-surface-low"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded border border-white/25 bg-white/10 px-2.5 py-1.5 text-[12.5px] font-semibold text-on-nav transition-colors hover:bg-white/20"
             >
-              <FileCheck2 className="h-4 w-4 text-primary" />
-              <span className="hidden sm:inline">Revisão</span>
+              <FileCheck2 className="h-4 w-4 shrink-0 text-warning-container" />
+              <span className="hidden md:inline">Revisão</span>
+              {pendingRevisionCount > 0 && (
+                <span className="font-mono-tabular rounded-full bg-warning-container px-1.5 py-0.5 text-[11px] font-semibold text-on-warning-container">
+                  {pendingRevisionCount}
+                </span>
+              )}
             </Link>
 
             <button
@@ -800,9 +985,9 @@ export function ConferenceWorkspacePage() {
               disabled={exportingExcel || !conferenceId}
               onClick={handleQuickExportExcel}
               title="Baixar planilha Excel com os registros já preenchidos no MSLookup"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-[13px] font-semibold text-white transition-colors hover:bg-primary-container disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded bg-primary px-3 py-1.5 text-[12.5px] font-semibold text-on-primary ring-1 ring-white/25 transition-colors hover:bg-primary-container disabled:opacity-50"
             >
-              <Download className="h-4 w-4" />
+              <Download className="h-4 w-4 shrink-0" />
               <span>
                 {exportingExcel ? "Exportando..." : "Exportar planilha Excel"}
               </span>
@@ -817,14 +1002,14 @@ export function ConferenceWorkspacePage() {
           aria-live="polite"
           className="border-b border-outline-variant bg-surface-lowest px-4 py-2"
         >
-          <div className="mx-auto flex max-w-[780px] flex-wrap items-center justify-between gap-3 text-[12px]">
+          <div className="flex flex-wrap items-center justify-between gap-3 text-[12px]">
             <span className="font-medium text-on-surface">
               Pesquisando base ANVISA:{" "}
               <strong className="font-mono-tabular">
                 {progress.search_processed} / {progress.search_total}
               </strong>
             </span>
-            <div className="h-1.5 w-44 overflow-hidden rounded-full bg-surface-container">
+            <div className="h-1.5 w-48 overflow-hidden rounded-full bg-surface-container">
               <div
                 className="h-full bg-primary transition-all"
                 style={{
@@ -846,11 +1031,11 @@ export function ConferenceWorkspacePage() {
       )}
 
       {!progress?.search_running && (awaitingSearchCount > 0 || searchErrorsCount > 0) && (
-        <div className="border-b border-outline-variant bg-surface-low/80 px-4 py-2.5">
-          <div className="mx-auto flex max-w-[780px] flex-wrap items-center justify-between gap-3 text-[12px]">
+        <div className="border-b border-outline-variant bg-surface-low px-4 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-3 text-[12px]">
             <div className="flex flex-wrap items-center gap-2 text-on-surface-variant">
               {awaitingSearchCount > 0 && (
-                <span className="rounded bg-amber-100 px-2 py-0.5 font-semibold text-amber-900">
+                <span className="rounded bg-warning-container px-2 py-0.5 font-semibold text-on-warning-container">
                   {awaitingSearchCount} aguardando pesquisa
                 </span>
               )}
@@ -861,7 +1046,7 @@ export function ConferenceWorkspacePage() {
               )}
               {searchErrorsCount > 0 && (
                 <span className="rounded bg-error-container px-2 py-0.5 font-semibold text-on-error-container">
-                  {searchErrorsCount} com falha
+                  {searchErrorsCount} com falha na busca
                 </span>
               )}
             </div>
@@ -870,7 +1055,7 @@ export function ConferenceWorkspacePage() {
               type="button"
               disabled={startingBatchSearch}
               onClick={handleStartRemainingBatchSearch}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-[12px] font-semibold text-white hover:bg-primary-container disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded bg-primary px-3 py-1 text-[12px] font-semibold text-on-primary hover:bg-primary-container disabled:opacity-50"
             >
               <Play className="h-3.5 w-3.5" />
               <span>
@@ -885,161 +1070,318 @@ export function ConferenceWorkspacePage() {
         </div>
       )}
 
-      <main className="mx-auto max-w-[780px] px-4 py-7 md:px-6">
-        {pageError && (
-          <div
-            role="alert"
-            className="mb-5 flex items-start gap-2 rounded-xl border border-error/30 bg-error-container/70 p-4 text-[13px] text-on-error-container"
+      <div className="flex flex-1 min-h-0">
+        {sidebarOpen && (
+          <aside
+            aria-label="Lista lateral de itens"
+            className="flex w-72 shrink-0 flex-col border-r border-outline-variant bg-sidebar lg:sticky lg:top-[53px] lg:h-[calc(100vh-53px)]"
           >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{pageError}</span>
-          </div>
-        )}
+            <div className="flex flex-col gap-2 border-b border-outline-variant p-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-[14px] font-semibold text-on-surface">
+                  Itens ({orderedItems.length})
+                </h2>
+                <button
+                  type="button"
+                  aria-label="Recolher lista de itens"
+                  onClick={() => setSidebarOpen(false)}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded border border-outline-variant bg-surface-lowest text-on-surface-variant hover:text-on-surface"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+              </div>
 
-        {saveError && (
-          <div
-            role="alert"
-            className="mb-5 flex items-start gap-2 rounded-xl border border-error/30 bg-error-container/70 p-4 text-[13px] text-on-error-container"
-          >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{saveError}</span>
-          </div>
-        )}
+              <div className="relative flex items-center">
+                <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-on-surface-variant" />
+                <input
+                  type="search"
+                  value={sidebarQuery}
+                  onChange={(e) => setSidebarQuery(e.target.value)}
+                  placeholder="Buscar item, descrição ou marca..."
+                  aria-label="Buscar na lista lateral"
+                  className="w-full rounded border border-outline-variant bg-surface-lowest py-1.5 pr-2.5 pl-8 text-[12px] text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:outline-none"
+                />
+              </div>
 
-        {actionNotice && (
-          <div className="mb-5 flex items-start gap-2 rounded-xl border border-tertiary/25 bg-tertiary-fixed/70 p-3.5 text-[13px] text-tertiary">
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{actionNotice}</span>
-          </div>
-        )}
-
-        {loadingPage ? (
-          <div className="rounded-xl border border-outline-variant bg-surface-lowest p-10 text-center text-[14px] text-on-surface-variant shadow-xs">
-            Carregando conferência...
-          </div>
-        ) : !currentItem ? (
-          <div className="rounded-xl border border-outline-variant bg-surface-lowest p-10 text-center text-[14px] text-on-surface-variant shadow-xs">
-            Nenhum item encontrado nesta conferência.
-          </div>
-        ) : (
-          <div className="space-y-6">
-            <div
-              data-testid="conference-guidance-line"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-outline-variant/60 bg-surface-lowest px-3.5 py-2 text-[12px] text-on-surface-variant"
-            >
-              <span>
-                Ao clicar em <strong className="text-on-surface">Selecionar registro</strong>, o MSLookup grava a escolha diretamente neste item para inclusão em <strong className="text-on-surface">Exportar planilha Excel</strong> (não é necessário concluir todos os itens para exportar).
-              </span>
+              <div className="flex flex-wrap items-center gap-1">
+                {(
+                  [
+                    { key: "all", label: `Todos (${orderedItems.length})` },
+                    { key: "pending", label: `Pendentes (${pendingCount})` },
+                    {
+                      key: "pending_revision",
+                      label: `Revisão (${pendingRevisionCount})`,
+                    },
+                    {
+                      key: "no_candidates",
+                      label: `Sem resultados (${noCandidatesCount})`,
+                    },
+                  ] as const
+                ).map((tab) => {
+                  const active = activeNavFilter === tab.key;
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => setActiveNavFilter(tab.key)}
+                      className={`rounded-sm px-2 py-1 text-[11px] font-semibold transition-colors ${
+                        active
+                          ? "bg-primary text-on-primary"
+                          : "border border-outline-variant bg-surface-lowest text-on-surface-variant hover:text-on-surface"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <nav
-              aria-label="Navegação entre itens"
-              className="space-y-2 rounded-xl border border-outline-variant bg-surface-lowest px-4 py-3 text-[13px] text-on-surface-variant shadow-xs"
+              aria-label="Fila de itens para conferência"
+              className="flex-1 divide-y divide-outline-variant overflow-y-auto"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <button
-                  type="button"
-                  disabled={!prevItem || saving}
-                  onClick={() =>
-                    prevItem && conferenceId && selectAndLoadItem(conferenceId, prevItem.id)
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant bg-surface-lowest px-3 py-1.5 font-medium text-on-surface transition-colors hover:bg-surface-low disabled:opacity-40"
-                >
-                  <ArrowLeft className="h-4 w-4" />
-                  <span>Item anterior</span>
-                </button>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    data-testid="nav-item-number"
-                    className="font-mono-tabular rounded-md border border-primary/25 bg-primary-fixed/70 px-2.5 py-1 text-[13px] font-semibold text-primary"
-                  >
-                    Item {currentItem.item_number}
-                  </span>
-                  <span
-                    data-testid="sequence-position"
-                    className="font-mono-tabular text-[11px] text-on-surface-variant"
-                  >
-                    Posição {currentIndex + 1} de {navItems.length}
-                  </span>
-                </div>
-
-                <button
-                  type="button"
-                  disabled={!nextItem || saving}
-                  onClick={() =>
-                    nextItem && conferenceId && selectAndLoadItem(conferenceId, nextItem.id)
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-1.5 font-semibold text-white transition-colors hover:bg-primary-container disabled:opacity-40"
-                >
-                  <span>Próximo item</span>
-                  <ArrowRight className="h-4 w-4" />
-                </button>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-outline-variant/50 pt-2">
-                <form
-                  onSubmit={handleJumpToItem}
-                  className="flex flex-wrap items-center gap-1.5"
-                >
-                  <label className="inline-flex items-center gap-1.5 text-[12px] text-on-surface-variant">
-                    <span>Ir ao item</span>
-                    <input
-                      type="text"
-                      value={jumpNumberInput}
-                      disabled={saving}
-                      onChange={(e) => {
-                        setJumpNumberInput(e.target.value);
-                        if (jumpError) setJumpError(null);
-                      }}
-                      placeholder="Nº original"
-                      aria-label="Ir ao item"
-                      className="font-mono-tabular w-24 rounded-md border border-outline-variant bg-surface-lowest px-2 py-1 text-[12px] text-on-surface focus:border-primary focus:outline-none"
-                    />
-                  </label>
-                  <button
-                    type="submit"
-                    disabled={saving}
-                    className="rounded-md border border-outline-variant bg-surface-low px-2.5 py-1 text-[12px] font-medium text-on-surface hover:bg-surface-container disabled:opacity-40"
-                  >
-                    Ir
-                  </button>
-                </form>
-
-                {activeNavFilter !== "all" && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveNavFilter("all")}
-                    className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary-fixed/50 px-2.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary-fixed"
-                  >
-                    <span>
-                      Filtro: {FILTER_LABELS[activeNavFilter]} ({navItems.length})
-                    </span>
-                    <X className="h-3 w-3" />
-                  </button>
-                )}
-              </div>
-
-              {jumpError && (
-                <p role="alert" className="text-[12px] font-medium text-error">
-                  {jumpError}
+              {sidebarItems.length === 0 ? (
+                <p className="p-4 text-[12px] text-on-surface-variant">
+                  Nenhum item corresponde ao filtro atual.
                 </p>
+              ) : (
+                sidebarItems.map((row) => {
+                  const isCurrent = row.id === currentItem?.id;
+                  const badge = getSidebarItemBadge(row);
+                  return (
+                    <button
+                      key={row.id}
+                      type="button"
+                      disabled={saving}
+                      aria-current={isCurrent ? "page" : undefined}
+                      onClick={() =>
+                        conferenceId && selectAndLoadItem(conferenceId, row.id)
+                      }
+                      className={`block w-full px-3 py-2.5 text-left transition-colors ${
+                        isCurrent
+                          ? "border-l-4 border-primary bg-surface-lowest"
+                          : "hover:bg-surface-lowest/70"
+                      }`}
+                    >
+                      <div className="mb-1 flex items-center justify-between gap-2">
+                        <span
+                          className={`font-mono-tabular text-[11px] font-semibold ${
+                            isCurrent ? "text-primary" : "text-on-surface-variant"
+                          }`}
+                        >
+                          ITEM {row.item_number}
+                          {isCurrent ? " · ATUAL" : ""}
+                        </span>
+                        <span
+                          className={`rounded-sm px-1.5 py-0.5 text-[10px] font-semibold ${badge.cls}`}
+                        >
+                          {badge.label}
+                        </span>
+                      </div>
+                      <p
+                        className={`truncate text-[12px] text-on-surface ${
+                          isCurrent ? "font-semibold" : "font-medium"
+                        }`}
+                      >
+                        {row.description}
+                      </p>
+                      <p className="truncate text-[11px] text-on-surface-variant">
+                        {row.offered_brand ? `Marca: ${row.offered_brand}` : "Sem marca"}
+                        {row.selected_registration_number
+                          ? ` · Reg. ${row.selected_registration_number}`
+                          : row.candidate_count > 0
+                            ? ` · ${row.candidate_count} avaliados`
+                            : ""}
+                      </p>
+                    </button>
+                  );
+                })
               )}
             </nav>
 
-            <section className="rounded-xl border border-outline-variant bg-surface-lowest p-7 shadow-xs">
-              <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="border-t border-outline-variant bg-surface-container px-3 py-2 text-[11px] text-on-surface-variant">
+              Atalhos: Alt+↑ / Alt+↓ para navegar itens
+            </div>
+          </aside>
+        )}
+
+        <main className="min-w-0 flex-1 space-y-4 p-4 lg:p-6">
+          {pageError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-md border border-error/30 bg-error-container p-3.5 text-[13px] text-on-error-container"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{pageError}</span>
+            </div>
+          )}
+
+          {saveError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-md border border-error/30 bg-error-container p-3.5 text-[13px] text-on-error-container"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{saveError}</span>
+            </div>
+          )}
+
+          {actionNotice && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-success/40 bg-success-container px-4 py-2.5 text-[13px] text-on-success-container">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>{actionNotice}</span>
+              </div>
+              {nextItem && currentItem?.decision_type !== "PENDING" && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    conferenceId && selectAndLoadItem(conferenceId, nextItem.id)
+                  }
+                  className="rounded bg-success px-3 py-1 text-[12px] font-semibold text-on-success hover:opacity-90"
+                >
+                  Próximo item →
+                </button>
+              )}
+            </div>
+          )}
+
+          {loadingPage ? (
+            <div className="rounded-md border border-outline-variant bg-surface-lowest p-10 text-center text-[14px] text-on-surface-variant">
+              Carregando conferência...
+            </div>
+          ) : !currentItem ? (
+            <div className="rounded-md border border-outline-variant bg-surface-lowest p-10 text-center text-[14px] text-on-surface-variant">
+              Nenhum item encontrado nesta conferência.
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <nav
+                aria-label="Navegação entre itens"
+                className="flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!prevItem || saving}
+                    onClick={() =>
+                      prevItem &&
+                      conferenceId &&
+                      selectAndLoadItem(conferenceId, prevItem.id)
+                    }
+                    className="inline-flex items-center gap-1.5 rounded border border-outline-variant bg-surface-lowest px-3 py-1.5 text-[13px] font-semibold text-on-surface-variant transition-colors hover:bg-surface-low hover:text-on-surface disabled:opacity-40"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                    <span>Item anterior</span>
+                  </button>
+
+                  <div className="flex items-center gap-2 rounded border border-outline-variant bg-surface-lowest px-3 py-1.5 text-[13px]">
+                    <span
+                      data-testid="nav-item-number"
+                      className="font-mono-tabular font-semibold text-primary"
+                    >
+                      Item {currentItem.item_number}
+                    </span>
+                    <span className="text-outline-variant">|</span>
+                    <span
+                      data-testid="sequence-position"
+                      className="font-mono-tabular text-[12px] text-on-surface-variant"
+                    >
+                      Posição {currentIndex + 1} de {navItems.length}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={!nextItem || saving}
+                    onClick={() =>
+                      nextItem &&
+                      conferenceId &&
+                      selectAndLoadItem(conferenceId, nextItem.id)
+                    }
+                    className="inline-flex items-center gap-1.5 rounded bg-primary px-3.5 py-1.5 text-[13px] font-semibold text-on-primary transition-colors hover:bg-primary-container disabled:opacity-40"
+                  >
+                    <span>Próximo item</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+
+                  {activeNavFilter !== "all" && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveNavFilter("all")}
+                      className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary-soft px-2.5 py-1 text-[11px] font-semibold text-primary hover:bg-secondary-container"
+                    >
+                      <span>
+                        Filtro: {FILTER_LABELS[activeNavFilter]} ({navItems.length})
+                      </span>
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-col items-end gap-1">
+                  <form
+                    onSubmit={handleJumpToItem}
+                    className="flex items-center gap-1.5"
+                  >
+                    <label className="inline-flex items-center gap-1.5 text-[12px] text-on-surface-variant">
+                      <span>Ir ao nº:</span>
+                      <input
+                        type="text"
+                        value={jumpNumberInput}
+                        disabled={saving}
+                        onChange={(e) => {
+                          setJumpNumberInput(e.target.value);
+                          if (jumpError) setJumpError(null);
+                        }}
+                        placeholder="Nº original"
+                        aria-label="Ir ao item"
+                        className="font-mono-tabular w-28 rounded border border-outline-variant bg-surface-lowest px-2.5 py-1 text-[12px] text-on-surface focus:border-primary focus:outline-none"
+                      />
+                    </label>
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="rounded border border-outline-variant bg-surface-lowest px-2.5 py-1 text-[12px] font-semibold text-on-surface hover:bg-surface-low disabled:opacity-40"
+                    >
+                      Ir
+                    </button>
+                  </form>
+                  {jumpError && (
+                    <p role="alert" className="text-[12px] font-medium text-error">
+                      {jumpError}
+                    </p>
+                  )}
+                </div>
+              </nav>
+
+              <section
+                aria-label="Produto em conferência"
+                className="rounded-md border border-copy-border/80 bg-product-surface px-5 py-4"
+              >
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <span
                       data-testid="hero-item-number"
-                      className="font-mono-tabular rounded border border-primary/25 bg-primary-fixed/70 px-3 py-1 text-[13px] font-semibold tracking-wider text-primary uppercase"
+                      className="font-mono-tabular rounded-sm bg-primary-soft px-2.5 py-0.5 text-[12px] font-semibold text-on-primary-soft"
                     >
                       Item {currentItem.item_number}
                     </span>
 
                     <span
-                      className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                      className={`rounded-sm px-2 py-0.5 text-[11px] font-semibold ${
+                        currentItem.decision_type === "PENDING"
+                          ? "bg-warning-container text-on-warning-container"
+                          : "bg-success-container text-on-success-container"
+                      }`}
+                    >
+                      {DECISION_TYPE_LABELS[currentItem.decision_type] ||
+                        currentItem.decision_type}
+                    </span>
+
+                    <span
+                      className={`rounded-sm px-2 py-0.5 text-[11px] font-medium ${
                         currentItem.is_quoted
                           ? "bg-surface-container text-on-surface"
                           : "bg-surface-low text-outline"
@@ -1048,19 +1390,8 @@ export function ConferenceWorkspacePage() {
                       {currentItem.is_quoted ? "Cotado" : "Não cotado"}
                     </span>
 
-                    <span
-                      className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
-                        currentItem.decision_type === "PENDING"
-                          ? "bg-amber-100 text-amber-900"
-                          : "bg-tertiary-fixed text-tertiary"
-                      }`}
-                    >
-                      {DECISION_TYPE_LABELS[currentItem.decision_type] ||
-                        currentItem.decision_type}
-                    </span>
-
                     {currentItem.review_status === "PENDING_REVISION" && (
-                      <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                      <span className="rounded-sm bg-warning-container px-2 py-0.5 text-[11px] font-semibold text-on-warning-container">
                         {REVIEW_STATUS_LABELS.PENDING_REVISION}
                       </span>
                     )}
@@ -1077,7 +1408,7 @@ export function ConferenceWorkspacePage() {
                         onChange={(e) =>
                           handleChangeItemDomain(e.target.value as ItemDomain)
                         }
-                        className="rounded border border-outline-variant bg-surface-low px-2 py-0.5 text-[11px] font-medium text-on-surface focus:border-primary focus:outline-none"
+                        className="rounded border border-outline-variant bg-surface-low px-2 py-0.5 text-[11px] font-semibold text-on-surface focus:border-primary focus:outline-none"
                       >
                         <option value="MEDICAL_DEVICE">Dispositivo médico</option>
                         <option value="MEDICATION">Medicamento</option>
@@ -1086,21 +1417,33 @@ export function ConferenceWorkspacePage() {
                     )}
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={handleMarkPendingRevision}
-                    className="inline-flex items-center gap-1 rounded-lg border border-outline-variant bg-surface-lowest px-2.5 py-1 text-[12px] font-medium text-on-surface-variant hover:bg-surface-low disabled:opacity-40"
-                  >
-                    <Flag className="h-3.5 w-3.5" />
-                    <span>Marcar para revisão</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="open-contextual-commercial-btn"
+                      onClick={() => setContextualModalOpen(true)}
+                      className="inline-flex items-center gap-1 rounded border border-outline-variant bg-surface-lowest px-2.5 py-1 text-[11px] font-semibold text-on-surface-variant transition-colors hover:border-primary hover:text-primary"
+                    >
+                      <Building2 className="h-3.5 w-3.5" />
+                      <span>Registrar conhecimento comercial</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={handleMarkPendingRevision}
+                      className="inline-flex items-center gap-1 rounded border border-outline-variant bg-surface-lowest px-2.5 py-1 text-[11px] font-semibold text-on-surface-variant hover:bg-surface-low disabled:opacity-40"
+                    >
+                      <Flag className="h-3.5 w-3.5 text-warning" />
+                      <span>Marcar para revisão</span>
+                    </button>
+                  </div>
                 </div>
 
                 {currentItem.item_domain === "INDETERMINATE" && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-[12px] text-amber-950">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded border border-warning/40 bg-warning-container/70 px-3 py-2 text-[12px] text-on-warning-container">
                     <div className="flex items-start gap-2">
-                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                       <span>
                         Domínio indeterminado: selecione manualmente Medicamento ou Dispositivo médico antes de pesquisar.
                       </span>
@@ -1110,7 +1453,7 @@ export function ConferenceWorkspacePage() {
                         type="button"
                         disabled={saving}
                         onClick={() => handleChangeItemDomain("MEDICATION")}
-                        className="rounded-md bg-primary px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-primary-container disabled:opacity-50"
+                        className="rounded bg-primary px-2.5 py-1 text-[11px] font-semibold text-on-primary hover:bg-primary-container disabled:opacity-50"
                       >
                         Definir como Medicamento
                       </button>
@@ -1118,7 +1461,7 @@ export function ConferenceWorkspacePage() {
                         type="button"
                         disabled={saving}
                         onClick={() => handleChangeItemDomain("MEDICAL_DEVICE")}
-                        className="rounded-md border border-outline-variant bg-surface-lowest px-2.5 py-1 text-[11px] font-semibold text-on-surface hover:bg-surface-low disabled:opacity-50"
+                        className="rounded border border-outline-variant bg-surface-lowest px-2.5 py-1 text-[11px] font-semibold text-on-surface hover:bg-surface-low disabled:opacity-50"
                       >
                         Definir como Dispositivo médico
                       </button>
@@ -1127,166 +1470,283 @@ export function ConferenceWorkspacePage() {
                 )}
 
                 {currentItem.base_change_alert && (
-                  <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-[12px] text-amber-950">
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                  <div className="mb-3 flex items-start gap-2 rounded border border-warning/40 bg-warning-container/70 px-3 py-2 text-[12px] text-on-warning-container">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                     <span>{currentItem.base_change_alert}</span>
                   </div>
                 )}
 
-                <h1 className="text-[22px] leading-snug font-semibold tracking-tight text-on-surface break-words">
+                <h1 className="mb-3 text-[21px] leading-snug font-bold tracking-tight text-on-surface break-words">
                   {currentItem.description}
                 </h1>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-outline-variant/70 bg-surface-low px-4 py-2.5">
-                  <div className="flex flex-wrap items-baseline gap-2">
-                    <span className="text-[13px] font-medium text-on-surface-variant">
-                      Marca ofertada:
-                    </span>
-                    <span className="text-[16px] font-semibold text-on-surface">
-                      {currentItem.offered_brand || "Não informada"}
-                    </span>
-                    {currentItem.original_offered_brand &&
-                      currentItem.original_offered_brand !== currentItem.offered_brand && (
-                        <span className="rounded bg-surface-container px-2 py-0.5 text-[11px] font-medium text-on-surface-variant">
-                          Marca original da proposta: {currentItem.original_offered_brand}
-                        </span>
-                      )}
-                  </div>
-
-                  <button
-                    type="button"
-                    data-testid="open-contextual-commercial-btn"
-                    onClick={() => setContextualModalOpen(true)}
-                    className="inline-flex items-center gap-1 rounded-md border border-outline-variant bg-surface-lowest px-2.5 py-1 text-[11px] font-medium text-on-surface-variant transition-colors hover:border-primary hover:text-primary"
-                  >
-                    <Building2 className="h-3.5 w-3.5" />
-                    <span>Registrar conhecimento comercial</span>
-                  </button>
-                </div>
-
-                {currentItem.candidates_brand_warning && (
-                  <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-[12px] text-amber-950">
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-                    <span>{currentItem.candidates_brand_warning}</span>
-                  </div>
-                )}
-
-                {(currentItem.quantity ||
-                  currentItem.unit ||
-                  currentItem.unit_price ||
-                  hasExtraProposalMetadata) && (
-                  <div className="border-t border-outline-variant/70 pt-3">
-                    <div className="font-mono-tabular flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-on-surface-variant">
-                      {currentItem.quantity && <span>Qtd: {currentItem.quantity}</span>}
-                      {currentItem.unit && <span>Unidade: {currentItem.unit}</span>}
-                      {currentItem.unit_price && (
-                        <span>Valor unitário: R$ {currentItem.unit_price}</span>
-                      )}
-
-                      {hasExtraProposalMetadata && (
-                        <button
-                          type="button"
-                          onClick={() => setShowSecondaryDetails((prev) => !prev)}
-                          className="inline-flex items-center gap-1 font-sans text-[12px] font-medium text-secondary hover:text-primary"
-                        >
-                          <span>
-                            {showSecondaryDetails
-                              ? "Ocultar detalhes da planilha"
-                              : "Detalhes da planilha"}
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-outline-variant/70 pt-2.5">
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[12px] text-on-surface-variant">
+                    <div className="flex items-center gap-1.5">
+                      <span>Marca ofertada:</span>
+                      <span className="rounded-sm bg-secondary-container px-2 py-0.5 text-[12px] font-semibold text-on-secondary-container">
+                        {currentItem.offered_brand || "Não informada"}
+                      </span>
+                      {currentItem.original_offered_brand &&
+                        currentItem.original_offered_brand !==
+                          currentItem.offered_brand && (
+                          <span className="rounded-sm bg-surface-container px-2 py-0.5 text-[11px]">
+                            Original: {currentItem.original_offered_brand}
                           </span>
-                          {showSecondaryDetails ? (
-                            <ChevronUp className="h-3.5 w-3.5" />
-                          ) : (
-                            <ChevronDown className="h-3.5 w-3.5" />
-                          )}
-                        </button>
-                      )}
+                        )}
                     </div>
 
-                    {showSecondaryDetails && hasExtraProposalMetadata && (
-                      <div className="mt-2.5 grid grid-cols-1 gap-2 rounded-lg border border-outline-variant/60 bg-surface-low p-3 text-[12px] text-on-surface-variant sm:grid-cols-3">
-                        {currentItem.extra_manufacturer && (
-                          <div>
-                            <span className="block text-[10px] font-semibold text-outline uppercase">
-                              Fabricante informado
-                            </span>
-                            <span className="text-on-surface">
-                              {currentItem.extra_manufacturer}
-                            </span>
-                          </div>
-                        )}
-                        {currentItem.extra_model && (
-                          <div>
-                            <span className="block text-[10px] font-semibold text-outline uppercase">
-                              Modelo informado
-                            </span>
-                            <span className="text-on-surface">{currentItem.extra_model}</span>
-                          </div>
-                        )}
-                        {currentItem.extra_commercial_code && (
-                          <div>
-                            <span className="block text-[10px] font-semibold text-outline uppercase">
-                              Código comercial
-                            </span>
-                            <span className="font-mono-tabular text-on-surface">
-                              {currentItem.extra_commercial_code}
-                            </span>
-                          </div>
-                        )}
+                    {currentItem.quantity && (
+                      <span className="font-mono-tabular">
+                        Quantidade:{" "}
+                        <strong className="text-on-surface">
+                          {currentItem.quantity}
+                        </strong>
+                      </span>
+                    )}
+                    {currentItem.unit && (
+                      <span className="font-mono-tabular">
+                        Unidade:{" "}
+                        <strong className="text-on-surface">
+                          {currentItem.unit}
+                        </strong>
+                      </span>
+                    )}
+                    {currentItem.unit_price && (
+                      <span className="font-mono-tabular">
+                        Valor unitário:{" "}
+                        <strong className="text-on-surface">
+                          R$ {currentItem.unit_price}
+                        </strong>
+                      </span>
+                    )}
+                  </div>
+
+                  {hasExtraProposalMetadata && (
+                    <button
+                      type="button"
+                      onClick={() => setShowSecondaryDetails((prev) => !prev)}
+                      className="inline-flex items-center gap-1 text-[12px] font-semibold text-secondary hover:text-primary"
+                    >
+                      <span>
+                        {showSecondaryDetails
+                          ? "Ocultar detalhes da planilha"
+                          : "Detalhes da planilha"}
+                      </span>
+                      {showSecondaryDetails ? (
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  )}
+                </div>
+
+                {showSecondaryDetails && hasExtraProposalMetadata && (
+                  <div className="mt-2.5 grid grid-cols-1 gap-2 rounded border border-outline-variant/80 bg-complementary-surface p-3 text-[12px] text-on-surface-variant sm:grid-cols-3">
+                    {currentItem.extra_manufacturer && (
+                      <div>
+                        <span className="block text-[10px] font-semibold text-outline uppercase">
+                          Fabricante informado
+                        </span>
+                        <span className="text-on-surface">
+                          {currentItem.extra_manufacturer}
+                        </span>
+                      </div>
+                    )}
+                    {currentItem.extra_model && (
+                      <div>
+                        <span className="block text-[10px] font-semibold text-outline uppercase">
+                          Modelo informado
+                        </span>
+                        <span className="text-on-surface">
+                          {currentItem.extra_model}
+                        </span>
+                      </div>
+                    )}
+                    {currentItem.extra_commercial_code && (
+                      <div>
+                        <span className="block text-[10px] font-semibold text-outline uppercase">
+                          Código comercial
+                        </span>
+                        <span className="font-mono-tabular text-on-surface">
+                          {currentItem.extra_commercial_code}
+                        </span>
                       </div>
                     )}
                   </div>
                 )}
-              </div>
-            </section>
 
-            {currentItem.decision_type !== "PENDING" && (
-              <section
-                data-testid="saved-decision-banner"
-                className="space-y-3 rounded-xl border border-tertiary/35 bg-surface-lowest p-5 shadow-xs"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded bg-tertiary-fixed px-2 py-0.5 text-[11px] font-semibold text-tertiary">
-                        Decisão salva:{" "}
-                        {DECISION_TYPE_LABELS[currentItem.decision_type] ||
-                          currentItem.decision_type}
-                      </span>
-                      {currentItem.decision_source && (
-                        <span className="rounded bg-surface-low px-2 py-0.5 text-[11px] font-medium text-on-surface-variant">
-                          {DECISION_SOURCE_LABELS[currentItem.decision_source] ||
-                            currentItem.decision_source}
+                {currentItem.candidates_brand_warning && (
+                  <div className="mt-3 flex items-start gap-2 rounded border border-warning/40 bg-warning-container/70 px-3 py-2 text-[12px] text-on-warning-container">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span>{currentItem.candidates_brand_warning}</span>
+                  </div>
+                )}
+              </section>
+
+              {currentItem.decision_type !== "PENDING" && (
+                <section
+                  data-testid="saved-decision-banner"
+                  className="rounded-md border border-success/50 bg-surface-lowest px-5 py-3.5"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-sm bg-success-container px-2 py-0.5 text-[11px] font-semibold text-on-success-container">
+                          Decisão salva:{" "}
+                          {DECISION_TYPE_LABELS[currentItem.decision_type] ||
+                            currentItem.decision_type}
                         </span>
+                        {currentItem.decision_source && (
+                          <span className="rounded-sm bg-surface-low px-2 py-0.5 text-[11px] font-medium text-on-surface-variant">
+                            {DECISION_SOURCE_LABELS[currentItem.decision_source] ||
+                              currentItem.decision_source}
+                          </span>
+                        )}
+                        {currentItem.official_verified && (
+                          <span className="rounded-sm bg-primary-soft px-2 py-0.5 text-[11px] font-semibold text-primary">
+                            Consulta oficial confirmada
+                          </span>
+                        )}
+                        {currentItem.manual_unverified && (
+                          <span className="rounded-sm bg-warning-container px-2 py-0.5 text-[11px] font-semibold text-on-warning-container">
+                            Número não localizado na base local
+                          </span>
+                        )}
+                      </div>
+                      <p className="font-mono-tabular text-[13px] font-medium text-on-surface">
+                        {currentItem.export_preview_text}
+                      </p>
+                      {currentItem.selected_registration_number && (
+                        <p className="text-[12px] text-on-surface-variant">
+                          Registro-base gravado para exportação:{" "}
+                          <strong className="font-mono-tabular text-on-surface">
+                            {currentItem.selected_registration_number}
+                          </strong>
+                          {currentItem.selected_presentation_registration_number
+                            ? ` · Apresentação selecionada (13 dígitos): ${currentItem.selected_presentation_registration_number}`
+                            : ""}
+                        </p>
                       )}
-                      {currentItem.official_verified && (
-                        <span className="rounded bg-primary-fixed px-2 py-0.5 text-[11px] font-semibold text-primary">
-                          Consulta oficial confirmada
-                        </span>
-                      )}
-                      {currentItem.manual_unverified && (
-                        <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
-                          Número não localizado na base local
-                        </span>
+                      {currentItem.selected_presentation_description && (
+                        <p className="text-[11px] text-on-surface-variant">
+                          Apresentação: {currentItem.selected_presentation_description}
+                        </p>
                       )}
                     </div>
-                    <p className="font-mono-tabular text-[13px] text-on-surface">
-                      {currentItem.export_preview_text}
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={handleClearDecision}
+                        className="inline-flex items-center gap-1 rounded border border-outline-variant bg-surface-lowest px-2.5 py-1.5 text-[12px] font-semibold text-on-surface-variant hover:bg-surface-low disabled:opacity-40"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Remover seleção</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setManualModalError(null);
+                          setManualModalOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1 rounded border border-primary bg-surface-lowest px-3 py-1.5 text-[12px] font-semibold text-primary hover:bg-primary-soft"
+                      >
+                        <span>Corrigir decisão</span>
+                      </button>
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              <section aria-label="Resultados da pesquisa" className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-mono-tabular text-[17px] font-semibold tracking-tight text-on-surface">
+                      {candidates.length > 0
+                        ? `${storedCandidates} ${
+                            storedCandidates === 1
+                              ? "candidato disponibilizado"
+                              : "candidatos disponibilizados"
+                          }`
+                        : currentItem.search_status === "AWAITING_SEARCH"
+                          ? "Pesquisa ainda não realizada"
+                          : currentItem.search_status === "SEARCHING"
+                            ? "Pesquisa em andamento"
+                            : currentItem.search_status === "SEARCH_ERROR"
+                              ? "Pesquisa com falha"
+                              : "Nenhum candidato encontrado"}
+                    </h2>
+                    <p
+                      data-testid="conference-guidance-line"
+                      className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-on-surface-variant"
+                    >
+                      {candidates.length > 0 ? (
+                        <>
+                          <span>
+                            Exibindo <strong className="text-on-surface">{candidates.length}</strong> de{" "}
+                            <strong className="text-on-surface">{storedCandidates}</strong> disponibilizados · Correspondência técnica não substitui a conferência oficial.
+                          </span>
+                          {(effectiveEvaluated > 0 ||
+                            (retrievedCount !== null && retrievedCount > 0)) && (
+                            <button
+                              type="button"
+                              aria-expanded={showSearchScopeDetails}
+                              onClick={() =>
+                                setShowSearchScopeDetails((prev) => !prev)
+                              }
+                              className="inline-flex items-center gap-1 rounded border border-outline-variant bg-complementary-surface px-2 py-0.5 text-[11px] font-semibold text-on-surface-variant hover:border-primary hover:text-primary"
+                            >
+                              <span>
+                                {showSearchScopeDetails
+                                  ? "Ocultar alcance"
+                                  : "Alcance da busca"}
+                              </span>
+                              {showSearchScopeDetails ? (
+                                <ChevronUp className="h-3 w-3" />
+                              ) : (
+                                <ChevronDown className="h-3 w-3" />
+                              )}
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          Estado da pesquisa:{" "}
+                          <strong className="text-on-surface">
+                            {SEARCH_STATUS_LABELS[currentItem.search_status] ||
+                              currentItem.search_status}
+                          </strong>
+                          .
+                        </>
+                      )}
                     </p>
-                    {currentItem.selected_registration_number && (
-                      <p className="text-[12px] text-on-surface-variant">
-                        Registro-base gravado para exportação:{" "}
-                        <strong className="font-mono-tabular text-on-surface">
-                          {currentItem.selected_registration_number}
-                        </strong>
-                        {currentItem.selected_presentation_registration_number
-                          ? ` • Apresentação CMED selecionada (13 dígitos): ${currentItem.selected_presentation_registration_number}`
-                          : ""}
-                      </p>
-                    )}
-                    {currentItem.selected_presentation_description && (
-                      <p className="text-[11px] text-on-surface-variant">
-                        Descrição da apresentação: {currentItem.selected_presentation_description}
+                    {candidates.length > 0 && showSearchScopeDetails && (
+                      <p
+                        data-testid="search-scope-details"
+                        className="mt-1.5 inline-flex flex-wrap items-center gap-x-3 rounded border border-outline-variant bg-complementary-surface px-2.5 py-1 text-[11.5px] text-on-surface-variant"
+                      >
+                        {effectiveEvaluated > 0 && (
+                          <span>
+                            <strong className="font-mono-tabular text-on-surface">
+                              {effectiveEvaluated.toLocaleString("pt-BR")}
+                            </strong>{" "}
+                            avaliados na base local
+                          </span>
+                        )}
+                        {retrievedCount !== null &&
+                          retrievedCount > 0 &&
+                          retrievedCount !== effectiveEvaluated && (
+                            <span>
+                              ·{" "}
+                              <strong className="font-mono-tabular text-on-surface">
+                                {retrievedCount}
+                              </strong>{" "}
+                              recuperados no recorte inicial
+                            </span>
+                          )}
                       </p>
                     )}
                   </div>
@@ -1294,74 +1754,81 @@ export function ConferenceWorkspacePage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      disabled={saving}
-                      onClick={handleClearDecision}
-                      className="inline-flex items-center gap-1 rounded-lg border border-outline-variant bg-surface-lowest px-2.5 py-1.5 text-[12px] font-medium text-on-surface-variant hover:bg-surface-low disabled:opacity-40"
+                      aria-expanded={refinePanelVisible}
+                      onClick={() => setShowRefineSearch((prev) => !prev)}
+                      className={`inline-flex items-center gap-1.5 rounded border px-3 py-1.5 text-[13px] font-semibold transition-colors ${
+                        refinePanelVisible
+                          ? "border-primary bg-primary-soft text-primary"
+                          : "border-outline-variant bg-surface-lowest text-on-surface hover:bg-surface-low"
+                      }`}
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span>Remover seleção</span>
+                      <SlidersHorizontal className="h-3.5 w-3.5" />
+                      <span>Refinar pesquisa</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setManualModalError(null);
-                        setManualModalOpen(true);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-primary bg-surface-lowest px-3 py-1.5 text-[12px] font-semibold text-primary hover:bg-surface-low"
+
+                    <a
+                      href={portalUrlForItem}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded border border-outline-variant bg-surface-lowest px-3 py-1.5 text-[13px] font-semibold text-primary hover:bg-primary-soft"
                     >
-                      <span>Corrigir decisão</span>
-                    </button>
+                      <span>Portal oficial Anvisa</span>
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
                   </div>
                 </div>
-              </section>
-            )}
 
-            <section className="space-y-4">
-              <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
-                <div>
-                  <h2 className="text-base font-semibold tracking-tight text-on-surface">
-                    {totalFound === 0
-                      ? "Nenhum candidato encontrado."
-                      : totalFound === 1
-                        ? "1 registro encontrado para este produto"
-                        : `${totalFound} registros encontrados para este produto`}
-                  </h2>
-                  <p className="mt-0.5 text-[13px] text-on-surface-variant">
-                    {totalFound > 0
-                      ? `Clique no círculo ou no card de um candidato para selecioná-lo imediatamente.${
-                          totalFound > candidates.length
-                            ? ` Exibindo ${candidates.length} de ${totalFound} encontrados.`
-                            : ""
-                        }`
-                      : `Estado da pesquisa: ${
-                          SEARCH_STATUS_LABELS[currentItem.search_status] ||
-                          currentItem.search_status
-                        }.`}
-                  </p>
-                </div>
-              </div>
+                {refinePanelVisible && (
+                  <ComplementarySearchBox
+                    key={`${currentItem.id}-${currentItem.item_domain || ""}-${currentItem.search_terms_used || ""}`}
+                    initialQuery={searchDefaults.query}
+                    initialBrand={searchDefaults.brand}
+                    itemDomain={currentItem.item_domain}
+                    searchTermsUsed={currentItem.search_terms_used}
+                    loading={researching}
+                    onSearch={handleComplementaryResearch}
+                  />
+                )}
 
-              <ComplementarySearchBox
-                key={`${currentItem.id}-${currentItem.item_domain || ""}-${currentItem.search_terms_used || ""}`}
-                initialQuery={searchDefaults.query}
-                initialBrand={searchDefaults.brand}
-                itemDomain={currentItem.item_domain}
-                searchTermsUsed={currentItem.search_terms_used}
-                loading={researching}
-                onSearch={handleComplementaryResearch}
-              />
-
-              {loadingCandidates ? (
-                <div className="rounded-xl border border-outline-variant bg-surface-lowest p-6 text-center text-[13px] text-on-surface-variant shadow-xs">
-                  Carregando registros candidatos...
-                </div>
-              ) : candidates.length > 0 ? (
-                <div className="space-y-3">
-                  {candidates.some((cand) => cand.candidate_domain === "MEDICATION") ? (
-                    <GroupedDrugCandidatesList
-                      candidates={candidates}
-                      brandOrLab={searchDefaults.brand || currentItem.offered_brand}
-                      renderCandidate={(cand) => {
+                {loadingCandidates ? (
+                  <div className="rounded-md border border-outline-variant bg-surface-lowest p-6 text-center text-[13px] text-on-surface-variant">
+                    Carregando registros candidatos...
+                  </div>
+                ) : candidates.length > 0 ? (
+                  <div className="space-y-3">
+                    {candidates.some((cand) => cand.candidate_domain === "MEDICATION") ? (
+                      <GroupedDrugCandidatesList
+                        candidates={candidates}
+                        brandOrLab={searchDefaults.brand || currentItem.offered_brand}
+                        renderCandidate={(cand) => {
+                          const isSelected = isCandidateSelected(cand);
+                          const defaultDecisionType:
+                            | "REGISTERED"
+                            | "NOTIFIED"
+                            | "NUMBER_PROVIDED" =
+                            isSelected &&
+                            (currentItem.decision_type === "REGISTERED" ||
+                              currentItem.decision_type === "NOTIFIED")
+                              ? currentItem.decision_type
+                              : "REGISTERED";
+                          return (
+                            <CandidateCard
+                              key={cand.id}
+                              candidate={cand}
+                              isSelected={isSelected}
+                              selectedPresentationReg={
+                                currentItem.selected_presentation_registration_number
+                              }
+                              saving={saving}
+                              defaultDecisionType={defaultDecisionType}
+                              onToggleSelect={handleToggleCandidateSelect}
+                              onSaveWithFraming={handleSaveCandidateDecision}
+                            />
+                          );
+                        }}
+                      />
+                    ) : (
+                      candidates.map((cand) => {
                         const isSelected = isCandidateSelected(cand);
                         const defaultDecisionType:
                           | "REGISTERED"
@@ -1371,7 +1838,7 @@ export function ConferenceWorkspacePage() {
                           (currentItem.decision_type === "REGISTERED" ||
                             currentItem.decision_type === "NOTIFIED")
                             ? currentItem.decision_type
-                            : "REGISTERED";
+                            : "NUMBER_PROVIDED";
                         return (
                           <CandidateCard
                             key={cand.id}
@@ -1386,110 +1853,245 @@ export function ConferenceWorkspacePage() {
                             onSaveWithFraming={handleSaveCandidateDecision}
                           />
                         );
-                      }}
-                    />
-                  ) : (
-                    candidates.map((cand) => {
-                      const isSelected = isCandidateSelected(cand);
-                      const defaultDecisionType:
-                        | "REGISTERED"
-                        | "NOTIFIED"
-                        | "NUMBER_PROVIDED" =
-                        isSelected &&
-                        (currentItem.decision_type === "REGISTERED" ||
-                          currentItem.decision_type === "NOTIFIED")
-                          ? currentItem.decision_type
-                          : "NUMBER_PROVIDED";
-                      return (
-                        <CandidateCard
-                          key={cand.id}
-                          candidate={cand}
-                          isSelected={isSelected}
-                          selectedPresentationReg={
-                            currentItem.selected_presentation_registration_number
-                          }
-                          saving={saving}
-                          defaultDecisionType={defaultDecisionType}
-                          onToggleSelect={handleToggleCandidateSelect}
-                          onSaveWithFraming={handleSaveCandidateDecision}
-                        />
-                      );
-                    })
-                  )}
+                      })
+                    )}
 
-                  {candidates.length < storedCandidates && (
-                    <div className="flex justify-center pt-1">
+                    {candidates.length < storedCandidates && (
+                      <div className="flex justify-center pt-1">
+                        <button
+                          type="button"
+                          disabled={loadingMoreCandidates}
+                          onClick={() =>
+                            conferenceId &&
+                            loadCandidatesForItem(
+                              conferenceId,
+                              currentItem.id,
+                              Math.min(storedCandidates, candidates.length + 20),
+                              true,
+                            )
+                          }
+                          className="rounded border border-outline-variant bg-surface-lowest px-4 py-2 text-[13px] font-semibold text-on-surface hover:bg-surface-low disabled:opacity-50"
+                        >
+                          {loadingMoreCandidates
+                            ? "Carregando mais..."
+                            : `Carregar mais registros (${candidates.length} de ${storedCandidates})`}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : isEmptyOrErrorSearch ? (
+                  <div className="space-y-4">
+                    {currentItem.search_status === "AWAITING_SEARCH" && (
+                      <div className="flex flex-wrap items-center justify-between gap-4 rounded-md border border-outline-variant bg-surface-lowest p-5">
+                        <div className="flex items-start gap-3">
+                          <ListChecks className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
+                          <div>
+                            <h3 className="text-[15px] font-semibold text-on-surface">
+                              Pesquisa ainda não realizada para este item
+                            </h3>
+                            <p className="mt-0.5 text-[13px] text-on-surface-variant">
+                              Execute a pesquisa automática para consultar as bases locais da Anvisa, ou utilize a pesquisa complementar acima.
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={researching}
+                          onClick={() => handleComplementaryResearch({})}
+                          className="inline-flex items-center gap-1.5 rounded bg-primary px-4 py-2 text-[13px] font-semibold text-on-primary hover:bg-primary-container disabled:opacity-50"
+                        >
+                          <Play className="h-4 w-4" />
+                          <span>
+                            {researching ? "Pesquisando..." : "Pesquisar este item"}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+
+                    {currentItem.search_status === "SEARCHING" && (
+                      <div className="flex items-center gap-3 rounded-md border border-outline-variant bg-surface-lowest p-5 text-[13px] text-on-surface-variant">
+                        <Loader2 className="h-5 w-5 animate-spin text-primary" />
+                        <span>Pesquisa em andamento na base local...</span>
+                      </div>
+                    )}
+
+                    {currentItem.search_status === "SEARCH_ERROR" && (
+                      <div className="flex flex-wrap items-center justify-between gap-4 rounded-md border border-error/40 bg-error-container/60 p-5 text-on-error-container">
+                        <div className="flex items-start gap-3">
+                          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
+                          <div>
+                            <h3 className="text-[15px] font-semibold">
+                              Pesquisa com falha durante a consulta automática
+                            </h3>
+                            <p className="mt-0.5 text-[13px]">
+                              {currentItem.search_error
+                                ? `Detalhe técnico registrado: ${currentItem.search_error}. `
+                                : ""}
+                              Você pode repetir a busca ou ajustar os termos em Refinar pesquisa acima.
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={researching}
+                          onClick={() => handleComplementaryResearch({})}
+                          className="inline-flex items-center gap-1.5 rounded bg-error px-3.5 py-2 text-[12px] font-semibold text-on-error hover:opacity-90 disabled:opacity-50"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          <span>Repetir busca</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {(currentItem.search_status === "NOT_FOUND" ||
+                      currentItem.search_status === "INSUFFICIENT_MATCH") && (
+                      <div className="rounded-md border border-outline-variant bg-surface-lowest p-5">
+                        <div className="flex items-start gap-3">
+                          <SearchX className="mt-0.5 h-5 w-5 shrink-0 text-warning" />
+                          <div>
+                            <h3 className="text-[15px] font-semibold text-on-surface">
+                              {currentItem.offered_brand
+                                ? `Nenhum candidato satisfatório encontrado para a marca "${currentItem.offered_brand}"`
+                                : "Nenhum candidato satisfatório encontrado na base local"}
+                            </h3>
+                            <p className="mt-0.5 text-[13px] text-on-surface-variant">
+                              A ausência de candidatos na base local não significa isenção nem irregularidade sanitária. Ajuste os termos acima ou escolha uma das alternativas abaixo.
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                      <a
+                        href={portalUrlForItem}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-start justify-between gap-3 rounded-md border border-outline-variant bg-surface-lowest p-4 text-left transition-colors hover:bg-surface-low"
+                      >
+                        <div className="flex items-start gap-3">
+                          <Globe className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
+                          <div>
+                            <span className="block text-[14px] font-semibold text-on-surface">
+                              Consultar portal oficial da Anvisa
+                            </span>
+                            <span className="mt-0.5 block text-[12px] text-on-surface-variant">
+                              Abrir a consulta pública oficial em nova aba para busca direta por CNPJ ou processo.
+                            </span>
+                          </div>
+                        </div>
+                        <ExternalLink className="h-4 w-4 shrink-0 text-on-surface-variant" />
+                      </a>
+
                       <button
                         type="button"
-                        disabled={loadingMoreCandidates}
                         onClick={() =>
-                          conferenceId &&
-                          loadCandidatesForItem(
-                            conferenceId,
-                            currentItem.id,
-                            Math.min(storedCandidates, candidates.length + 20),
-                            true,
-                          )
+                          operationalSectionRef.current?.scrollIntoView({
+                            behavior: "smooth",
+                            block: "nearest",
+                          })
                         }
-                        className="rounded-lg border border-outline-variant bg-surface-lowest px-4 py-2 text-[13px] font-medium text-on-surface shadow-xs hover:bg-surface-low disabled:opacity-50"
+                        className="flex items-start justify-between gap-3 rounded-md border border-outline-variant bg-surface-lowest p-4 text-left transition-colors hover:bg-surface-low"
                       >
-                        {loadingMoreCandidates
-                          ? "Carregando mais..."
-                          : `Carregar mais registros (${candidates.length} de ${storedCandidates})`}
+                        <div className="flex items-start gap-3">
+                          <History className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
+                          <div>
+                            <span className="block text-[14px] font-semibold text-on-surface">
+                              Consultar referências históricas ({operationalRefsCount})
+                            </span>
+                            <span className="mt-0.5 block text-[12px] text-on-surface-variant">
+                              Ver registros aplicados anteriormente na Memória operacional para este produto.
+                            </span>
+                          </div>
+                        </div>
+                        <ChevronRight className="h-4 w-4 shrink-0 text-on-surface-variant" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setManualModalError(null);
+                          setManualPrefill(null);
+                          setManualModalOpen(true);
+                        }}
+                        className="flex items-start justify-between gap-3 rounded-md border border-outline-variant bg-surface-lowest p-4 text-left transition-colors hover:border-primary hover:bg-surface-low"
+                      >
+                        <div className="flex items-start gap-3">
+                          <SlidersHorizontal className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
+                          <div>
+                            <span className="block text-[14px] font-semibold text-on-surface">
+                              Definir manualmente
+                            </span>
+                            <span className="mt-0.5 block text-[12px] text-on-surface-variant">
+                              Informar registro, notificação, isenção, não aplicabilidade ou outra informação.
+                            </span>
+                          </div>
+                        </div>
+                        <ChevronRight className="h-4 w-4 shrink-0 text-on-surface-variant" />
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={handleMarkPendingRevision}
+                        className="flex items-start justify-between gap-3 rounded-md border border-outline-variant bg-surface-lowest p-4 text-left transition-colors hover:bg-surface-low disabled:opacity-50"
+                      >
+                        <div className="flex items-start gap-3">
+                          <Flag className="mt-0.5 h-5 w-5 shrink-0 text-warning" />
+                          <div>
+                            <span className="block text-[14px] font-semibold text-on-surface">
+                              Marcar para revisão posterior
+                            </span>
+                            <span className="mt-0.5 block text-[12px] text-on-surface-variant">
+                              Sinalizar o item para revisão sem bloquear a exportação da planilha.
+                            </span>
+                          </div>
+                        </div>
+                        <ChevronRight className="h-4 w-4 shrink-0 text-on-surface-variant" />
                       </button>
                     </div>
+                  </div>
+                ) : null}
+
+                <div ref={operationalSectionRef} className="space-y-3 pt-1">
+                  <OperationalMemoryReferencesCard
+                    data={operationalRefs}
+                    loading={loadingOperationalRefs}
+                    onUseReference={handleUseOperationalReference}
+                  />
+
+                  {!isEmptyOrErrorSearch && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setManualModalError(null);
+                        setManualPrefill(null);
+                        setManualModalOpen(true);
+                      }}
+                      className="group flex w-full items-center justify-between gap-4 rounded-md border border-outline-variant bg-complementary-surface px-5 py-3.5 text-left transition-colors hover:border-primary"
+                    >
+                      <div className="flex items-center gap-3">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded border border-outline-variant bg-surface-low text-on-surface-variant group-hover:text-primary">
+                          <SlidersHorizontal className="h-4 w-4" />
+                        </div>
+                        <div>
+                          <span className="block text-[14px] font-semibold text-on-surface group-hover:text-primary">
+                            Definir manualmente
+                          </span>
+                          <span className="block text-[12px] text-on-surface-variant">
+                            Informe registro, notificação, isenção, não aplicabilidade ou outra informação para o relatório.
+                          </span>
+                        </div>
+                      </div>
+                      <ArrowRight className="h-4 w-4 shrink-0 text-outline group-hover:text-primary" />
+                    </button>
                   )}
                 </div>
-              ) : (
-                <div className="space-y-3 rounded-xl border border-outline-variant bg-surface-lowest p-6 text-center shadow-xs">
-                  <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-surface-low text-primary">
-                    <ListChecks className="h-5 w-5" />
-                  </div>
-                  <div className="space-y-1.5">
-                    <h3 className="text-[15px] font-semibold text-on-surface">
-                      Nenhum candidato encontrado.
-                    </h3>
-                    <p className="mx-auto max-w-lg text-[13px] text-on-surface-variant">
-                      A ausência de candidatos na base local não significa isenção nem irregularidade sanitária. Ajuste os termos acima, consulte o portal oficial da Anvisa ou defina o enquadramento manualmente.
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              <OperationalMemoryReferencesCard
-                data={operationalRefs}
-                loading={loadingOperationalRefs}
-                onUseReference={handleUseOperationalReference}
-              />
-
-              <button
-                type="button"
-                onClick={() => {
-                  setManualModalError(null);
-                  setManualPrefill(null);
-                  setManualModalOpen(true);
-                }}
-                className="group flex w-full items-center justify-between gap-4 rounded-xl border border-outline-variant bg-surface-lowest p-5 text-left shadow-xs transition-colors hover:border-primary"
-              >
-                <div className="flex items-start gap-3.5">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-outline-variant bg-surface-low text-on-surface-variant group-hover:text-primary">
-                    <SlidersHorizontal className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <span className="block text-[15px] font-semibold text-on-surface group-hover:text-primary">
-                      Definir manualmente
-                    </span>
-                    <span className="mt-0.5 block text-[13px] text-on-surface-variant">
-                      Informe registro, notificação, isenção, não aplicabilidade ou outra informação para o relatório.
-                    </span>
-                  </div>
-                </div>
-                <ArrowRight className="h-4 w-4 shrink-0 text-outline group-hover:text-primary" />
-              </button>
-            </section>
-          </div>
-        )}
-      </main>
+              </section>
+            </div>
+          )}
+        </main>
+      </div>
 
       {conferenceId && currentItem && (
         <ManualDecisionModal

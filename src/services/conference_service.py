@@ -39,6 +39,7 @@ from src.infra.db.entities.conference_entity import (
 )
 from src.repositories.conferences_repository import ConferencesRepository
 from src.repositories.medical_devices_repository import MedicalDevicesRepository
+from src.services.excel_import_analyzer import analyze_proposal_excel
 from src.services.excel_proposal_service import (
     build_anvisa_export_text,
     export_conference_excel,
@@ -82,18 +83,44 @@ class ConferenceService:
         self.__devices_repo = MedicalDevicesRepository(session)
         self.__sanitary_lookup = SanitaryRegistrationLookupService(session)
 
-    def import_proposal(
+    @staticmethod
+    def _serialize_preview_item(item) -> dict:
+        return {
+            "row_order": item.row_order,
+            "excel_row": item.excel_row,
+            "source_sheet_name": item.source_sheet_name,
+            "item_number": item.item_number,
+            "item_number_generated": item.item_number_generated,
+            "is_duplicate_item_number": item.is_duplicate_item_number,
+            "description": item.description,
+            "unit": item.unit,
+            "quantity": item.quantity,
+            "offered_brand": item.offered_brand,
+            "unit_price": item.unit_price,
+            "extra_manufacturer": item.extra_manufacturer,
+            "extra_model": item.extra_model,
+            "extra_commercial_code": item.extra_commercial_code,
+            "is_quoted": item.is_quoted,
+            "selected_for_search": item.selected_for_search,
+            "has_incomplete_data": item.has_incomplete_data,
+            "warnings": item.warnings,
+        }
+
+    def preview_proposal_import(
         self,
         *,
         file_bytes: bytes,
         filename: str,
-        name: Optional[str] = None,
         conference_domain: Optional[str] = None,
+        sheet_name: Optional[str] = None,
+        header_row: Optional[int] = None,
+        column_mapping: Optional[dict[str, Optional[int]]] = None,
+        search_selection_mode: Optional[str] = None,
+        selected_rows: Optional[list[int]] = None,
+        generate_missing_item_numbers: Optional[bool] = None,
+        included_doubtful_rows: Optional[list[int]] = None,
+        number_convention: str = "AUTO",
     ) -> dict:
-        parsed = parse_proposal_excel(file_bytes)
-        devices_meta = self.__devices_repo.get_metadata("medical_devices")
-        conference_id = str(uuid4())
-        clean_name = (name or "").strip() or filename.rsplit(".", maxsplit=1)[0]
         raw_domain = (
             (conference_domain or ConferenceDomain.MEDICAL_DEVICES.value)
             .strip()
@@ -105,6 +132,160 @@ class ConferenceService:
             raise BadRequestDomainError(
                 f"Domínio de conferência inválido: {conference_domain}."
             ) from exc
+
+        analyzed = analyze_proposal_excel(
+            file_bytes,
+            filename=filename,
+            conference_domain=resolved_domain,
+            sheet_name=sheet_name,
+            header_row=header_row,
+            column_mapping=column_mapping,
+            search_selection_mode=search_selection_mode,
+            selected_rows=selected_rows,
+            generate_missing_item_numbers=generate_missing_item_numbers,
+            included_doubtful_rows=included_doubtful_rows,
+            number_convention=number_convention,
+        )
+        serialized_items = [self._serialize_preview_item(i) for i in analyzed.items]
+        return {
+            "file_sha256": analyzed.file_sha256,
+            "preview_token": analyzed.preview_token,
+            "filename": analyzed.filename,
+            "source_system": analyzed.source_system,
+            "can_confirm": analyzed.can_confirm,
+            "requires_manual_intervention": analyzed.requires_manual_intervention,
+            "effective_config": analyzed.effective_config,
+            "sheets": [
+                {
+                    "name": s.name,
+                    "index": s.index,
+                    "is_active": s.is_active,
+                    "row_count": s.row_count,
+                    "col_count": s.col_count,
+                    "detected_header_row": s.detected_header_row,
+                    "score": s.score,
+                    "is_recommended": s.is_recommended,
+                    "source_system_hint": s.source_system_hint,
+                    "reason": s.reason,
+                }
+                for s in analyzed.sheets
+            ],
+            "header_candidates": analyzed.header_candidates,
+            "columns": [
+                {
+                    "col_index": c.col_index,
+                    "column_letter": c.column_letter,
+                    "raw_header": c.raw_header,
+                    "normalized_header": c.normalized_header,
+                    "mapped_field": c.mapped_field,
+                    "confidence": c.confidence,
+                    "ambiguous_candidates": c.ambiguous_candidates,
+                }
+                for c in analyzed.columns
+            ],
+            "summary": {
+                "total_items": analyzed.total_items,
+                "selected_for_search_items": analyzed.selected_for_search_items,
+                "quoted_items": analyzed.quoted_items,
+                "unquoted_items": analyzed.unquoted_items,
+                "incomplete_items": analyzed.incomplete_items,
+                "ignored_rows_count": len(analyzed.ignored_rows),
+                "doubtful_rows_count": len(analyzed.doubtful_rows),
+                "generated_item_numbers_count": analyzed.generated_item_numbers_count,
+                "missing_item_numbers_count": analyzed.missing_item_numbers_count,
+                "duplicate_item_numbers_count": len(analyzed.duplicate_item_numbers),
+                "ambiguous_numbers_count": analyzed.ambiguous_numbers_count,
+            },
+            "sample_items": serialized_items[:15],
+            "items": serialized_items,
+            "ignored_rows": [
+                {
+                    "excel_row": r.excel_row,
+                    "reason_code": r.reason_code,
+                    "reason": r.reason,
+                    "raw_preview": r.raw_preview,
+                }
+                for r in analyzed.ignored_rows[:200]
+            ],
+            "doubtful_rows": [
+                {
+                    "excel_row": d.excel_row,
+                    "reason": d.reason,
+                    "raw_preview": d.raw_preview,
+                    "description_candidate": d.description_candidate,
+                    "included": d.included,
+                }
+                for d in analyzed.doubtful_rows
+            ],
+            "ambiguities": [
+                {
+                    "code": a.code,
+                    "severity": a.severity,
+                    "message": a.message,
+                    "excel_row": a.excel_row,
+                    "field": a.field,
+                    "details": a.details,
+                }
+                for a in analyzed.ambiguities
+            ],
+            "duplicate_item_numbers": [
+                {
+                    "item_number": d.item_number,
+                    "excel_rows": d.excel_rows,
+                    "count": d.count,
+                }
+                for d in analyzed.duplicate_item_numbers
+            ],
+        }
+
+    def import_proposal(
+        self,
+        *,
+        file_bytes: bytes,
+        filename: str,
+        name: Optional[str] = None,
+        conference_domain: Optional[str] = None,
+        sheet_name: Optional[str] = None,
+        header_row: Optional[int] = None,
+        column_mapping: Optional[dict[str, Optional[int]]] = None,
+        search_selection_mode: Optional[str] = None,
+        selected_rows: Optional[list[int]] = None,
+        generate_missing_item_numbers: Optional[bool] = None,
+        included_doubtful_rows: Optional[list[int]] = None,
+        number_convention: str = "AUTO",
+        expected_file_sha256: Optional[str] = None,
+        expected_preview_token: Optional[str] = None,
+    ) -> dict:
+        raw_domain = (
+            (conference_domain or ConferenceDomain.MEDICAL_DEVICES.value)
+            .strip()
+            .upper()
+        )
+        try:
+            resolved_domain = ConferenceDomain(raw_domain).value
+        except ValueError as exc:
+            raise BadRequestDomainError(
+                f"Domínio de conferência inválido: {conference_domain}."
+            ) from exc
+
+        parsed = parse_proposal_excel(
+            file_bytes,
+            filename=filename,
+            conference_domain=resolved_domain,
+            sheet_name=sheet_name,
+            header_row=header_row,
+            column_mapping=column_mapping,
+            search_selection_mode=search_selection_mode,
+            selected_rows=selected_rows,
+            generate_missing_item_numbers=generate_missing_item_numbers,
+            included_doubtful_rows=included_doubtful_rows,
+            number_convention=number_convention,
+            expected_file_sha256=expected_file_sha256,
+            expected_preview_token=expected_preview_token,
+        )
+        devices_meta = self.__devices_repo.get_metadata("medical_devices")
+        conference_id = str(uuid4())
+        clean_name = (name or "").strip() or filename.rsplit(".", maxsplit=1)[0]
 
         interpreter = None
         if resolved_domain != ConferenceDomain.MEDICAL_DEVICES.value:
@@ -124,6 +305,13 @@ class ConferenceService:
             name=clean_name,
             source_filename=filename,
             source_system=parsed.source_system,
+            source_sheet_name=parsed.source_sheet_name,
+            header_row_number=parsed.header_row,
+            import_warnings_json=(
+                json.dumps(parsed.warnings, ensure_ascii=False)
+                if parsed.warnings
+                else None
+            ),
             conference_domain=resolved_domain,
             status=ConferenceStatus.IMPORTED.value,
             total_items=parsed.total_items,
@@ -154,7 +342,11 @@ class ConferenceService:
                     id=str(uuid4()),
                     conference_id=conference_id,
                     row_order=item.row_order,
+                    source_sheet_name=item.source_sheet_name
+                    or parsed.source_sheet_name,
+                    source_row_number=item.excel_row,
                     item_number=item.item_number,
+                    item_number_generated=item.item_number_generated,
                     description=item.description,
                     unit=item.unit,
                     quantity=item.quantity,
@@ -165,7 +357,7 @@ class ConferenceService:
                     extra_commercial_code=item.extra_commercial_code,
                     is_quoted=item.is_quoted,
                     has_incomplete_data=item.has_incomplete_data,
-                    selected_for_search=item.is_quoted,
+                    selected_for_search=item.selected_for_search,
                     item_domain=sug_domain,
                     suggested_domain=sug_domain,
                     domain_manually_set=False,
@@ -318,12 +510,21 @@ class ConferenceService:
             page=page,
             page_size=page_size,
         )
+        all_items = self.__repo.get_all_items(conference_id)
+        num_counts: dict[str, int] = {}
+        for row in all_items:
+            key = str(row.item_number).strip()
+            num_counts[key] = num_counts.get(key, 0) + 1
+        dup_numbers = {k for k, cnt in num_counts.items() if cnt > 1}
         return {
             "total": total,
             "page": page,
             "page_size": page_size,
             "count": len(items),
-            "items": [self.serialize_item(item) for item in items],
+            "items": [
+                self.serialize_item(item, duplicate_numbers=dup_numbers)
+                for item in items
+            ],
         }
 
     def update_search_selection(
@@ -346,7 +547,14 @@ class ConferenceService:
     def get_item(self, conference_id: str, item_id: str) -> dict:
         self.__require_conference(conference_id)
         item = self.__require_item(conference_id, item_id)
-        return self.serialize_item(item)
+        all_items = self.__repo.get_all_items(conference_id)
+        key = str(item.item_number).strip()
+        dup_numbers = (
+            {key}
+            if sum(1 for r in all_items if str(r.item_number).strip() == key) > 1
+            else set()
+        )
+        return self.serialize_item(item, duplicate_numbers=dup_numbers)
 
     def list_item_candidates(
         self,
@@ -361,9 +569,27 @@ class ConferenceService:
         stored_total, rows = self.__repo.list_candidates(
             item_id, page=page, page_size=page_size
         )
+        evaluated_count = item.candidate_count
+        retrieved_count: Optional[int] = None
+        if item.last_search_event_id:
+            event = self.__session.get(
+                ConferenceSearchEventEntity, item.last_search_event_id
+            )
+            if event and event.original_criteria_json:
+                try:
+                    meta = json.loads(event.original_criteria_json)
+                    if isinstance(meta, dict):
+                        if isinstance(meta.get("total_candidates_evaluated"), int):
+                            evaluated_count = meta["total_candidates_evaluated"]
+                        if isinstance(meta.get("retrieved_pool_count"), int):
+                            retrieved_count = meta["retrieved_pool_count"]
+                except ValueError:
+                    pass
         return {
             "item_id": item.id,
             "total_found": item.candidate_count,
+            "evaluated_count": evaluated_count,
+            "retrieved_count": retrieved_count,
             "stored_candidates": stored_total,
             "page": page,
             "page_size": page_size,
@@ -1232,11 +1458,22 @@ class ConferenceService:
 
     @staticmethod
     def serialize_conference(c: ConferenceEntity) -> dict:
+        warnings: list[dict] = []
+        if c.import_warnings_json:
+            try:
+                parsed_warnings = json.loads(c.import_warnings_json)
+                if isinstance(parsed_warnings, list):
+                    warnings = parsed_warnings
+            except ValueError:
+                warnings = []
         return {
             "id": c.id,
             "name": c.name,
             "source_filename": c.source_filename,
             "source_system": c.source_system,
+            "source_sheet_name": c.source_sheet_name,
+            "header_row_number": c.header_row_number,
+            "import_warnings": warnings,
             "conference_domain": c.conference_domain
             or ConferenceDomain.MEDICAL_DEVICES.value,
             "status": c.status,
@@ -1252,12 +1489,23 @@ class ConferenceService:
         }
 
     @staticmethod
-    def serialize_item(item: ConferenceItemEntity) -> dict:
+    def serialize_item(
+        item: ConferenceItemEntity,
+        *,
+        duplicate_numbers: Optional[set[str]] = None,
+    ) -> dict:
+        is_dup = bool(
+            duplicate_numbers and str(item.item_number).strip() in duplicate_numbers
+        )
         return {
             "id": item.id,
             "conference_id": item.conference_id,
             "row_order": item.row_order,
+            "source_sheet_name": item.source_sheet_name,
+            "source_row_number": item.source_row_number,
             "item_number": item.item_number,
+            "item_number_generated": bool(item.item_number_generated),
+            "has_duplicate_item_number": is_dup,
             "description": item.description,
             "unit": item.unit,
             "quantity": item.quantity,

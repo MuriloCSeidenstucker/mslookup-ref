@@ -1,0 +1,528 @@
+<!DOCTYPE html><html lang="pt-BR"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MSLookup — Área principal de conferência</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#0037B0',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#1D4ED8',
+        'on-primary-container': '#FFFFFF',
+        'primary-soft': '#EFEFFF',
+        'on-primary-soft': '#002682',
+        'secondary': '#4D5B94',
+        'on-secondary': '#FFFFFF',
+        'secondary-container': '#DCE1FF',
+        'on-secondary-container': '#1D2C63',
+        'surface': '#FAF8FF',
+        'surface-container-lowest': '#FFFFFF',
+        'surface-container-low': '#F3F2FE',
+        'surface-container': '#EDEDF9',
+        'surface-container-high': '#E8E7F3',
+        'on-surface': '#1A1B23',
+        'on-surface-variant': '#434655',
+        'outline': '#747686',
+        'outline-variant': '#C4C5D7',
+        'success': '#15803D',
+        'on-success': '#FFFFFF',
+        'success-container': '#DCFCE7',
+        'on-success-container': '#14532D',
+        'warning': '#B45309',
+        'on-warning': '#FFFFFF',
+        'warning-container': '#FEF3C7',
+        'on-warning-container': '#78350F',
+        'error': '#BA1A1A',
+        'on-error': '#FFFFFF',
+        'error-container': '#FFDAD6',
+        'on-error-container': '#93000A',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '6px',
+        'md': '8px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        '2xl': '32px',
+      },
+      fontFamily: {
+        'headline': ['"Schibsted Grotesk"', 'sans-serif'],
+        'title': ['"Schibsted Grotesk"', 'sans-serif'],
+        'body': ['"Commissioner"', 'sans-serif'],
+        'label': ['"Commissioner"', 'sans-serif'],
+        'mono': ['"Source Code Pro"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '180ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;500;600;700&amp;family=Schibsted+Grotesk:wght@600;700&amp;family=Source+Code+Pro:wght@500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased">
+
+  <div class="min-h-[1024px] flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <!-- Cabeçalho corporativo compacto -->
+    <header class="sticky top-0 z-30 bg-surface-container-lowest border-b border-outline-variant px-lg py-sm flex items-center justify-between gap-lg">
+      <div class="flex items-center gap-md min-w-0">
+        <div class="flex items-center gap-sm">
+          <span class="material-symbols-outlined text-[20px] text-primary" aria-hidden="true">verified_user</span>
+          <span data-design-text-token="headline-md" class="font-headline text-headline-md text-primary">MSLookup</span>
+        </div>
+        <span class="px-sm py-xs rounded-sm bg-surface-container text-on-surface-variant font-label text-label-sm">Conferência</span>
+        <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface truncate">Pregão Teste — 2026</span>
+
+        <div class="hidden md:flex items-center gap-sm px-md py-xs rounded-full bg-surface-container-low border border-outline-variant">
+          <div class="w-16 h-1.5 rounded-full bg-surface-container-high overflow-hidden">
+            <div class="h-full bg-primary rounded-full" style="width: 41%;"></div>
+          </div>
+          <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface tabular-nums">
+            <strong class="font-semibold">124 de 302</strong> (41% · 178 pendentes)
+          </span>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-sm shrink-0">
+        <!-- COMPONENT: button-with-icon -->
+        <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" onclick="toggleSidebar()" class="inline-flex items-center justify-center gap-xs px-md py-sm rounded border border-outline-variant bg-primary-soft text-on-primary-soft hover:bg-secondary-container transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">view_sidebar</span>
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">Lista de itens</span>
+        </button>
+
+        <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-xs px-md py-sm rounded border border-outline-variant bg-surface-container-lowest text-on-surface hover:bg-surface-container-low transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-[16px] text-warning" aria-hidden="true">flag</span>
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">Revisão</span>
+          <span data-design-text-token="label-sm" class="px-xs rounded-full bg-warning-container text-on-warning-container font-label text-label-sm tabular-nums">5</span>
+        </button>
+
+        <!-- COMPONENT: button-primary -->
+        <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center justify-center gap-xs px-lg py-sm rounded bg-primary text-on-primary hover:bg-primary-container transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">download</span>
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">Exportar planilha Excel</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Área de trabalho em duas colunas -->
+    <div class="flex flex-1 min-h-0">
+      <!-- Lista lateral recolhível de itens -->
+      <aside id="item-sidebar" class="w-72 shrink-0 bg-surface-container-low border-r border-outline-variant flex flex-col min-h-[1024px]" data-stitch-vh="min-h-[1024px]===min-h-screen">
+        <div class="p-md border-b border-outline-variant flex flex-col gap-sm">
+          <div class="flex items-center justify-between gap-sm">
+            <h2 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Itens (302)</h2>
+            <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" onclick="toggleSidebar()" aria-label="Recolher lista de itens" class="inline-flex items-center justify-center w-7 h-7 rounded border border-outline-variant bg-surface-container-lowest text-on-surface-variant hover:text-on-surface">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">chevron_left</span>
+            </button>
+          </div>
+
+          <div class="relative flex items-center">
+            <span class="material-symbols-outlined text-[16px] text-on-surface-variant absolute left-sm pointer-events-none" aria-hidden="true">search</span>
+            <input type="search" placeholder="Buscar item, descrição ou marca..." class="w-full rounded border border-outline-variant bg-surface-container-lowest pl-xl pr-sm py-xs font-body text-body-sm text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:ring-1 focus:ring-primary">
+          </div>
+
+          <div class="flex items-center gap-xs flex-wrap">
+            <button type="button" class="px-sm py-xs rounded-sm bg-primary text-on-primary font-label text-label-sm">Todos (302)</button>
+            <button type="button" class="px-sm py-xs rounded-sm bg-surface-container-lowest border border-outline-variant text-on-surface-variant hover:text-on-surface font-label text-label-sm">Pendentes (178)</button>
+            <button type="button" class="px-sm py-xs rounded-sm bg-surface-container-lowest border border-outline-variant text-on-surface-variant hover:text-on-surface font-label text-label-sm">Revisão (5)</button>
+          </div>
+        </div>
+
+        <nav aria-label="Fila de itens para conferência" class="flex-1 divide-y divide-outline-variant overflow-y-auto">
+          <a href="#" class="block px-md py-sm hover:bg-surface-container transition-colors">
+            <div class="flex items-center justify-between gap-sm mb-xs">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant tabular-nums">ITEM 1</span>
+              <span class="inline-flex items-center gap-xs px-xs rounded-sm bg-success-container text-on-success-container font-label text-label-sm">Selecionado</span>
+            </div>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm font-medium text-on-surface truncate">DIPIRONA SÓDICA 500 MG — COMPRIMIDO</p>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant truncate">Marca: Medley · Reg. 101810312</p>
+          </a>
+
+          <a href="#" aria-current="page" class="block px-md py-sm bg-surface-container-lowest border-l-4 border-primary">
+            <div class="flex items-center justify-between gap-sm mb-xs">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-primary tabular-nums">ITEM 2 · ATUAL</span>
+              <span id="sidebar-item2-status" class="inline-flex items-center gap-xs px-xs rounded-sm bg-warning-container text-on-warning-container font-label text-label-sm">Pendente</span>
+            </div>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm font-semibold text-on-surface truncate">ÁCIDO ACETILSALICÍLICO 100 MG — COMP.</p>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant truncate">Marca: IMEC · 1.316 candidatos</p>
+          </a>
+
+          <a href="#" class="block px-md py-sm hover:bg-surface-container transition-colors">
+            <div class="flex items-center justify-between gap-sm mb-xs">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant tabular-nums">ITEM 3</span>
+              <span class="inline-flex items-center gap-xs px-xs rounded-sm bg-warning-container text-on-warning-container font-label text-label-sm">Pendente</span>
+            </div>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm font-medium text-on-surface truncate">AMOXICILINA 500 MG — CÁPSULA</p>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant truncate">Marca: EMS</p>
+          </a>
+
+          <a href="#" class="block px-md py-sm hover:bg-surface-container transition-colors">
+            <div class="flex items-center justify-between gap-sm mb-xs">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant tabular-nums">ITEM 4</span>
+              <span class="inline-flex items-center gap-xs px-xs rounded-sm bg-success-container text-on-success-container font-label text-label-sm">Selecionado</span>
+            </div>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm font-medium text-on-surface truncate">LOSARTANA POTÁSSICA 50 MG — COMP.</p>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant truncate">Marca: Eurofarma · Reg. 100431029</p>
+          </a>
+
+          <a href="#" class="block px-md py-sm hover:bg-surface-container transition-colors">
+            <div class="flex items-center justify-between gap-sm mb-xs">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant tabular-nums">ITEM 5</span>
+              <span class="inline-flex items-center gap-xs px-xs rounded-sm bg-error-container text-on-error-container font-label text-label-sm">Sem registro</span>
+            </div>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm font-medium text-on-surface truncate">DIPIRONA SÓDICA 500 MG/ML — GOTAS</p>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant truncate">Marca: FARMACE</p>
+          </a>
+
+          <a href="#" class="block px-md py-sm hover:bg-surface-container transition-colors">
+            <div class="flex items-center justify-between gap-sm mb-xs">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant tabular-nums">ITEM 6</span>
+              <span class="inline-flex items-center gap-xs px-xs rounded-sm bg-warning-container text-on-warning-container font-label text-label-sm">Pendente</span>
+            </div>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm font-medium text-on-surface truncate">PARACETAMOL 750 MG — COMPRIMIDO</p>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant truncate">Marca: Cimed</p>
+          </a>
+        </nav>
+
+        <div class="p-sm border-t border-outline-variant bg-surface-container text-on-surface-variant flex items-center justify-between">
+          <span data-design-text-token="body-sm" class="font-body text-body-sm">Atalhos: ↑ ↓ itens · N próximo</span>
+        </div>
+      </aside>
+
+      <!-- Área principal de conferência -->
+      <main class="flex-1 min-w-0 p-lg flex flex-col gap-md">
+        <!-- Barra compacta de navegação entre itens -->
+        <div class="flex flex-wrap items-center justify-between gap-md">
+          <div class="flex items-center gap-sm">
+            <button type="button" class="inline-flex items-center gap-xs px-md py-xs rounded border border-outline-variant bg-surface-container-lowest text-on-surface-variant hover:text-on-surface font-label text-label-lg">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">arrow_back</span>
+              <span>Anterior</span>
+            </button>
+
+            <div class="flex items-center gap-sm px-md py-xs rounded bg-surface-container-lowest border border-outline-variant">
+              <span data-design-text-token="label-lg" class="font-label text-label-lg text-primary tabular-nums">Item 2</span>
+              <span class="text-outline-variant">|</span>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">Posição 2 de 302</span>
+            </div>
+
+            <button type="button" class="inline-flex items-center gap-xs px-md py-xs rounded bg-primary text-on-primary hover:bg-primary-container font-label text-label-lg">
+              <span>Próximo item</span>
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">arrow_forward</span>
+            </button>
+          </div>
+
+          <div class="flex items-center gap-sm">
+            <form class="flex items-center gap-xs" onsubmit="return false;">
+              <label for="jump-item" data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Ir ao nº:</label>
+              <input id="jump-item" type="text" placeholder="Ex: 45" class="w-20 rounded border border-outline-variant bg-surface-container-lowest px-sm py-xs font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-1 focus:ring-primary">
+              <button type="submit" class="px-sm py-xs rounded border border-outline-variant bg-surface-container-lowest text-on-surface hover:bg-surface-container-low font-label text-label-sm">Ir</button>
+            </form>
+          </div>
+        </div>
+
+        <!-- Confirmação visual de seleção (oculta até o operador selecionar) -->
+        <div id="selection-confirmation" class="hidden rounded-md border border-success bg-success-container text-on-success-container px-lg py-sm flex items-center justify-between gap-md">
+          <div class="flex items-center gap-sm">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">check_circle</span>
+            <span data-design-text-token="body-md" class="font-body text-body-md">
+              <strong>Decisão salva no Item 2:</strong> Registro Anvisa <span class="font-mono">142590006</span> (DORMEC — IMEC) gravado para exportação. Você permanece neste item até avançar.
+            </span>
+          </div>
+          <button type="button" class="px-md py-xs rounded bg-success text-on-success font-label text-label-lg shrink-0">Próximo item →</button>
+        </div>
+
+        <!-- Produto em conferência (compacto e em largura total) -->
+        <section aria-label="Produto em conferência" class="rounded-md border border-outline-variant bg-surface-container-lowest px-lg py-md">
+          <div class="flex flex-wrap items-center justify-between gap-sm mb-sm">
+            <div class="flex items-center gap-sm flex-wrap">
+              <span data-design-text-token="label-sm" class="px-sm py-xs rounded-sm bg-primary-soft text-on-primary-soft font-label text-label-sm tabular-nums">ITEM 2</span>
+              <span id="product-status-badge" data-design-text-token="label-sm" class="px-sm py-xs rounded-sm bg-warning-container text-on-warning-container font-label text-label-sm">Pendente</span>
+              <select aria-label="Domínio do produto" class="rounded border border-outline-variant bg-surface-container-low px-sm py-xs font-label text-label-sm text-on-surface focus:border-primary focus:ring-1 focus:ring-primary">
+                <option selected>Medicamento</option>
+                <option>Material hospitalar</option>
+                <option>Saneante / Correlato</option>
+              </select>
+            </div>
+
+            <div class="flex items-center gap-sm">
+              <button type="button" class="inline-flex items-center gap-xs px-sm py-xs rounded border border-outline-variant bg-surface-container-lowest text-on-surface-variant hover:text-on-surface font-label text-label-sm">
+                <span class="material-symbols-outlined text-[15px]" aria-hidden="true">menu_book</span>
+                <span>Registrar conhecimento comercial</span>
+              </button>
+              <button type="button" class="inline-flex items-center gap-xs px-sm py-xs rounded border border-outline-variant bg-surface-container-lowest text-on-surface-variant hover:text-on-surface font-label text-label-sm">
+                <span class="material-symbols-outlined text-[15px]" aria-hidden="true">flag</span>
+                <span>Marcar para revisão</span>
+              </button>
+            </div>
+          </div>
+
+          <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface mb-sm">
+            ÁCIDO ACETILSALICÍLICO 100 MG — COMPRIMIDO
+          </h1>
+
+          <div class="flex flex-wrap items-center gap-lg pt-xs border-t border-outline-variant">
+            <div class="flex items-center gap-xs">
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Marca ofertada:</span>
+              <span data-design-text-token="label-lg" class="px-sm py-xs rounded-sm bg-secondary-container text-on-secondary-container font-label text-label-lg">IMEC</span>
+            </div>
+            <div class="flex items-center gap-md text-on-surface-variant tabular-nums">
+              <span data-design-text-token="body-sm" class="font-body text-body-sm">Quantidade: <strong class="text-on-surface">300.000</strong></span>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm">Unidade: <strong class="text-on-surface">CP</strong></span>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm">Valor unitário: <strong class="text-on-surface">R$ 0,15</strong></span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Resultados da pesquisa — imediatamente após o produto -->
+        <section aria-label="Resultados da pesquisa" class="flex flex-col gap-md">
+          <div class="flex flex-wrap items-center justify-between gap-md">
+            <div class="flex items-baseline gap-sm flex-wrap">
+              <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface tabular-nums">1.316 registros encontrados</h2>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">
+                Selecione um registro para salvar neste item · Correspondência técnica não substitui a conferência oficial
+              </span>
+            </div>
+
+            <div class="flex items-center gap-sm">
+              <button type="button" onclick="toggleRefine()" class="inline-flex items-center gap-xs px-md py-xs rounded border border-outline-variant bg-surface-container-lowest text-on-surface hover:bg-surface-container-low font-label text-label-lg">
+                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">tune</span>
+                <span>Refinar pesquisa</span>
+              </button>
+              <a href="#anvisa" class="inline-flex items-center gap-xs px-md py-xs rounded border border-outline-variant bg-surface-container-lowest text-primary hover:bg-primary-soft font-label text-label-lg">
+                <span>Portal oficial Anvisa</span>
+                <span class="material-symbols-outlined text-[15px]" aria-hidden="true">open_in_new</span>
+              </a>
+            </div>
+          </div>
+
+          <!-- Pesquisa complementar recolhida por padrão -->
+          <div id="refine-panel" class="hidden rounded-md border border-outline-variant bg-surface-container-low p-md">
+            <div class="grid grid-cols-1 md:grid-cols-[1fr_260px_auto] gap-md items-end">
+              <label class="flex flex-col gap-xs">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface">Descrição ou nome do medicamento</span>
+                <input type="text" value="ACIDO ACETILSALICILICO 100 MG COMPRIMIDO" class="w-full rounded border border-outline-variant bg-surface-container-lowest px-md py-xs font-body text-body-md text-on-surface">
+              </label>
+              <label class="flex flex-col gap-xs">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface">Marca / Laboratório</span>
+                <input type="text" value="IMEC" class="w-full rounded border border-outline-variant bg-surface-container-lowest px-md py-xs font-body text-body-md text-on-surface">
+              </label>
+              <button type="button" class="px-lg py-xs rounded bg-primary text-on-primary hover:bg-primary-container font-label text-label-lg h-9">Pesquisar</button>
+            </div>
+          </div>
+
+          <!-- Grupo 1: Laboratório ou marca correspondente -->
+          <div class="flex flex-col gap-sm">
+            <div class="flex items-center gap-sm">
+              <h3 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Laboratório ou marca correspondente</h3>
+              <span data-design-text-token="label-sm" class="px-sm py-xs rounded-full bg-primary-soft text-on-primary-soft font-label text-label-sm tabular-nums">2</span>
+            </div>
+
+            <!-- Cartão de candidato 1 (Largura total, sem compressão pelos botões) -->
+            <article data-component-id="card-action" data-component-type="card" data-component-variant="action" class="rounded-md border border-outline-variant bg-surface-container-lowest p-lg transition-colors">
+              <header class="flex flex-wrap items-center justify-between gap-md pb-md border-b border-outline-variant">
+                <div class="flex flex-wrap items-center gap-sm">
+                  <h4 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">DORMEC</h4>
+                  <span data-design-text-token="mono-md" class="px-sm py-xs rounded bg-surface-container font-mono text-mono-md text-primary tabular-nums">Reg. Anvisa: 142590006</span>
+                  <span data-design-text-token="label-sm" class="px-sm py-xs rounded-sm bg-primary-soft text-on-primary-soft font-label text-label-sm">Similar</span>
+                  <span data-design-text-token="label-sm" class="px-sm py-xs rounded-sm bg-success-container text-on-success-container font-label text-label-sm">Situação na base local: Ativo</span>
+                  <span data-design-text-token="label-sm" class="inline-flex items-center gap-xs px-sm py-xs rounded-sm bg-warning-container text-on-warning-container font-label text-label-sm">
+                    <span class="material-symbols-outlined text-[14px]" aria-hidden="true">info</span>
+                    <span>Correspondência parcial</span>
+                  </span>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-sm">
+                  <a href="#anvisa-142590006" class="inline-flex items-center gap-xs px-md py-xs rounded border border-outline-variant bg-surface-container-lowest text-on-surface hover:bg-surface-container-low font-label text-label-lg">
+                    <span>Consultar na Anvisa</span>
+                    <span class="material-symbols-outlined text-[15px]" aria-hidden="true">open_in_new</span>
+                  </a>
+                  <button type="button" class="inline-flex items-center gap-xs px-md py-xs rounded border border-outline-variant bg-surface-container-lowest text-on-surface hover:bg-surface-container-low font-label text-label-lg">
+                    <span class="material-symbols-outlined text-[15px] text-on-surface-variant" aria-hidden="true">content_copy</span>
+                    <span>Copiar registro</span>
+                  </button>
+                  <button type="button" class="inline-flex items-center gap-xs px-md py-xs rounded border border-outline-variant bg-surface-container-lowest text-on-surface hover:bg-surface-container-low font-label text-label-lg">
+                    <span>Ver detalhes</span>
+                    <span class="material-symbols-outlined text-[16px]" aria-hidden="true">expand_more</span>
+                  </button>
+                  <button type="button" onclick="selectCandidate()" class="inline-flex items-center gap-xs px-lg py-xs rounded bg-primary text-on-primary hover:bg-primary-container font-label text-label-lg">
+                    <span class="material-symbols-outlined text-[16px]" aria-hidden="true">check</span>
+                    <span>Selecionar registro</span>
+                  </button>
+                </div>
+              </header>
+
+              <div class="grid grid-cols-1 md:grid-cols-4 gap-lg pt-md">
+                <div>
+                  <span data-design-text-token="label-sm" class="block font-label text-label-sm text-on-surface-variant mb-xs">Laboratório / Detentor</span>
+                  <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface">IMEC — Indústria de Medicamentos Custódia Ltda</p>
+                  <p data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">CNPJ 08.055.634/0001-53</p>
+                </div>
+                <div>
+                  <span data-design-text-token="label-sm" class="block font-label text-label-sm text-on-surface-variant mb-xs">Princípio ativo</span>
+                  <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface">Ácido acetilsalicílico</p>
+                </div>
+                <div>
+                  <span data-design-text-token="label-sm" class="block font-label text-label-sm text-on-surface-variant mb-xs">Concentração e forma</span>
+                  <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface">100 mg · Comprimido</p>
+                </div>
+                <div>
+                  <span data-design-text-token="label-sm" class="block font-label text-label-sm text-on-surface-variant mb-xs">Apresentação mais próxima</span>
+                  <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface">100 MG COM CT 20 STR X 10</p>
+                  <p data-design-text-token="body-sm" class="font-body text-body-sm text-primary font-medium">Existem 4 apresentações igualmente relevantes</p>
+                </div>
+              </div>
+            </article>
+
+            <!-- Cartão de candidato 2 (Inativo / alerta crítico visível) -->
+            <article data-component-id="card-action" data-component-type="card" data-component-variant="action" class="rounded-md border border-outline-variant bg-surface-container-lowest p-lg">
+              <header class="flex flex-wrap items-center justify-between gap-md pb-md border-b border-outline-variant">
+                <div class="flex flex-wrap items-center gap-sm">
+                  <h4 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">AAS IMEC</h4>
+                  <span data-design-text-token="mono-md" class="px-sm py-xs rounded bg-surface-container font-mono text-mono-md text-on-surface tabular-nums">Reg. Anvisa: 142590014</span>
+                  <span data-design-text-token="label-sm" class="px-sm py-xs rounded-sm bg-primary-soft text-on-primary-soft font-label text-label-sm">Genérico</span>
+                  <span data-design-text-token="label-sm" class="px-sm py-xs rounded-sm bg-error-container text-on-error-container font-label text-label-sm">Situação na base local: Inativo</span>
+                  <span data-design-text-token="label-sm" class="inline-flex items-center gap-xs px-sm py-xs rounded-sm bg-warning-container text-on-warning-container font-label text-label-sm">
+                    <span class="material-symbols-outlined text-[14px]" aria-hidden="true">warning</span>
+                    <span>Sem apresentação CMED vinculada</span>
+                  </span>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-sm">
+                  <a href="#anvisa-142590014" class="inline-flex items-center gap-xs px-md py-xs rounded border border-outline-variant bg-surface-container-lowest text-on-surface hover:bg-surface-container-low font-label text-label-lg">
+                    <span>Consultar na Anvisa</span>
+                    <span class="material-symbols-outlined text-[15px]" aria-hidden="true">open_in_new</span>
+                  </a>
+                  <button type="button" class="inline-flex items-center gap-xs px-md py-xs rounded border border-outline-variant bg-surface-container-lowest text-on-surface hover:bg-surface-container-low font-label text-label-lg">
+                    <span class="material-symbols-outlined text-[15px] text-on-surface-variant" aria-hidden="true">content_copy</span>
+                    <span>Copiar registro</span>
+                  </button>
+                  <button type="button" class="inline-flex items-center gap-xs px-md py-xs rounded border border-outline-variant bg-surface-container-lowest text-on-surface hover:bg-surface-container-low font-label text-label-lg">
+                    <span>Ver detalhes</span>
+                    <span class="material-symbols-outlined text-[16px]" aria-hidden="true">expand_more</span>
+                  </button>
+                  <button type="button" class="inline-flex items-center gap-xs px-lg py-xs rounded border border-outline-variant bg-surface-container-lowest text-on-surface hover:bg-surface-container-low font-label text-label-lg">
+                    <span class="material-symbols-outlined text-[16px]" aria-hidden="true">check</span>
+                    <span>Selecionar registro</span>
+                  </button>
+                </div>
+              </header>
+
+              <div class="grid grid-cols-1 md:grid-cols-4 gap-lg pt-md">
+                <div>
+                  <span data-design-text-token="label-sm" class="block font-label text-label-sm text-on-surface-variant mb-xs">Laboratório / Detentor</span>
+                  <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface">IMEC — Indústria de Medicamentos Custódia Ltda</p>
+                </div>
+                <div>
+                  <span data-design-text-token="label-sm" class="block font-label text-label-sm text-on-surface-variant mb-xs">Princípio ativo</span>
+                  <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface">Ácido acetilsalicílico</p>
+                </div>
+                <div>
+                  <span data-design-text-token="label-sm" class="block font-label text-label-sm text-on-surface-variant mb-xs">Concentração e forma</span>
+                  <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface">100 mg · Comprimido</p>
+                </div>
+                <div>
+                  <span data-design-text-token="label-sm" class="block font-label text-label-sm text-on-surface-variant mb-xs">Apresentação mais próxima</span>
+                  <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">Registro vencido em 08/2021</p>
+                </div>
+              </div>
+            </article>
+          </div>
+
+          <!-- Grupo 2 & 3 recolhidos por padrão -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-md pt-xs">
+            <button type="button" class="rounded-md border border-outline-variant bg-surface-container-lowest px-lg py-md flex items-center justify-between gap-md hover:bg-surface-container-low text-left">
+              <div>
+                <span data-design-text-token="title-md" class="block font-title text-title-md text-on-surface">Possíveis correspondências comerciais (1)</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Registros com vínculo comercial histórico</span>
+              </div>
+              <span class="material-symbols-outlined text-[20px] text-on-surface-variant" aria-hidden="true">expand_more</span>
+            </button>
+
+            <button type="button" class="rounded-md border border-outline-variant bg-surface-container-lowest px-lg py-md flex items-center justify-between gap-md hover:bg-surface-container-low text-left">
+              <div>
+                <span data-design-text-token="title-md" class="block font-title text-title-md text-on-surface">Outros laboratórios ou marcas (48)</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Demais registros sem vínculo direto com &#34;IMEC&#34;</span>
+              </div>
+              <span class="material-symbols-outlined text-[20px] text-on-surface-variant" aria-hidden="true">expand_more</span>
+            </button>
+          </div>
+
+          <!-- Ações auxiliares inferiores discretas -->
+          <div class="flex flex-wrap items-center justify-between gap-md pt-xs text-on-surface-variant">
+            <button type="button" class="inline-flex items-center gap-xs font-label text-label-lg text-on-surface-variant hover:text-on-surface">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">history</span>
+              <span>Memória operacional (0 referências históricas)</span>
+            </button>
+            <button type="button" class="inline-flex items-center gap-xs font-label text-label-lg text-primary hover:underline">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">edit_note</span>
+              <span>Definir situação sanitária manualmente</span>
+            </button>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    function toggleSidebar() {
+      var sb = document.getElementById('item-sidebar');
+      if (sb) sb.classList.toggle('hidden');
+    }
+    function toggleRefine() {
+      var rp = document.getElementById('refine-panel');
+      if (rp) rp.classList.toggle('hidden');
+    }
+    function selectCandidate() {
+      var conf = document.getElementById('selection-confirmation');
+      var badge = document.getElementById('product-status-badge');
+      var sbBadge = document.getElementById('sidebar-item2-status');
+      if (conf) conf.classList.remove('hidden');
+      if (badge) {
+        badge.textContent = 'Selecionado · 142590006';
+        badge.className = 'px-sm py-xs rounded-sm bg-success-container text-on-success-container font-label text-label-sm';
+      }
+      if (sbBadge) {
+        sbBadge.textContent = 'Selecionado';
+        sbBadge.className = 'inline-flex items-center gap-xs px-xs rounded-sm bg-success-container text-on-success-container font-label text-label-sm';
+      }
+    }
+  </script>
+
+
+</body></html>

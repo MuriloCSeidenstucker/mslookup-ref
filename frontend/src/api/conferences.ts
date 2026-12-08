@@ -11,6 +11,8 @@ import type {
   ExternalImportResolutions,
   ItemDecisionRequest,
   ItemDomain,
+  ProposalImportOptions,
+  ProposalImportPreviewResponse,
   ResearchItemRequest,
 } from "./types";
 
@@ -59,10 +61,74 @@ export function getConferenceProgress(conferenceId: string): Promise<ConferenceP
   );
 }
 
+function appendProposalImportOptions(
+  form: FormData,
+  options?: ProposalImportOptions,
+): void {
+  if (!options) return;
+  if (options.sheet_name) {
+    form.append("sheet_name", options.sheet_name);
+  }
+  if (options.header_row != null) {
+    form.append("header_row", String(options.header_row));
+  }
+  if (options.column_mapping !== undefined && options.column_mapping !== null) {
+    form.append("column_mapping_json", JSON.stringify(options.column_mapping));
+  }
+  if (options.search_selection_mode) {
+    form.append("search_selection_mode", options.search_selection_mode);
+  }
+  if (options.selected_rows !== undefined && options.selected_rows !== null) {
+    form.append("selected_rows_json", JSON.stringify(options.selected_rows));
+  }
+  if (
+    options.generate_missing_item_numbers !== undefined &&
+    options.generate_missing_item_numbers !== null
+  ) {
+    form.append(
+      "generate_missing_item_numbers",
+      String(options.generate_missing_item_numbers),
+    );
+  }
+  if (
+    options.included_doubtful_rows !== undefined &&
+    options.included_doubtful_rows !== null
+  ) {
+    form.append(
+      "included_doubtful_rows_json",
+      JSON.stringify(options.included_doubtful_rows),
+    );
+  }
+  if (options.number_convention) {
+    form.append("number_convention", options.number_convention);
+  }
+  if (options.expected_file_sha256) {
+    form.append("expected_file_sha256", options.expected_file_sha256);
+  }
+  if (options.preview_token) {
+    form.append("preview_token", options.preview_token);
+  }
+}
+
+export function previewConferenceExcel(
+  file: File,
+  options?: ProposalImportOptions,
+): Promise<ProposalImportPreviewResponse> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("conference_domain", options?.conference_domain || "MEDICAL_DEVICES");
+  appendProposalImportOptions(form, options);
+  return apiRequest<ProposalImportPreviewResponse>("/conferences/import/preview", {
+    method: "POST",
+    body: form,
+  });
+}
+
 export function importConferenceExcel(
   file: File,
   name?: string,
   conferenceDomain: ConferenceDomain = "MEDICAL_DEVICES",
+  options?: ProposalImportOptions,
 ): Promise<Conference> {
   const form = new FormData();
   form.append("file", file);
@@ -72,6 +138,7 @@ export function importConferenceExcel(
   if (conferenceDomain) {
     form.append("conference_domain", conferenceDomain);
   }
+  appendProposalImportOptions(form, options);
   return apiRequest<Conference>("/conferences/import", {
     method: "POST",
     body: form,

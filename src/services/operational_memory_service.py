@@ -1,4 +1,5 @@
 import json
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
@@ -15,6 +16,7 @@ from src.core.errors.domain_errors import (
 )
 from src.core.models.conferences import DecisionSource, SanitaryDecisionType
 from src.core.models.operational_memory import (
+    OPERATIONAL_COMPARISON_PROFILE_VERSION,
     AssociationOrigin,
     MemoryEventAction,
     MemoryEventEntityType,
@@ -44,12 +46,19 @@ from src.services.commercial_identity_resolver_service import (
 from src.services.sanitary_registration_lookup_service import (
     SanitaryRegistrationLookupService,
 )
-from src.utils.device_search_tokens import extract_product_tokens_v2, normalize_digits
+from src.utils.device_search_tokens import normalize_digits
+from src.utils.normalizer import normalize_text
 from src.utils.operational_product_identifier import (
+    CONTROLLED_PHARMA_ALIASES,
     compare_technical_profiles,
-    deserialize_technical_profile,
+    expand_controlled_memory_abbreviations,
+    extract_comparison_technical_profile,
     extract_detailed_technical_profile,
+    extract_memory_retrieval_tokens,
+    find_missing_critical_attributes,
+    find_unrequested_historical_attributes,
     identify_product,
+    normalize_product_description,
 )
 
 
@@ -416,6 +425,82 @@ class OperationalMemoryService:
                 self.session.rollback()
             raise
 
+    def _get_pharma_interpreter(self):
+        cached = getattr(self, "_pharma_interpreter_cache", None)
+        if cached is not None:
+            return cached
+        if not _has_official_tables(self.session):
+            return None
+        from src.services.pharmaceutical_interpreter_service import (
+            PharmaceuticalInterpreterService,
+        )
+        from src.services.pharmaceutical_vocabulary_service import (
+            PharmaceuticalVocabularyService,
+        )
+
+        vocab = getattr(self, "_pharma_vocab_cache", None)
+        if vocab is None:
+            vocab = PharmaceuticalVocabularyService.from_session(self.session)
+            self._pharma_vocab_cache = vocab
+        interp = PharmaceuticalInterpreterService(vocab)
+        self._pharma_interpreter_cache = interp
+        return interp
+
+    def _extract_pharma_signals(self, text: str) -> dict:
+        cache: dict[str, dict] = getattr(self, "_pharma_signals_cache", {})
+        if not hasattr(self, "_pharma_signals_cache"):
+            self._pharma_signals_cache = cache
+        if text in cache:
+            return cache[text]
+
+        expanded, abbrevs = expand_controlled_memory_abbreviations(text or "")
+        norm = normalize_text(expanded) or ""
+        norm_for_interp = re.sub(r"([a-z])-(\d)", r"\1 \2", norm)
+        tokens = set(norm_for_interp.split())
+        alias_substances: set[str] = set()
+        alias_tokens_used: list[str] = []
+        for alias_key, targets in CONTROLLED_PHARMA_ALIASES.items():
+            if alias_key in tokens:
+                alias_substances.update(targets)
+                alias_tokens_used.append(alias_key)
+
+        interp = self._get_pharma_interpreter()
+        substances: set[str] = set()
+        hypotheses: set[str] = set()
+        if interp is not None and norm_for_interp:
+            profile = interp.interpret(norm_for_interp)
+            substances = {
+                getattr(s, "canonical_name", s) for s in profile.active_ingredients if s
+            }
+            hypotheses = {
+                sub
+                for h in profile.ingredient_hypotheses
+                for sub in (
+                    getattr(h, "canonical_name", None)
+                    or getattr(h, "suggested_substance", None),
+                )
+                if sub
+            }
+            if not substances and alias_substances:
+                prof_alias = interp.interpret(
+                    f"{' '.join(sorted(alias_substances))} {norm_for_interp}"
+                )
+                substances = {
+                    getattr(s, "canonical_name", s)
+                    for s in prof_alias.active_ingredients
+                    if s
+                }
+
+        result = {
+            "substances": substances,
+            "hypotheses": hypotheses,
+            "alias_substances": alias_substances,
+            "alias_tokens": alias_tokens_used,
+            "abbreviations": abbrevs,
+        }
+        cache[text] = result
+        return result
+
     def find_matching_products(
         self,
         *,
@@ -438,23 +523,48 @@ class OperationalMemoryService:
             domain=domain,
             commercial_identity_id=comm_id,
         )
-        req_tokens = set(req_ident.core_tokens)
-        _, req_all_v2 = extract_product_tokens_v2(description)
-        req_head = req_all_v2[0] if req_all_v2 else None
+        req_cmp_profile = extract_comparison_technical_profile(description)
+        req_head, req_mem_tokens_list, req_abbrevs = extract_memory_retrieval_tokens(
+            description
+        )
+        req_tokens = set(req_mem_tokens_list)
+        req_expanded, _ = expand_controlled_memory_abbreviations(description)
+        req_norm_expanded = normalize_product_description(req_expanded)
+
+        req_is_med_context = (domain in {"DRUG", "DRUGS", "MEDICATION"}) or (
+            req_ident.domain in {"DRUG", "UNDETERMINED"}
+        )
+        req_pharma = (
+            self._extract_pharma_signals(description)
+            if req_is_med_context
+            else {
+                "substances": set(),
+                "hypotheses": set(),
+                "alias_substances": set(),
+                "alias_tokens": [],
+                "abbreviations": req_abbrevs,
+            }
+        )
 
         candidates = self.repo.list_products(include_inactive=include_inactive)
         scored: list[dict] = []
 
         for prod in candidates:
-            cand_profile = deserialize_technical_profile(
-                json.loads(prod.technical_features_json or "{}")
+            cand_cmp_profile = extract_comparison_technical_profile(
+                prod.original_description
             )
-            _, cand_all_v2 = extract_product_tokens_v2(prod.original_description)
-            cand_tokens = set(cand_all_v2)
-            cand_head = cand_all_v2[0] if cand_all_v2 else None
+            cand_head, cand_mem_tokens_list, _ = extract_memory_retrieval_tokens(
+                prod.original_description
+            )
+            cand_tokens = set(cand_mem_tokens_list)
+            cand_expanded, _ = expand_controlled_memory_abbreviations(
+                prod.original_description
+            )
+            cand_norm_expanded = normalize_product_description(cand_expanded)
 
             same_norm_desc = (
                 req_ident.normalized_description == prod.normalized_description
+                or (bool(req_norm_expanded) and req_norm_expanded == cand_norm_expanded)
             )
             domain_compatible = (
                 req_ident.domain == "UNDETERMINED"
@@ -469,17 +579,87 @@ class OperationalMemoryService:
             token_jaccard = (
                 len(overlap_tokens) / len(union_tokens) if union_tokens else 0.0
             )
+            req_coverage = len(overlap_tokens) / len(req_tokens) if req_tokens else 0.0
             head_match = bool(req_head and cand_head and req_head == cand_head)
 
-            if (
-                not same_norm_desc
-                and token_jaccard < 0.35
-                and not (head_match and len(overlap_tokens) >= 2)
-            ):
+            lexical_match = (
+                same_norm_desc
+                or token_jaccard >= 0.35
+                or (head_match and len(overlap_tokens) >= 2)
+                or (
+                    head_match
+                    and len(req_tokens) >= 2
+                    and req_coverage >= 0.65
+                    and (
+                        len(overlap_tokens) >= 2
+                        or bool(
+                            req_cmp_profile.nominal_sizes
+                            and cand_cmp_profile.nominal_sizes
+                        )
+                    )
+                )
+            )
+
+            retrieval_strategy = (
+                "EXACT_DESCRIPTION"
+                if same_norm_desc
+                else ("TOKEN_OVERLAP" if lexical_match else "")
+            )
+            retrieval_reason = (
+                "Descrição normalizada idêntica."
+                if same_norm_desc
+                else (
+                    "Sobreposição controlada de tokens técnicos."
+                    if lexical_match
+                    else ""
+                )
+            )
+            used_hypothesis_retrieval = False
+
+            if not lexical_match:
+                cand_is_med = prod.domain in {"DRUG", "UNDETERMINED"}
+                if (
+                    req_is_med_context
+                    and cand_is_med
+                    and (
+                        req_pharma["substances"]
+                        or req_pharma["alias_substances"]
+                        or req_pharma["hypotheses"]
+                    )
+                ):
+                    cand_pharma = self._extract_pharma_signals(
+                        prod.original_description
+                    )
+                    cand_subs = cand_pharma["substances"]
+                    if cand_subs:
+                        if (
+                            req_pharma["substances"]
+                            and req_pharma["substances"] == cand_subs
+                        ):
+                            if req_pharma["alias_substances"]:
+                                retrieval_strategy = "PHARMA_CONTROLLED_ALIAS"
+                                retrieval_reason = (
+                                    f"Alias farmacêutico controlado ({', '.join(req_pharma['alias_tokens'])}) "
+                                    f"para {', '.join(sorted(cand_subs))}."
+                                )
+                                used_hypothesis_retrieval = True
+                            else:
+                                retrieval_strategy = "PHARMA_ACTIVE_INGREDIENT"
+                                retrieval_reason = f"Princípio(s) ativo(s) normalizado(s): {', '.join(sorted(cand_subs))}."
+                                if req_pharma["abbreviations"]:
+                                    used_hypothesis_retrieval = True
+                        elif req_pharma["hypotheses"] and (
+                            req_pharma["hypotheses"] & cand_subs
+                        ):
+                            retrieval_strategy = "PHARMA_ORTHOGRAPHIC_HYPOTHESIS"
+                            retrieval_reason = f"Hipótese ortográfica para {', '.join(sorted(req_pharma['hypotheses'] & cand_subs))}."
+                            used_hypothesis_retrieval = True
+
+            if not retrieval_strategy:
                 continue
 
             tech_matches, tech_conflicts = compare_technical_profiles(
-                req_ident.technical_profile, cand_profile
+                req_cmp_profile, cand_cmp_profile
             )
 
             same_brand: Optional[bool] = None
@@ -495,21 +675,30 @@ class OperationalMemoryService:
             )
 
             canonical_fingerprint_match = (
-                prod.identity_key == req_ident.identity_key
-                or (
-                    same_norm_desc
-                    and prod.normalized_brand == req_ident.normalized_brand
-                    and prod.technical_fingerprint == req_ident.comparison_fingerprint
-                    and prod.normalization_version == req_ident.normalization_version
+                not used_hypothesis_retrieval
+                and not tech_conflicts
+                and (
+                    prod.identity_key == req_ident.identity_key
+                    or (
+                        req_ident.normalized_description == prod.normalized_description
+                        and prod.normalized_brand == req_ident.normalized_brand
+                        and prod.technical_fingerprint == req_cmp_profile.fingerprint()
+                        and prod.normalization_version
+                        == req_ident.normalization_version
+                    )
                 )
             )
-            if canonical_fingerprint_match:
-                classification = MemoryMatchClassification.EXACT_FINGERPRINT
-            elif tech_conflicts:
+            if tech_conflicts:
                 classification = MemoryMatchClassification.TECHNICAL_CONFLICT
+            elif canonical_fingerprint_match:
+                classification = MemoryMatchClassification.EXACT_FINGERPRINT
             elif same_brand is False:
                 classification = MemoryMatchClassification.BRAND_CONFLICT
-            elif tech_matches or same_brand is True:
+            elif (
+                tech_matches
+                or same_brand is True
+                or retrieval_strategy == "PHARMA_ACTIVE_INGREDIENT"
+            ):
                 classification = MemoryMatchClassification.HYPOTHESIS_TEXTUAL_AND_TRAITS
             else:
                 classification = MemoryMatchClassification.HYPOTHESIS_DESCRIPTION_ONLY
@@ -520,7 +709,23 @@ class OperationalMemoryService:
                     if classification == MemoryMatchClassification.EXACT_FINGERPRINT
                     else 0.0
                 )
-                + (40.0 if same_norm_desc else token_jaccard * 35.0)
+                + (
+                    40.0
+                    if same_norm_desc
+                    else (
+                        28.0
+                        if retrieval_strategy == "PHARMA_ACTIVE_INGREDIENT"
+                        else (
+                            22.0
+                            if retrieval_strategy
+                            in {
+                                "PHARMA_CONTROLLED_ALIAS",
+                                "PHARMA_ORTHOGRAPHIC_HYPOTHESIS",
+                            }
+                            else token_jaccard * 35.0
+                        )
+                    )
+                )
                 + (
                     20.0
                     if same_brand is True
@@ -538,7 +743,10 @@ class OperationalMemoryService:
                     "is_hypothesis_only": classification
                     != MemoryMatchClassification.EXACT_FINGERPRINT,
                     "is_definitive_equivalence": False,
-                    "comparison_fingerprint": req_ident.comparison_fingerprint,
+                    "comparison_profile_version": OPERATIONAL_COMPARISON_PROFILE_VERSION,
+                    "comparison_fingerprint": cand_cmp_profile.fingerprint(),
+                    "retrieval_strategy": retrieval_strategy,
+                    "retrieval_reason": retrieval_reason,
                     "domain_compatible": domain_compatible,
                     "match_score": score,
                     "same_normalized_description": same_norm_desc,
@@ -547,6 +755,9 @@ class OperationalMemoryService:
                     "token_overlap_ratio": round(token_jaccard, 3),
                     "technical_matches": tech_matches,
                     "technical_conflicts": tech_conflicts,
+                    "req_cmp_profile": req_cmp_profile,
+                    "cand_cmp_profile": cand_cmp_profile,
+                    "used_hypothesis_retrieval": used_hypothesis_retrieval,
                 }
             )
 
@@ -1735,11 +1946,13 @@ class OperationalMemoryService:
                 "insufficient_or_incompatible_references": [],
             }
 
-        req_profile = extract_detailed_technical_profile(item.description)
-        req_dict = req_profile.to_dict()
+        is_med_item = item.item_domain == "MEDICATION" or (
+            not item.item_domain and conference.conference_domain == "MEDICATIONS"
+        )
         matches = self.find_matching_products(
             description=item.description,
             brand=item.offered_brand,
+            domain="DRUG" if is_med_item else None,
             include_inactive=False,
             limit=25,
         )
@@ -1777,38 +1990,43 @@ class OperationalMemoryService:
                 o.conference_item_id: o for o in observations if o.conference_item_id
             }
 
-            cand_profile_dict = json.loads(
-                self.repo.get_product_by_id(prod_id).technical_features_json or "{}"
+            req_cmp = match["req_cmp_profile"]
+            cand_cmp = match["cand_cmp_profile"]
+            missing_attrs = find_missing_critical_attributes(req_cmp, cand_cmp)
+            unrequested_attrs = find_unrequested_historical_attributes(
+                req_cmp, cand_cmp
             )
-            missing_attrs: list[str] = []
-            for key in ("materials", "concentrations", "dosage_forms", "specs"):
-                if req_dict.get(key) and not cand_profile_dict.get(key):
-                    missing_attrs.append(key)
-            for key in ("sterility", "latex", "powder"):
-                if req_dict.get(key) and not cand_profile_dict.get(key):
-                    missing_attrs.append(key)
-
-            missing_warning: Optional[str] = None
-            if missing_attrs:
-                missing_warning = (
-                    "Atributos técnicos do edital ausentes no produto armazenado "
-                    f"({', '.join(missing_attrs)}). Ausência de atributo técnico não equivale a compatibilidade comprovada."
-                )
 
             has_product_reg_conflict = len(product_regs_map.get(prod_id, set())) > 1
             tech_conflicts = list(match["technical_conflicts"])
             same_brand = match["same_brand"]
 
-            is_med_item = item.item_domain == "MEDICATION" or (
-                not item.item_domain and conference.conference_domain == "MEDICATIONS"
-            )
             if is_med_item:
-                pharma_conflicts = self._check_pharmaceutical_ref_conflicts(
-                    item.description, prod_data["original_description"]
+                pharma_conflicts, pharma_missing = (
+                    self._inspect_pharmaceutical_comparison(
+                        item.description, prod_data["original_description"]
+                    )
                 )
                 for pconf in pharma_conflicts:
                     if pconf not in tech_conflicts:
                         tech_conflicts.append(pconf)
+                for pmiss in pharma_missing:
+                    if pmiss not in missing_attrs:
+                        missing_attrs.append(pmiss)
+
+            if tech_conflicts:
+                compatibility_status = "INCOMPATIBLE"
+            elif missing_attrs:
+                compatibility_status = "INSUFFICIENT_INFO"
+            else:
+                compatibility_status = "COMPATIBLE"
+
+            missing_warning: Optional[str] = None
+            if missing_attrs:
+                missing_warning = (
+                    "Informação insuficiente no histórico para atributo crítico exigido pelo edital "
+                    f"({', '.join(missing_attrs)}). Confirmação operacional anterior não comprova este requisito."
+                )
 
             for assoc in assocs:
                 if (
@@ -1854,24 +2072,50 @@ class OperationalMemoryService:
                     source_conf_name = conf_ent.name if conf_ent is not None else None
 
                 reuse_block_reason: Optional[str] = None
+                eligibility_status = "BLOCKED"
                 if is_unresolved_div:
                     reuse_block_reason = "Divergência comercial não resolvida (UNRESOLVED) bloqueia reutilização direta neste item."
-                elif tech_conflicts:
+                elif compatibility_status == "INCOMPATIBLE":
                     reuse_block_reason = f"Incompatibilidade técnica detectada: {', '.join(tech_conflicts)}."
                 elif same_brand is False:
                     reuse_block_reason = "Marca diferente da informada no item atual."
+                elif compatibility_status == "INSUFFICIENT_INFO":
+                    reuse_block_reason = (
+                        "Informação insuficiente no histórico para atributo crítico exigido pelo edital "
+                        f"({', '.join(missing_attrs)}). Requer validação humana completa."
+                    )
+                elif not assoc.is_active or assoc.review_status in {
+                    OperationalReviewStatus.CORRECTED,
+                    OperationalReviewStatus.DEACTIVATED,
+                }:
+                    reuse_block_reason = "Associação histórica desativada ou corrigida."
                 elif assoc.review_status == OperationalReviewStatus.PENDING_REVALUATION:
                     reuse_block_reason = "Associação pendente de reavaliação após mudança nas bases oficiais."
                 elif has_product_reg_conflict:
                     reuse_block_reason = "Produto possui múltiplos registros conflitantes no histórico operacional."
+                elif cur_pres == OfficialPresenceStatus.ABSENT:
+                    reuse_block_reason = "Registro ausente das bases locais atuais da ANVISA; requer conferência direta no portal."
+                elif cur_pres == OfficialPresenceStatus.NOT_CHECKED:
+                    reuse_block_reason = "Presença sanitária na base local ainda não verificada; requer conferência direta no portal."
+                elif cur_pres == OfficialPresenceStatus.PRESENT_AMBIGUOUS:
+                    reuse_block_reason = "Número sanitário possui correspondência ambígua na base local; requer validação humana explícita."
+                elif match["retrieval_strategy"] == "PHARMA_ORTHOGRAPHIC_HYPOTHESIS":
+                    eligibility_status = "REQUIRES_HUMAN_REVIEW"
+                    reuse_block_reason = "Referência recuperada por hipótese ortográfica; exige confirmação humana explícita."
                 elif (
-                    missing_attrs
-                    and assoc.review_status
-                    != OperationalReviewStatus.OPERATIONAL_CONFIRMED
+                    assoc.review_status != OperationalReviewStatus.OPERATIONAL_CONFIRMED
                 ):
-                    reuse_block_reason = "Dados técnicos insuficientes no catálogo para reutilização direta sem revisão."
+                    eligibility_status = "REQUIRES_HUMAN_REVIEW"
+                    reuse_block_reason = "Referência histórica ainda não revisada operacionalmente; não elegível para recomendação direta."
+                else:
+                    eligibility_status = "ELIGIBLE_RECOMMENDED"
 
-                can_direct_reuse = reuse_block_reason is None
+                can_direct_reuse = eligibility_status == "ELIGIBLE_RECOMMENDED"
+                effective_classification = (
+                    MemoryMatchClassification.TECHNICAL_CONFLICT
+                    if compatibility_status == "INCOMPATIBLE"
+                    else match["classification"]
+                )
 
                 ref_entry = {
                     "association_id": assoc.id,
@@ -1883,9 +2127,14 @@ class OperationalMemoryService:
                     "sanitary_category": assoc.sanitary_category,
                     "origin": assoc.origin,
                     "review_status": assoc.review_status,
-                    "classification": match["classification"],
+                    "classification": effective_classification,
                     "match_score": match["match_score"],
                     "is_definitive_equivalence": False,
+                    "comparison_profile_version": match["comparison_profile_version"],
+                    "retrieval_strategy": match["retrieval_strategy"],
+                    "retrieval_reason": match["retrieval_reason"],
+                    "technical_compatibility_status": compatibility_status,
+                    "eligibility_status": eligibility_status,
                     "source_conference_id": assoc.conference_id,
                     "source_conference_name": source_conf_name,
                     "source_item_id": assoc.conference_item_id,
@@ -1921,6 +2170,8 @@ class OperationalMemoryService:
                     ),
                     "technical_matches": match["technical_matches"],
                     "technical_conflicts": tech_conflicts,
+                    "missing_critical_attributes": missing_attrs,
+                    "unrequested_historical_attributes": unrequested_attrs,
                     "missing_technical_attributes_warning": missing_warning,
                     "brand_compatible": same_brand,
                     "commercial_identity_compatible": match[
@@ -1932,23 +2183,23 @@ class OperationalMemoryService:
                 }
 
                 if (
-                    tech_conflicts
+                    compatibility_status in {"INCOMPATIBLE", "INSUFFICIENT_INFO"}
                     or same_brand is False
-                    or (
-                        missing_attrs
-                        and assoc.review_status
-                        != OperationalReviewStatus.OPERATIONAL_CONFIRMED
-                    )
                 ):
                     insufficient_or_incompatible_references.append(ref_entry)
                 elif assoc.review_status == OperationalReviewStatus.PENDING_REVALUATION:
                     pending_revaluation_references.append(ref_entry)
-                elif has_product_reg_conflict:
+                elif (
+                    has_product_reg_conflict
+                    or cur_pres == OfficialPresenceStatus.PRESENT_AMBIGUOUS
+                ):
                     conflicting_references.append(ref_entry)
                 elif cur_pres == OfficialPresenceStatus.ABSENT:
                     absent_from_official_references.append(ref_entry)
                 elif (
-                    assoc.review_status == OperationalReviewStatus.UNREVIEWED_REFERENCE
+                    assoc.review_status != OperationalReviewStatus.OPERATIONAL_CONFIRMED
+                    or cur_pres == OfficialPresenceStatus.NOT_CHECKED
+                    or match["retrieval_strategy"] == "PHARMA_ORTHOGRAPHIC_HYPOTHESIS"
                 ):
                     unreviewed_references.append(ref_entry)
                 else:
@@ -2010,33 +2261,30 @@ class OperationalMemoryService:
             "insufficient_or_incompatible_references": insufficient_or_incompatible_references,
         }
 
-    def _check_pharmaceutical_ref_conflicts(
+    def _inspect_pharmaceutical_comparison(
         self,
         left_desc: str,
         right_desc: str,
-    ) -> list[str]:
+    ) -> tuple[list[str], list[str]]:
         from src.core.models.pharmaceutical import ComparisonAttributeStatus
         from src.services.pharmaceutical_comparator_service import (
             PharmaceuticalComparatorService,
         )
-        from src.services.pharmaceutical_interpreter_service import (
-            PharmaceuticalInterpreterService,
-        )
-        from src.services.pharmaceutical_vocabulary_service import (
-            PharmaceuticalVocabularyService,
-        )
 
         try:
-            vocab = getattr(self, "_pharma_vocab_cache", None)
-            if vocab is None:
-                vocab = PharmaceuticalVocabularyService.from_session(self.session)
-                self._pharma_vocab_cache = vocab
-            interp = PharmaceuticalInterpreterService(vocab)
+            interp = self._get_pharma_interpreter()
+            if interp is None:
+                return [], []
+            left_exp, _ = expand_controlled_memory_abbreviations(left_desc or "")
+            right_exp, _ = expand_controlled_memory_abbreviations(right_desc or "")
+            left_clean = re.sub(r"([a-zA-Z])-(\d)", r"\1 \2", left_exp)
+            right_clean = re.sub(r"([a-zA-Z])-(\d)", r"\1 \2", right_exp)
+            left_prof = interp.interpret(left_clean)
+            right_prof = interp.interpret(right_clean)
             cmp_svc = PharmaceuticalComparatorService()
-            res = cmp_svc.compare(
-                interp.interpret(left_desc), interp.interpret(right_desc)
-            )
+            res = cmp_svc.compare(left_prof, right_prof)
             conflicts: list[str] = []
+            missing: list[str] = []
             for attr_name in (
                 "active_ingredients",
                 "concentration_and_dose",
@@ -2044,10 +2292,33 @@ class OperationalMemoryService:
                 "release_type",
             ):
                 attr = res.attributes.get(attr_name)
-                if attr and attr.status == ComparisonAttributeStatus.INCOMPATIBLE:
+                if not attr:
+                    continue
+                if attr.status == ComparisonAttributeStatus.INCOMPATIBLE:
                     conflicts.append(
                         f"Incompatibilidade farmacêutica ({attr_name}): {attr.reason}"
                     )
-            return conflicts
+                elif attr.status == ComparisonAttributeStatus.UNKNOWN:
+                    if (
+                        attr_name == "concentration_and_dose"
+                        and left_prof.concentrations
+                        and not right_prof.concentrations
+                    ):
+                        missing.append("concentrations")
+                    elif (
+                        attr_name == "pharmaceutical_form"
+                        and left_prof.pharmaceutical_form
+                        and not right_prof.pharmaceutical_form
+                    ):
+                        missing.append("dosage_forms")
+            return conflicts, missing
         except Exception:
-            return []
+            return [], []
+
+    def _check_pharmaceutical_ref_conflicts(
+        self,
+        left_desc: str,
+        right_desc: str,
+    ) -> list[str]:
+        conflicts, _ = self._inspect_pharmaceutical_comparison(left_desc, right_desc)
+        return conflicts

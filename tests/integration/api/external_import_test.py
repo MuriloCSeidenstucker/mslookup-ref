@@ -308,9 +308,11 @@ def test_external_import_preview_apply_idempotency_conflicts_and_export(
     assert after_by_num["200"]["selected_registration_number"] == "80698130001"
 
     # Zero artificial search events created
+    # pylint: disable=not-callable
     search_events_count = (
         db.execute(select(func.count(ConferenceSearchEventEntity.id))).scalar() or 0
     )
+    # pylint: enable=not-callable
     assert search_events_count == 0
 
     # Verify item 1 decision event traceability
@@ -424,9 +426,11 @@ def test_external_import_duplicate_items_and_rollback_on_failure(db: Session):
         )
     ).scalar_one()
     assert item1.decision_type == SanitaryDecisionType.PENDING.value
+    # pylint: disable=not-callable
     assert (
         db.execute(select(func.count(ConferenceDecisionEventEntity.id))).scalar() or 0
     ) == 0
+    # pylint: enable=not-callable
 
 
 def test_resume_batch_search_only_unsearched_preserves_decisions_and_exact_item_lookup(

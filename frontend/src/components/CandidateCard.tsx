@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { Check, ChevronDown, ChevronUp, Copy, ExternalLink } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, ExternalLink } from "lucide-react";
 import type { Candidate, PresentationMatchDetail } from "../api/types";
 import { formatCnpj, formatEvidenceLabel } from "../utils/sanitary";
+import { CopyRegistrationButton } from "./CopyRegistrationButton";
 import { DrugCandidateCard } from "./DrugCandidateCard";
 
 interface CandidateCardProps {
@@ -31,7 +32,6 @@ export function CandidateCard({
   onSaveWithFraming,
 }: CandidateCardProps) {
   const [expanded, setExpanded] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [decisionType, setDecisionType] = useState<
     "REGISTERED" | "NOTIFIED" | "NUMBER_PROVIDED"
   >(defaultDecisionType);
@@ -61,9 +61,7 @@ export function CandidateCard({
         isSelected={isSelected}
         selectedPresentationReg={selectedPresentationReg}
         saving={saving}
-        defaultDecisionType={
-          isSelected ? defaultDecisionType : "REGISTERED"
-        }
+        defaultDecisionType={isSelected ? defaultDecisionType : "REGISTERED"}
         onToggleSelect={(presentation) => onToggleSelect(candidate, presentation)}
         onSaveWithFraming={(framing, presentation) =>
           onSaveWithFraming(candidate, framing, presentation)
@@ -72,160 +70,188 @@ export function CandidateCard({
     );
   }
 
-  const primaryEntityLabel = candidate.holder_name
-    ? `Detentor: ${candidate.holder_name}`
-    : candidate.manufacturers[0]?.manufacturer_name
-      ? `Fabricante: ${candidate.manufacturers[0].manufacturer_name}`
-      : null;
-
-  async function handleCopyNumber() {
-    try {
-      await navigator.clipboard.writeText(candidate.registration_number);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // Clipboard API may be unavailable in restricted contexts
-    }
-  }
-
   const anvisaUrl = candidate.official_detail_url || candidate.official_portal_url;
+  const firstManufacturer = candidate.manufacturers[0];
+  const manufacturerText = firstManufacturer?.manufacturer_name
+    ? `${firstManufacturer.manufacturer_name}${
+        firstManufacturer.manufacturer_country
+          ? ` (${firstManufacturer.manufacturer_country})`
+          : ""
+      }${
+        candidate.manufacturers.length > 1
+          ? ` (+${candidate.manufacturers.length - 1})`
+          : ""
+      }`
+    : "Não informado";
 
   return (
     <article
       data-testid={`candidate-card-${candidate.registration_number}`}
-      className={`overflow-hidden rounded-xl border transition-all ${
+      className={`overflow-hidden rounded-lg border transition-colors ${
         isSelected
-          ? "border-primary bg-primary-fixed/20 shadow-xs ring-1 ring-primary/25"
-          : "border-outline-variant bg-surface-lowest shadow-xs hover:border-outline"
+          ? "border-primary bg-selected-surface ring-1 ring-primary/25"
+          : "border-outline-variant bg-surface-lowest hover:border-outline"
       }`}
     >
-      <div className="flex flex-wrap items-start justify-between gap-3 p-4 sm:p-5">
-        <div className="flex min-w-0 flex-1 items-start gap-3">
-          <button
-            type="button"
-            disabled={saving}
-            aria-pressed={isSelected}
-            aria-label={
-              isSelected
-                ? `Remover seleção do registro ${candidate.registration_number}`
-                : `Selecionar registro ${candidate.registration_number}`
-            }
-            data-testid={`candidate-select-circle-${candidate.registration_number}`}
-            onClick={() => onToggleSelect(candidate)}
-            className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 transition-colors disabled:opacity-50 ${
-              isSelected
-                ? "border-primary bg-primary text-white"
-                : "border-outline bg-surface-lowest text-transparent hover:border-primary"
-            }`}
-          >
-            <Check className="h-3 w-3" />
-          </button>
+      <div className="p-4 sm:px-5 sm:py-4">
+        <header className="flex flex-wrap items-start justify-between gap-3 border-b border-outline-variant/70 pb-3">
+          <div className="flex min-w-0 flex-1 items-start gap-3">
+            <button
+              type="button"
+              disabled={saving}
+              aria-pressed={isSelected}
+              aria-label={
+                isSelected
+                  ? `Remover seleção do registro ${candidate.registration_number}`
+                  : `Selecionar registro ${candidate.registration_number}`
+              }
+              data-testid={`candidate-select-circle-${candidate.registration_number}`}
+              onClick={() => onToggleSelect(candidate)}
+              className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 transition-colors disabled:opacity-50 ${
+                isSelected
+                  ? "border-primary bg-primary text-on-primary"
+                  : "border-outline bg-surface-lowest text-transparent hover:border-primary"
+              }`}
+            >
+              <Check className="h-3 w-3" />
+            </button>
 
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => onToggleSelect(candidate)}
-            aria-label={
-              isSelected
-                ? `Candidato selecionado: ${candidate.commercial_name}. Clique para remover seleção`
-                : `Selecionar ${candidate.commercial_name} (${candidate.registration_number})`
-            }
-            className="min-w-0 flex-1 space-y-1.5 text-left disabled:opacity-70"
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-[15px] leading-snug font-semibold text-on-surface">
-                {candidate.commercial_name}
-              </h3>
-              {isSelected && (
-                <span className="rounded bg-tertiary-fixed px-2 py-0.5 text-[11px] font-semibold text-tertiary">
-                  Selecionado
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => onToggleSelect(candidate)}
+                  aria-label={
+                    isSelected
+                      ? `Candidato selecionado: ${candidate.commercial_name}. Clique para remover seleção`
+                      : `Selecionar ${candidate.commercial_name} (${candidate.registration_number})`
+                  }
+                  className="text-left disabled:opacity-70"
+                >
+                  <h3 className="text-[16px] leading-snug font-semibold text-on-surface break-words">
+                    {candidate.commercial_name}
+                  </h3>
+                </button>
+
+                <span className="rounded border border-outline-variant/80 bg-surface-low px-2 py-0.5 text-[13px] text-on-surface-variant">
+                  Reg. Anvisa:{" "}
+                  <strong className="font-mono-tabular font-semibold text-primary">
+                    {candidate.registration_number}
+                  </strong>
                 </span>
-              )}
+
+                <CopyRegistrationButton value={candidate.registration_number} />
+
+                <span className="rounded bg-primary-soft px-2 py-0.5 text-[11px] font-semibold text-on-primary-soft">
+                  Classe {candidate.risk_class}
+                </span>
+                <span className="rounded bg-surface-low px-2 py-0.5 text-[11px] font-semibold text-on-surface-variant">
+                  Situação: {candidate.validity_raw}
+                </span>
+                {isSelected && (
+                  <span className="rounded bg-success-container px-2 py-0.5 text-[11px] font-semibold text-on-success-container">
+                    Selecionado
+                  </span>
+                )}
+              </div>
             </div>
+          </div>
 
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-on-surface-variant">
-              <span>
-                Reg. Anvisa:{" "}
-                <strong className="font-mono-tabular font-semibold text-on-surface">
-                  {candidate.registration_number}
-                </strong>
-              </span>
-              {primaryEntityLabel && (
-                <>
-                  <span className="text-outline-variant">•</span>
-                  <span className="break-words">{primaryEntityLabel}</span>
-                </>
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            <a
+              href={anvisaUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Abrir consulta no portal da Anvisa (nova aba)"
+              className="inline-flex items-center gap-1 rounded border border-outline-variant bg-surface-lowest px-2.5 py-1.5 text-[12px] font-semibold text-on-surface transition-colors hover:bg-surface-low hover:text-primary"
+            >
+              <span>Consultar na Anvisa</span>
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+
+            <button
+              type="button"
+              aria-expanded={expanded}
+              aria-label={
+                expanded
+                  ? `Recolher detalhes de ${candidate.commercial_name}`
+                  : `Expandir detalhes de ${candidate.commercial_name}`
+              }
+              onClick={() => setExpanded((prev) => !prev)}
+              className="inline-flex items-center gap-1 rounded border border-outline-variant bg-surface-lowest px-2.5 py-1.5 text-[12px] font-semibold text-on-surface-variant transition-colors hover:bg-surface-low hover:text-on-surface"
+            >
+              <span>{expanded ? "Ocultar detalhes" : "Ver detalhes"}</span>
+              {expanded ? (
+                <ChevronUp className="h-4 w-4" />
+              ) : (
+                <ChevronDown className="h-4 w-4" />
               )}
-            </div>
-          </button>
-        </div>
+            </button>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-          <a
-            href={anvisaUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            title="Abrir consulta no portal da Anvisa (nova aba)"
-            className="inline-flex items-center gap-1 rounded-lg border border-outline-variant/60 bg-surface-lowest px-2.5 py-1.5 text-[12px] font-medium text-secondary transition-colors hover:bg-surface-low hover:text-primary"
-          >
-            <span>Consultar na Anvisa</span>
-            <ExternalLink className="h-3.5 w-3.5" />
-          </a>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => onToggleSelect(candidate)}
+              title="Grava este registro no item para exportação da planilha"
+              className={`inline-flex items-center gap-1 rounded px-3 py-1.5 text-[12px] font-semibold transition-colors disabled:opacity-50 ${
+                isSelected
+                  ? "bg-primary text-on-primary"
+                  : "border border-primary bg-surface-lowest text-primary hover:bg-primary hover:text-on-primary"
+              }`}
+            >
+              <Check className="h-3.5 w-3.5" />
+              <span>{isSelected ? "Selecionado" : "Selecionar registro"}</span>
+            </button>
+          </div>
+        </header>
 
-          <button
-            type="button"
-            onClick={handleCopyNumber}
-            aria-label={`Copiar número ${candidate.registration_number}`}
-            className="inline-flex items-center gap-1 rounded-lg border border-outline-variant/60 bg-surface-lowest px-2.5 py-1.5 text-[12px] font-medium text-on-surface-variant transition-colors hover:bg-surface-low hover:text-on-surface"
-          >
-            {copied ? (
-              <Check className="h-3.5 w-3.5 text-tertiary" />
-            ) : (
-              <Copy className="h-3.5 w-3.5" />
-            )}
-            <span>{copied ? "Copiado" : "Copiar registro"}</span>
-          </button>
-
-          <button
-            type="button"
-            aria-expanded={expanded}
-            aria-label={
-              expanded
-                ? `Recolher detalhes de ${candidate.commercial_name}`
-                : `Expandir detalhes de ${candidate.commercial_name}`
-            }
-            onClick={() => setExpanded((prev) => !prev)}
-            className="inline-flex items-center gap-1 rounded-lg border border-outline-variant/60 px-2.5 py-1.5 text-[12px] font-medium text-on-surface-variant transition-colors hover:bg-surface-low hover:text-on-surface"
-          >
-            <span>{expanded ? "Ocultar detalhes" : "Ver detalhes"}</span>
-            {expanded ? (
-              <ChevronUp className="h-4 w-4" />
-            ) : (
-              <ChevronDown className="h-4 w-4" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => onToggleSelect(candidate)}
-            title="Grava este registro no item para exportação da planilha"
-            className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-[12px] font-semibold transition-colors disabled:opacity-50 ${
-              isSelected
-                ? "bg-primary text-white"
-                : "border border-primary bg-surface-lowest text-primary hover:bg-primary hover:text-white"
-            }`}
-          >
-            <Check className="h-3.5 w-3.5" />
-            <span>{isSelected ? "Selecionado" : "Selecionar registro"}</span>
-          </button>
+        <div className="grid grid-cols-1 gap-3 pt-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="min-w-0">
+            <span className="block text-[11px] font-semibold text-on-surface-variant">
+              Detentor
+            </span>
+            <p className="mt-0.5 text-[13px] font-medium text-on-surface break-words">
+              {candidate.holder_name || "Não informado"}
+            </p>
+          </div>
+          <div className="min-w-0">
+            <span className="block text-[11px] font-semibold text-on-surface-variant">
+              Nome técnico
+            </span>
+            <p className="mt-0.5 text-[13px] text-on-surface break-words">
+              {candidate.technical_name}
+            </p>
+          </div>
+          <div className="min-w-0">
+            <span className="block text-[11px] font-semibold text-on-surface-variant">
+              Fabricante
+            </span>
+            <p className="mt-0.5 text-[13px] text-on-surface break-words">
+              {manufacturerText}
+            </p>
+          </div>
+          <div className="min-w-0">
+            <span className="block text-[11px] font-semibold text-on-surface-variant">
+              Validade e modelos
+            </span>
+            <p className="mt-0.5 text-[13px] text-on-surface break-words">
+              {candidate.validity_raw}
+              {candidate.validity_date ? ` (${candidate.validity_date})` : ""}
+              {candidate.models.length > 0
+                ? ` · ${candidate.models.length} ${
+                    candidate.models.length === 1 ? "modelo" : "modelos"
+                  }`
+                : ""}
+            </p>
+          </div>
         </div>
       </div>
 
       {expanded && (
-        <div className="space-y-4 border-t border-outline-variant bg-surface-low px-5 py-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="rounded-lg border border-outline-variant/60 bg-surface-lowest p-3">
+        <div className="space-y-4 border-t border-outline-variant bg-complementary-surface px-5 py-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-md border border-outline-variant/80 bg-surface-lowest p-3">
               <span className="block text-[11px] font-semibold tracking-wider text-outline uppercase">
                 Nome técnico
               </span>
@@ -234,7 +260,7 @@ export function CandidateCard({
               </span>
             </div>
 
-            <div className="rounded-lg border border-outline-variant/60 bg-surface-lowest p-3">
+            <div className="rounded-md border border-outline-variant/80 bg-surface-lowest p-3">
               <span className="block text-[11px] font-semibold tracking-wider text-outline uppercase">
                 Classe de risco e validade
               </span>
@@ -244,7 +270,7 @@ export function CandidateCard({
               </span>
             </div>
 
-            <div className="rounded-lg border border-outline-variant/60 bg-surface-lowest p-3">
+            <div className="rounded-md border border-outline-variant/80 bg-surface-lowest p-3">
               <span className="block text-[11px] font-semibold tracking-wider text-outline uppercase">
                 Detentor e CNPJ
               </span>
@@ -256,7 +282,7 @@ export function CandidateCard({
               </span>
             </div>
 
-            <div className="rounded-lg border border-outline-variant/60 bg-surface-lowest p-3">
+            <div className="rounded-md border border-outline-variant/80 bg-surface-lowest p-3">
               <span className="block text-[11px] font-semibold tracking-wider text-outline uppercase">
                 Origem e atualização da base
               </span>
@@ -270,7 +296,7 @@ export function CandidateCard({
           </div>
 
           {candidate.manufacturers.length > 0 && (
-            <div className="rounded-lg border border-outline-variant/60 bg-surface-lowest p-3">
+            <div className="rounded-md border border-outline-variant/80 bg-surface-lowest p-3">
               <span className="block text-[11px] font-semibold tracking-wider text-outline uppercase">
                 Fabricantes e países
               </span>
@@ -286,7 +312,7 @@ export function CandidateCard({
           )}
 
           {candidate.models.length > 0 && (
-            <div className="rounded-lg border border-outline-variant/60 bg-surface-lowest p-3">
+            <div className="rounded-md border border-outline-variant/80 bg-surface-lowest p-3">
               <span className="block text-[11px] font-semibold tracking-wider text-outline uppercase">
                 Modelos cadastrados
               </span>
@@ -335,31 +361,24 @@ export function CandidateCard({
                 href={anvisaUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant bg-surface-lowest px-3 py-1.5 text-[13px] font-medium text-secondary transition-colors hover:bg-surface-container hover:text-primary"
+                className="inline-flex items-center gap-1.5 rounded border border-outline-variant bg-surface-lowest px-3 py-1.5 text-[13px] font-medium text-secondary transition-colors hover:bg-surface-container hover:text-primary"
               >
                 <span>Consultar na Anvisa</span>
                 <ExternalLink className="h-3.5 w-3.5" />
               </a>
 
-              <button
-                type="button"
-                onClick={handleCopyNumber}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant bg-surface-lowest px-3 py-1.5 text-[13px] font-medium text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface"
-              >
-                {copied ? (
-                  <Check className="h-3.5 w-3.5 text-tertiary" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5" />
-                )}
-                <span>{copied ? "Número copiado" : "Copiar número"}</span>
-              </button>
+              <CopyRegistrationButton
+                value={candidate.registration_number}
+                label="Copiar número"
+                ariaLabel={`Copiar número expandido ${candidate.registration_number}`}
+              />
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
               <div
                 role="group"
                 aria-label="Tipo de regularização"
-                className="inline-flex rounded-lg border border-outline-variant bg-surface-lowest p-0.5"
+                className="inline-flex rounded border border-outline-variant bg-surface-lowest p-0.5"
               >
                 {(
                   [
@@ -373,9 +392,9 @@ export function CandidateCard({
                     type="button"
                     disabled={saving}
                     onClick={() => setDecisionType(opt.value)}
-                    className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                    className={`rounded-sm px-2.5 py-1 text-[12px] font-medium transition-colors ${
                       decisionType === opt.value
-                        ? "bg-primary text-white"
+                        ? "bg-primary text-on-primary"
                         : "text-on-surface-variant hover:text-on-surface"
                     }`}
                   >
@@ -388,7 +407,7 @@ export function CandidateCard({
                 type="button"
                 disabled={saving}
                 onClick={() => onSaveWithFraming(candidate, decisionType)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-1.5 text-[13px] font-semibold text-white transition-colors hover:bg-primary-container disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded bg-primary px-4 py-1.5 text-[13px] font-semibold text-on-primary transition-colors hover:bg-primary-container disabled:opacity-50"
               >
                 <Check className="h-4 w-4" />
                 <span>

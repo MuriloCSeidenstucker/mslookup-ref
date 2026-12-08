@@ -40,6 +40,7 @@ export interface ConferenceSummaryCounts {
   unquoted_items?: number;
   official_verified: number;
   base_change_alerts: number;
+  selected_for_search_count?: number;
   selected_awaiting_search?: number;
   selected_search_error?: number;
   by_search_status: Record<string, number>;
@@ -53,6 +54,9 @@ export interface Conference {
   name: string;
   source_filename: string;
   source_system: string;
+  source_sheet_name?: string | null;
+  header_row_number?: number | null;
+  import_warnings?: Array<Record<string, unknown>>;
   conference_domain?: ConferenceDomain | string | null;
   status: ConferenceStatus | string;
   total_items: number;
@@ -199,6 +203,8 @@ export interface Candidate {
 export interface CandidateListResponse {
   item_id: string;
   total_found: number;
+  evaluated_count?: number | null;
+  retrieved_count?: number | null;
   stored_candidates: number;
   page: number;
   page_size: number;
@@ -210,7 +216,11 @@ export interface ConferenceItem {
   id: string;
   conference_id: string;
   row_order: number;
+  source_sheet_name?: string | null;
+  source_row_number?: number | null;
   item_number: string;
+  item_number_generated?: boolean;
+  has_duplicate_item_number?: boolean;
   description: string;
   unit: string | null;
   quantity: string | null;
@@ -270,6 +280,150 @@ export interface ConferenceItemListResponse {
   page_size: number;
   count: number;
   items: ConferenceItem[];
+}
+
+export type ProposalFieldKey =
+  | "description"
+  | "item_number"
+  | "brand"
+  | "manufacturer"
+  | "quantity"
+  | "unit"
+  | "price"
+  | "model"
+  | "commercial_code";
+
+export type SearchSelectionMode = "ALL_ITEMS" | "QUOTED_ONLY" | "MANUAL";
+export type NumberConvention = "AUTO" | "BR" | "US";
+
+export interface ProposalImportOptions {
+  conference_domain?: ConferenceDomain;
+  sheet_name?: string | null;
+  header_row?: number | null;
+  column_mapping?: Partial<Record<ProposalFieldKey, number | null>> | null;
+  search_selection_mode?: SearchSelectionMode | null;
+  selected_rows?: number[] | null;
+  generate_missing_item_numbers?: boolean | null;
+  included_doubtful_rows?: number[] | null;
+  number_convention?: NumberConvention;
+  expected_file_sha256?: string | null;
+  preview_token?: string | null;
+}
+
+export interface ProposalSheetCandidate {
+  name: string;
+  index: number;
+  is_active: boolean;
+  row_count: number;
+  col_count: number;
+  detected_header_row: number | null;
+  score: number;
+  is_recommended: boolean;
+  source_system_hint: string;
+  reason: string;
+}
+
+export interface ProposalDetectedColumn {
+  col_index: number;
+  column_letter: string;
+  raw_header: string;
+  normalized_header: string;
+  mapped_field: ProposalFieldKey | null;
+  confidence: string;
+  ambiguous_candidates: string[];
+}
+
+export interface ProposalPreviewItem {
+  row_order: number;
+  excel_row: number;
+  source_sheet_name: string;
+  item_number: string;
+  item_number_generated: boolean;
+  is_duplicate_item_number: boolean;
+  description: string;
+  unit: string | null;
+  quantity: string | null;
+  offered_brand: string | null;
+  unit_price: string | null;
+  extra_manufacturer: string | null;
+  extra_model: string | null;
+  extra_commercial_code: string | null;
+  is_quoted: boolean;
+  selected_for_search: boolean;
+  has_incomplete_data: boolean;
+  warnings: string[];
+}
+
+export interface ProposalIgnoredRow {
+  excel_row: number;
+  reason_code: string;
+  reason: string;
+  raw_preview: string;
+}
+
+export interface ProposalDoubtfulRow {
+  excel_row: number;
+  reason: string;
+  raw_preview: string;
+  description_candidate: string | null;
+  included: boolean;
+}
+
+export interface ProposalImportIssue {
+  code: string;
+  severity: "blocking" | "warning" | "info" | string;
+  message: string;
+  excel_row?: number | null;
+  field?: string | null;
+  details?: Record<string, unknown> | null;
+}
+
+export interface ProposalDuplicateItemNumber {
+  item_number: string;
+  excel_rows: number[];
+  count: number;
+}
+
+export interface ProposalImportPreviewResponse {
+  file_sha256: string;
+  preview_token: string;
+  filename: string;
+  source_system: string;
+  can_confirm: boolean;
+  requires_manual_intervention: boolean;
+  effective_config: {
+    sheet_name: string;
+    header_row: number;
+    column_mapping: Record<ProposalFieldKey, number | null>;
+    search_selection_mode: SearchSelectionMode;
+    selected_rows: number[];
+    generate_missing_item_numbers: boolean;
+    included_doubtful_rows: number[];
+    number_convention: NumberConvention;
+    conference_domain: string;
+  };
+  sheets: ProposalSheetCandidate[];
+  header_candidates: number[];
+  columns: ProposalDetectedColumn[];
+  summary: {
+    total_items: number;
+    selected_for_search_items: number;
+    quoted_items: number;
+    unquoted_items: number;
+    incomplete_items: number;
+    ignored_rows_count: number;
+    doubtful_rows_count: number;
+    generated_item_numbers_count: number;
+    missing_item_numbers_count: number;
+    duplicate_item_numbers_count: number;
+    ambiguous_numbers_count: number;
+  };
+  sample_items: ProposalPreviewItem[];
+  items: ProposalPreviewItem[];
+  ignored_rows: ProposalIgnoredRow[];
+  doubtful_rows: ProposalDoubtfulRow[];
+  ambiguities: ProposalImportIssue[];
+  duplicate_item_numbers: ProposalDuplicateItemNumber[];
 }
 
 export interface ItemDecisionRequest {
@@ -939,6 +1093,11 @@ export interface ConferenceItemOperationalReference {
   classification: string;
   match_score: number;
   is_definitive_equivalence: boolean;
+  comparison_profile_version?: string;
+  retrieval_strategy?: string;
+  retrieval_reason?: string | null;
+  technical_compatibility_status?: string;
+  eligibility_status?: string;
   source_conference_id: string | null;
   source_conference_name: string | null;
   source_item_id: string | null;
@@ -960,6 +1119,8 @@ export interface ConferenceItemOperationalReference {
   confirmed_at: string | null;
   technical_matches: string[];
   technical_conflicts: string[];
+  missing_critical_attributes?: string[];
+  unrequested_historical_attributes?: string[];
   missing_technical_attributes_warning: string | null;
   brand_compatible: boolean | null;
   commercial_identity_compatible: boolean;

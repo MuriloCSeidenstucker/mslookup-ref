@@ -70,3 +70,24 @@ No início de uma sessão ou antes de modificar o projeto, leia nesta ordem:
 5. Checkpoints, validações e transições de fase atualizam [`docs/current/04-ACTIVE_STATE.md`](docs/current/04-ACTIVE_STATE.md).
 6. Propostas futuras nunca devem ser redigidas como comportamento implementado.
 7. Divergências entre documentação, testes e código devem ser reportadas objetivamente.
+
+---
+
+## 7. Governança de Qualidade e Hooks de Commit
+
+- **Verificações bloqueantes (`pre-commit` em [`.pre-commit-config.yaml`](.pre-commit-config.yaml)):**
+  - Consistência e exportação de dependências via `poetry-check`, `poetry-lock`, `poetry-install`, `poetry-export` e `add-requirements` quando [`pyproject.toml`](pyproject.toml) ou `poetry.lock` forem alterados;
+  - Formatação e ordenação de imports (`task lint`: `black --check --diff` e `isort --check --diff`) sobre o código Python versionado;
+  - Erros efetivos de código Python (`pylint -rn -sn --errors-only --rcfile=.pylintrc`);
+  - Execução da suíte automatizada (`task test`: `pytest -s -x --cov=src -vv`).
+  - É proibido contornar falhas de hook com `git commit --no-verify`.
+- **Verificações consultivas:**
+  - O diagnóstico completo do Pylint (`poetry run task lint_full`, executando `pylint -rn -sn --rcfile=.pylintrc --load-plugins=pylint.extensions.docparams src tests`) avalia complexidade ciclomática, tamanho de módulos/métodos e convenções de docstrings sem bloquear commits quando não há erros (`E*`/`F*`).
+- **Escopo dos arquivos analisados:**
+  - Hooks e tarefas de qualidade (`task lint`, `pylint`, `pytest`) cobrem apenas código versionado do projeto (`src/`, `tests/`, `frontend/e2e/e2e_backend.py` e `run.py`), excluindo `raw_data/`, `backups/`, `frontend/e2e/.tmp/`, `frontend/node_modules/`, ambientes virtuais (`.venv/`, `venv/`) e `htmlcov/` ([`pyproject.toml`](pyproject.toml)). Scripts experimentais em `raw_data/` não devem ser modificados pelos hooks.
+- **Atualização controlada dos hooks:**
+  - `pre-commit-update` utiliza `stages: [manual]` e não roda automaticamente no `git commit`. Quando autorizada, a atualização deve ser acionada explicitamente com `poetry run pre-commit run pre-commit-update --hook-stage manual`, seguida de revisão de `git diff .pre-commit-config.yaml`.
+- **Tratamento de falsos positivos:**
+  - Não realizar supressão global de regras em `.pylintrc`. Falsos positivos comprovados, como `E1102 (not-callable)` em chamadas dinâmicas `sqlalchemy.sql.func.count(...)` (`_FunctionGenerator`), devem receber supressão estrita e delimitada (`# pylint: disable=not-callable` / `# pylint: enable=not-callable`) apenas no bloco específico, preservando `E1102` ativo no restante do repositório.
+- **Dívidas técnicas estruturais conhecidas:**
+  - Avisos de complexidade, tamanho de módulos/funções e duplicidade (`C0302`, `R0904`, `R0911`, `R0912`, `R0914`, `R0915`, `R0917`, `C0415`, `R0801`) em serviços consolidados (`conference_service.py`, `excel_import_analyzer.py`, `operational_memory_service.py`, `pharmaceutical_search_service.py`, `pharmaceutical_interpreter_service.py`, `create_tables.py`, `e2e_backend.py` e suítes extensas) permanecem registrados como passivo consultivo em [`docs/current/04-ACTIVE_STATE.md`](docs/current/04-ACTIVE_STATE.md), para endereçamento apenas em refatoração explicitamente autorizada.

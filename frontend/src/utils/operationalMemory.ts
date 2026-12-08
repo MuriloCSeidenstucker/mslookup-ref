@@ -14,10 +14,33 @@ export const ASSOCIATION_ORIGIN_LABELS: Record<string, string> = {
 
 export const REVIEW_STATUS_LABELS: Record<string, string> = {
   UNREVIEWED_REFERENCE: "Referência não revisada",
-  OPERATIONAL_CONFIRMED: "Confirmada operacionalmente",
-  PENDING_REVALUATION: "Pendente de reavaliação",
+  OPERATIONAL_CONFIRMED: "Referência histórica revisada",
+  PENDING_REVALUATION: "Necessita reavaliação",
   CORRECTED: "Corrigida",
   DEACTIVATED: "Desativada",
+};
+
+export const COMPATIBILITY_STATUS_LABELS: Record<string, string> = {
+  COMPATIBLE: "Compatível pelos dados disponíveis",
+  INCOMPATIBLE: "Divergência técnica",
+  INSUFFICIENT_INFO: "Informação insuficiente",
+  NOT_APPLICABLE: "Não aplicável",
+};
+
+export const MISSING_CRITICAL_ATTR_LABELS: Record<string, string> = {
+  materials: "Material",
+  dosage_forms: "Forma farmacêutica",
+  nominal_sizes: "Tamanho nominal",
+  concentrations: "Concentração",
+  volume_or_dose: "Volume ou dose",
+  sterility: "Esterilidade",
+  latex: "Presença/ausência de látex",
+  powder: "Presença/ausência de pó",
+  surgical_scope: "Uso cirúrgico",
+  patient_group: "Faixa etária",
+  reusability: "Reuso/descarte",
+  needle: "Agulha",
+  connector: "Conector",
 };
 
 export const OFFICIAL_PRESENCE_LABELS: Record<string, string> = {
@@ -242,4 +265,68 @@ export function buildTechnicalCharacteristics(
           : "Não identificados na descrição",
     },
   ];
+}
+
+export const MEMORY_CLASSIFICATION_LABELS: Record<string, string> = {
+  EXACT_FINGERPRINT: "Descrição normalizada, marca e perfil técnico equivalentes",
+  HYPOTHESIS_TEXTUAL_AND_TRAITS:
+    "Sobreposição textual relevante com atributos técnicos ou marca compatíveis",
+  HYPOTHESIS_DESCRIPTION_ONLY:
+    "Sobreposição textual parcial na descrição (hipótese histórica)",
+  TECHNICAL_CONFLICT: "Semelhança textual na descrição, porém com conflito técnico",
+  BRAND_CONFLICT: "Semelhança textual na descrição, porém com marca divergente",
+};
+
+const TRAIT_CATEGORY_LABELS: Record<string, string> = {
+  sterility: "Esterilidade",
+  latex: "Látex",
+  powder: "Pó / talco",
+  surgical_scope: "Uso cirúrgico",
+  patient_group: "Faixa etária",
+  reusability: "Reuso",
+  material: "Material",
+  concentration: "Concentração",
+  dosage_form: "Forma farmacêutica",
+  nominal_size: "Tamanho nominal",
+  needle: "Agulha",
+  connector: "Conector",
+};
+
+export function formatOperationalTraitNote(raw: string): string {
+  const colonIdx = raw.indexOf(":");
+  if (colonIdx <= 0) return raw;
+  const key = raw.slice(0, colonIdx).trim();
+  const val = raw.slice(colonIdx + 1).trim();
+
+  if (key.startsWith("spec[") && key.endsWith("]")) {
+    const unit = key.slice(5, -1);
+    const unitLabel =
+      unit === "_dim"
+        ? "dimensões"
+        : unit === "mass_mg"
+          ? "massa equivalente"
+          : unit === "volume_ml"
+            ? "volume equivalente"
+            : unit;
+    return `Medida (${unitLabel}): ${val.replace(/!=/g, " ≠ ")}`;
+  }
+
+  const label = TRAIT_CATEGORY_LABELS[key] || key;
+  const translateToken = (tok: string): string =>
+    tok
+      .split(",")
+      .map(
+        (part) =>
+          MATERIAL_LABELS[part] ||
+          DOSAGE_FORM_LABELS[part] ||
+          TRAIT_VALUE_LABELS[part] ||
+          part,
+      )
+      .join(", ");
+
+  if (val.includes("!=")) {
+    const [left, right] = val.split("!=", 2);
+    return `${label}: solicitado ${translateToken(left)} ≠ histórico ${translateToken(right)}`;
+  }
+  return `${label}: ${translateToken(val)}`;
 }

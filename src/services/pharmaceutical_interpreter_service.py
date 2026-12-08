@@ -228,7 +228,7 @@ _ADDITIONAL_CHAR_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 _ACCESSORY_SPLIT_RE = re.compile(
-    r"\+\s*(?:(\d+\s+)?(?:dil\b|ser\s*dos|seringa\b|ser\b|bomb\b|adapt\b|espac\b|dispositivo\b|aplicador\b).*?)(?=\s+x\s+\d+\s*(?:doses|jatos|acion)|$)",
+    r"\+\s*(?:(\d+\s+)?(?:dil\b|ser\s*dos|seringa\b|ser\b|bomb\b|adapt\b|espac\b|dispositivo\b|aplicador\b|haste\b|agulha(?:s)?\b|caneta(?:s)?\b|lanceta(?:s)?\b|equipo(?:s)?\b|sist(?:ema)?\s*aplic(?:ador)?\b).*?)(?=\s+x\s+\d+\s*(?:doses|jatos|acion)|$)",
     re.IGNORECASE,
 )
 

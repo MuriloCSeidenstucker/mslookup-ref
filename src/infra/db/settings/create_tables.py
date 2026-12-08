@@ -212,6 +212,9 @@ def ensure_conference_history_schema(engine) -> None:
                 ("selected_presentation_registration_number", "VARCHAR"),
                 ("selected_presentation_id", "VARCHAR"),
                 ("selected_presentation_description", "TEXT"),
+                ("source_sheet_name", "VARCHAR"),
+                ("source_row_number", "INTEGER"),
+                ("item_number_generated", "BOOLEAN NOT NULL DEFAULT 0"),
             ):
                 if col_name not in cols:
                     conn.execute(
@@ -223,10 +226,19 @@ def ensure_conference_history_schema(engine) -> None:
             row[1]
             for row in conn.execute(text("PRAGMA table_info(conferences)")).fetchall()
         }
-        if conf_cols and "conference_domain" not in conf_cols:
-            conn.execute(
-                text("ALTER TABLE conferences ADD COLUMN conference_domain VARCHAR")
-            )
+        if conf_cols:
+            for col_name, col_type in (
+                ("conference_domain", "VARCHAR"),
+                ("source_sheet_name", "VARCHAR"),
+                ("header_row_number", "INTEGER"),
+                ("import_warnings_json", "TEXT"),
+            ):
+                if col_name not in conf_cols:
+                    conn.execute(
+                        text(
+                            f"ALTER TABLE conferences ADD COLUMN {col_name} {col_type}"
+                        )
+                    )
         cand_cols = {
             row[1]
             for row in conn.execute(
