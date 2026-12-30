@@ -534,13 +534,39 @@ class ConferenceService:
         item_ids: list[str],
         selected_for_search: bool,
     ) -> dict:
-        self.__require_conference(conference_id)
+        conference = self.__require_conference(conference_id)
+        now = datetime.now(timezone.utc)
         updated = 0
         for item_id in item_ids:
             item = self.__repo.get_item(conference_id, item_id)
-            if item:
-                item.selected_for_search = selected_for_search
-                updated += 1
+            if not item:
+                continue
+            previous_value = bool(item.selected_for_search)
+            item.selected_for_search = selected_for_search
+            item.updated_at = now
+            if previous_value != selected_for_search:
+                self._snapshot_existing_decision_if_needed(
+                    item=item,
+                    conference_base_updated_at=conference.last_base_updated_at,
+                    fallback_now=now,
+                )
+                chosen_candidate = (
+                    self.__repo.get_candidate(item.id, item.selected_candidate_id)
+                    if item.selected_candidate_id
+                    else None
+                )
+                self._record_decision_event(
+                    item=item,
+                    action_type=DecisionEventAction.UPDATE_SEARCH_SELECTION.value,
+                    chosen_candidate=chosen_candidate,
+                    conference_base_updated_at=conference.last_base_updated_at,
+                    now=now,
+                    external_metadata={
+                        "previous_selected_for_search": previous_value,
+                        "new_selected_for_search": selected_for_search,
+                    },
+                )
+            updated += 1
         self.__session.commit()
         return {"updated": updated, "selected_for_search": selected_for_search}
 
@@ -661,6 +687,12 @@ class ConferenceService:
             raise InvalidDecisionError(
                 f"Tipo de enquadramento inválido: {payload.decision_type}."
             ) from exc
+
+        if dtype != SanitaryDecisionType.PENDING and not item.selected_for_search:
+            raise InvalidDecisionError(
+                f"O item {item.item_number} está fora do escopo de análise desta conferência. "
+                "Inclua-o explicitamente no escopo antes de registrar uma decisão sanitária."
+            )
 
         now = datetime.now(timezone.utc)
         self._snapshot_existing_decision_if_needed(
@@ -902,8 +934,11 @@ class ConferenceService:
         items = self.__repo.get_all_items(conference_id)
         pending_numbers = self._validate_completion(items)
         if pending_numbers:
+            pending_set = set(pending_numbers)
+            all_quoted = all(i.is_quoted for i in items if i.item_number in pending_set)
+            label = "cotados " if all_quoted else "no escopo "
             raise ConferenceFinalizationError(
-                f"Existem {len(pending_numbers)} itens cotados pendentes de decisão válida."
+                f"Existem {len(pending_numbers)} itens {label}pendentes de decisão válida."
             )
         conference.status = ConferenceStatus.COMPLETED.value
         self.__session.commit()
@@ -935,7 +970,7 @@ class ConferenceService:
     def _validate_completion(items: list[ConferenceItemEntity]) -> list[str]:
         pending: list[str] = []
         for item in items:
-            if not item.is_quoted:
+            if not item.selected_for_search:
                 continue
             if item.decision_type == SanitaryDecisionType.PENDING.value:
                 pending.append(item.item_number)

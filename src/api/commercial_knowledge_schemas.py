@@ -414,3 +414,59 @@ class ContextualCreateResponseSchema(BaseModel):
     term: str
     is_shared: bool = False
     shared_identities: list[IdentityBriefSchema] = Field(default_factory=list)
+
+
+class CommercialLinkEvidenceItemSchema(BaseModel):
+    link_kind: str
+    label: str
+    detail_kind: Optional[str] = None
+    source: str
+    source_reference: Optional[str] = None
+    evidence: Optional[str] = None
+    verification_status: str
+    is_shared: bool = False
+    shared_count: int = 1
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class ConsolidatedCommercialRelationshipSchema(BaseModel):
+    relationship_type: str
+    relationship_type_detail: Optional[str] = None
+    verification_status: str
+    validity_status: str
+    evidence_scope: str
+    scope_detail: Optional[str] = None
+    temporal_reference: Optional[str] = None
+    event_date: Optional[str] = None
+    valid_from: Optional[str] = None
+    valid_until: Optional[str] = None
+    source: str
+    source_label: str
+    source_identity_name: str
+    source_identity_cnpj: Optional[str] = None
+    target_identity_name: str
+    target_identity_cnpj: Optional[str] = None
+    is_bidirectional: bool = False
+    direction_count: int = 1
+    evidences: list[str] = Field(default_factory=list)
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class CommercialLinkContextResponseSchema(BaseModel):
+    tables_available: bool
+    term: str
+    holder_cnpj: Optional[str] = None
+    holder_name: Optional[str] = None
+    matched: bool
+    match_classification: str = "NO_LINK"
+    term_is_ambiguous: bool = False
+    term_identity_count: int = 0
+    term_resolved_identities: list[IdentityBriefSchema] = Field(default_factory=list)
+    identity: Optional[IdentityBriefSchema] = None
+    links: list[CommercialLinkEvidenceItemSchema] = Field(default_factory=list)
+    consolidated_relationships: list[ConsolidatedCommercialRelationshipSchema] = Field(
+        default_factory=list
+    )
+    relationships: list[BusinessRelationshipItemSchema] = Field(default_factory=list)

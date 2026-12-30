@@ -6,6 +6,7 @@ import type {
   CommercialIdentityBrief,
   CommercialIdentityDetailResponse,
   CommercialIdentityListResponse,
+  CommercialLinkContextResponse,
   CommercialPendingRelationshipsResponse,
   CommercialPreviewResponse,
   CommercialRelationship,
@@ -355,6 +356,19 @@ export function deactivateCommercialRelationship(
     `/commercial-knowledge/relationships/${relationshipId}/deactivate`,
     "POST",
     { reason },
+  );
+}
+
+export function getCommercialLinkContext(params: {
+  term: string;
+  holder_cnpj?: string | null;
+  holder_name?: string | null;
+}): Promise<CommercialLinkContextResponse> {
+  const qs = new URLSearchParams({ term: params.term.trim() });
+  if (params.holder_cnpj?.trim()) qs.set("holder_cnpj", params.holder_cnpj.trim());
+  if (params.holder_name?.trim()) qs.set("holder_name", params.holder_name.trim());
+  return apiRequest<CommercialLinkContextResponse>(
+    `/commercial-knowledge/link-context?${qs.toString()}`,
   );
 }
 

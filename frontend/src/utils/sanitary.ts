@@ -267,3 +267,206 @@ export function formatDrugClassificationBadge(
     cls: "bg-slate-100 text-slate-800 border-slate-200",
   };
 }
+
+function normalizeConcToken(value: string | null | undefined): string {
+  return (value || "").toLowerCase().replace(/,/g, ".").replace(/\s+/g, "").replace(/;/g, "");
+}
+
+export function formatConcentrationDisplay(
+  candidateValue: string | null | undefined,
+  queryValue?: string | null | undefined,
+): string {
+  const cand = (candidateValue || "").trim();
+  const qry = (queryValue || "").trim();
+  if (!cand || cand === "Não informado") return "Não informado";
+  if (
+    qry &&
+    qry !== "Não informado" &&
+    normalizeConcToken(cand) !== normalizeConcToken(qry)
+  ) {
+    return `${cand} — equivalente a ${qry}`;
+  }
+  return cand;
+}
+
+export function formatFormLabel(value: string | null | undefined): string {
+  const clean = (value || "").trim();
+  if (!clean) return "Não informada";
+  return clean.replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
+}
+
+const COMMERCIAL_RELATIONSHIP_TYPE_LABELS: Record<string, string> = {
+  LEGACY_UNTYPED: "Vínculo comercial herdado (natureza ainda não detalhada)",
+  CORPORATE_CONTROL: "Controle societário",
+  ECONOMIC_GROUP: "Mesmo grupo econômico",
+  CORPORATE_ACQUISITION: "Aquisição societária",
+  CORPORATE_MERGER_SUCCESSION: "Fusão ou sucessão empresarial",
+  CORPORATE_SPIN_OFF: "Cisão empresarial",
+  PORTFOLIO_ASSET_TRANSFER: "Transferência de portfólio ou registro",
+  COMMERCIAL_PARTNERSHIP: "Parceria comercial",
+  COMMERCIAL_REPRESENTATION: "Representação comercial",
+  HOLDER_MANUFACTURER: "Relação detentor e fabricante",
+  OTHER: "Outro tipo de vínculo comercial",
+};
+
+const COMMERCIAL_SOURCE_LABELS: Record<string, string> = {
+  LEGACY_DICTIONARY: "Dicionário comercial histórico",
+  ANVISA_DRUGS: "Base oficial da Anvisa (Medicamentos)",
+  ANVISA_MEDICAL_DEVICES: "Base oficial da Anvisa (Dispositivos Médicos)",
+  OPERATOR_CURATION: "Curadoria do operador",
+  CONFERENCE_HISTORY: "Histórico de conferências",
+};
+
+const COMMERCIAL_VERIFICATION_LABELS: Record<string, string> = {
+  OFFICIAL_MATCH: "Confirmado na base oficial",
+  MANUAL_VERIFIED: "Verificado manualmente",
+  UNVERIFIED: "Pendente de verificação",
+  AMBIGUOUS: "Identidade ambígua",
+};
+
+const COMMERCIAL_VALIDITY_LABELS: Record<string, string> = {
+  ACTIVE: "Vigente",
+  ENDED: "Encerrado",
+  UNKNOWN: "Não informada",
+};
+
+const COMMERCIAL_SCOPE_LABELS: Record<string, string> = {
+  GLOBAL_GROUP: "Grupo empresarial (escopo global)",
+  NATIONAL_OPERATION: "Operação nacional",
+  BRAZILIAN_LEGAL_ENTITIES: "Entidades jurídicas brasileiras",
+  SPECIFIC_BRANDS: "Marcas específicas",
+  SPECIFIC_PRODUCTS: "Produtos específicos",
+  SANITARY_REGISTRATIONS: "Registros sanitários específicos",
+  UNDETERMINED: "Ainda não determinado",
+};
+
+const COMMERCIAL_ALIAS_KIND_LABELS: Record<string, string> = {
+  ABBREVIATION: "Abreviação comercial",
+  LEGACY_ABBREVIATION: "Sigla ou abreviação herdada",
+  SPELLING_VARIANT: "Variação de grafia",
+  PUNCTUATION_VARIANT: "Variação de pontuação",
+  QUOTATION_NAME: "Nome utilizado em cotações",
+};
+
+export function translateCommercialRelationshipType(
+  relationshipType: string | null | undefined,
+  detail?: string | null,
+): string {
+  const cleanDetail = (detail || "").trim();
+  const base =
+    COMMERCIAL_RELATIONSHIP_TYPE_LABELS[(relationshipType || "").trim()] ||
+    "Vínculo comercial cadastrado";
+  if (cleanDetail && !/^[A-Z0-9_]+$/.test(cleanDetail)) {
+    return `${base} — ${cleanDetail}`;
+  }
+  return base;
+}
+
+export function translateCommercialSource(source: string | null | undefined): string {
+  const key = (source || "").trim();
+  return COMMERCIAL_SOURCE_LABELS[key] || "Base comercial local";
+}
+
+export function translateVerificationStatusPt(status: string | null | undefined): string {
+  const key = (status || "").trim();
+  return COMMERCIAL_VERIFICATION_LABELS[key] || "Situação não informada";
+}
+
+export function translateValidityStatusPt(status: string | null | undefined): string {
+  const key = (status || "").trim();
+  return COMMERCIAL_VALIDITY_LABELS[key] || "Não informada";
+}
+
+export function translateEvidenceScopePt(scope: string | null | undefined): string {
+  const key = (scope || "").trim();
+  return COMMERCIAL_SCOPE_LABELS[key] || "Ainda não determinado";
+}
+
+export function translateAliasKindPt(kind: string | null | undefined): string {
+  const key = (kind || "").trim();
+  return COMMERCIAL_ALIAS_KIND_LABELS[key] || "Identificação comercial";
+}
+
+export function formatSourceReferenceHuman(
+  ref: string | null | undefined,
+): string | null {
+  const clean = (ref || "").trim();
+  if (!clean) return null;
+  if (
+    /^(legacy_)?[a-z0-9_.-]+\.(json|csv|xlsx)#/i.test(clean) ||
+    clean.startsWith("legacy_linked:") ||
+    clean.startsWith("legacy_alias:")
+  ) {
+    return null;
+  }
+  return clean;
+}
+
+export function parseCommercialEvidence(
+  raw: string | null | undefined,
+): { text: string; urls: string[] } {
+  const original = (raw || "").trim();
+  if (!original) return { text: "", urls: [] };
+
+  let text = original;
+  if (text.includes("|")) {
+    const parts = text.split("|").map((p) => p.trim());
+    const kept = parts.filter(
+      (p) =>
+        p &&
+        !/^(legacy_linked|legacy_alias|legacy_brand):/i.test(p) &&
+        !/^[a-z0-9_.-]+\.(json|csv|xlsx)#/i.test(p),
+    );
+    text = kept.join(" · ");
+  } else if (
+    /^(legacy_linked|legacy_alias|legacy_brand):/i.test(text) ||
+    /^[a-z0-9_.-]+\.(json|csv|xlsx)#/i.test(text)
+  ) {
+    return { text: "", urls: [] };
+  }
+
+  const urls = Array.from(new Set(text.match(/https?:\/\/[^\s<>")]+/gi) || []));
+  const cleaned = text
+    .replace(/\bUNVERIFIED\b/g, "pendente de verificação")
+    .replace(/\bMANUAL_VERIFIED\b/g, "verificado manualmente")
+    .replace(/\bOFFICIAL_MATCH\b/g, "confirmado na base oficial")
+    .replace(/\bAMBIGUOUS\b/g, "ambíguo")
+    .replace(/\bLEGACY_DICTIONARY\b/g, "dicionário comercial histórico")
+    .replace(/\bHOLDER_TOKEN_OVERLAP\b/g, "semelhança parcial no nome")
+    .trim();
+
+  return { text: cleaned, urls };
+}
+
+export function humanizeAmbiguityReason(
+  raw: string | null | undefined,
+  brand?: string | null,
+): string {
+  const cleanBrand = (brand || "").trim();
+  const text = (raw || "").trim();
+  if (!text) {
+    return cleanBrand
+      ? `O termo "${cleanBrand}" está associado a mais de uma empresa cadastrada. Confira o detentor oficial antes de decidir.`
+      : "Marca associada a múltiplas empresas cadastradas. Confira o detentor oficial antes de decidir.";
+  }
+
+  const multiMatch = text.match(/Matched\s+(\d+)\s+distinct\s+business\s+identities/i);
+  if (multiMatch) {
+    const count = multiMatch[1];
+    return cleanBrand
+      ? `O termo "${cleanBrand}" corresponde a ${count} empresas distintas sem desempate automático. Confira o detentor oficial antes de decidir.`
+      : `Termo associado a ${count} empresas distintas sem desempate automático. Confira o detentor oficial antes de decidir.`;
+  }
+
+  if (/flagged\s+as\s+AMBIGUOUS/i.test(text)) {
+    return cleanBrand
+      ? `O vínculo cadastrado para "${cleanBrand}" está marcado como ambíguo. Confira o detentor oficial antes de decidir.`
+      : "Vínculo comercial marcado como ambíguo na base. Confira o detentor oficial antes de decidir.";
+  }
+
+  if (/^[A-Za-z\s_0-9-]+$/.test(text) && !/[áéíóúãõç]/i.test(text)) {
+    return "Marca associada a múltiplas empresas cadastradas. Confira o detentor oficial antes de decidir.";
+  }
+
+  return text;
+}

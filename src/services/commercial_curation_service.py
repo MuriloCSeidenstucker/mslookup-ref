@@ -2206,3 +2206,301 @@ class CommercialCurationService:
             "is_shared": res["is_shared"],
             "shared_identities": res["shared_identities"],
         }
+
+    def get_link_context(
+        self,
+        *,
+        term: str,
+        holder_cnpj: Optional[str] = None,
+        holder_name: Optional[str] = None,
+    ) -> dict:
+        clean_term = (term or "").strip()
+        if not has_commercial_knowledge_tables(self.__session):
+            return {
+                "tables_available": False,
+                "term": clean_term,
+                "holder_cnpj": holder_cnpj,
+                "holder_name": holder_name,
+                "matched": False,
+                "match_classification": "NO_LINK",
+                "term_is_ambiguous": False,
+                "term_identity_count": 0,
+                "term_resolved_identities": [],
+                "identity": None,
+                "links": [],
+                "consolidated_relationships": [],
+                "relationships": [],
+            }
+
+        term_resolution = (
+            self.__resolver.resolve(brand_or_lab=clean_term) if clean_term else None
+        )
+        seen_term_ids: set[str] = set()
+        term_identities: list[BusinessIdentityEntity] = []
+        if term_resolution:
+            for cand in term_resolution.candidates:
+                if cand.identity_id in seen_term_ids:
+                    continue
+                cand_id_ent = self.__repo.get_identity(cand.identity_id)
+                if cand_id_ent is not None and cand_id_ent.is_active:
+                    seen_term_ids.add(cand_id_ent.id)
+                    term_identities.append(cand_id_ent)
+        term_is_ambiguous = bool(
+            term_resolution
+            and term_resolution.is_ambiguous
+            and len(term_identities) > 1
+        )
+
+        cnpj_digits = validate_cnpj(holder_cnpj) if holder_cnpj else None
+        identity: Optional[BusinessIdentityEntity] = None
+        if cnpj_digits:
+            identity = self.__repo.get_by_cnpj(cnpj_digits)
+        if identity is None and holder_name:
+            norm_holder = normalize_commercial_text(holder_name)
+            if norm_holder:
+                matches = [
+                    m
+                    for m in self.__repo.find_identities_by_reference_name_norm(
+                        norm_holder
+                    )
+                    if m.is_active
+                ]
+                if len(matches) == 1:
+                    identity = matches[0]
+
+        if identity is None or not identity.is_active:
+            return {
+                "tables_available": True,
+                "term": clean_term,
+                "holder_cnpj": cnpj_digits or holder_cnpj,
+                "holder_name": holder_name,
+                "matched": False,
+                "match_classification": (
+                    "AMBIGUOUS_IDENTITY" if term_is_ambiguous else "NO_LINK"
+                ),
+                "term_is_ambiguous": term_is_ambiguous,
+                "term_identity_count": len(term_identities),
+                "term_resolved_identities": [
+                    _serialize_identity_brief(ti) for ti in term_identities
+                ],
+                "identity": None,
+                "links": [],
+                "consolidated_relationships": [],
+                "relationships": [],
+            }
+
+        norm_term = normalize_commercial_text(clean_term)
+        comp_term = compact_commercial_text(clean_term)
+        links: list[dict] = []
+
+        if norm_term:
+            for alias in self.__repo.list_aliases_for_identity(
+                identity.id, active_only=True
+            ):
+                if alias.alias_normalized == norm_term or (
+                    len(norm_term) > 3
+                    and comp_term
+                    and alias.alias_compact == comp_term
+                ):
+                    shared = self.__repo.list_active_identities_for_alias_norm(
+                        alias.alias_normalized
+                    )
+                    links.append(
+                        {
+                            "link_kind": "ALIAS",
+                            "label": alias.alias,
+                            "detail_kind": alias.alias_kind,
+                            "source": alias.source,
+                            "source_reference": alias.source_reference,
+                            "evidence": alias.evidence,
+                            "verification_status": (
+                                VerificationStatus.AMBIGUOUS.value
+                                if len(shared) > 1
+                                and alias.verification_status
+                                == VerificationStatus.UNVERIFIED.value
+                                else alias.verification_status
+                            ),
+                            "is_shared": len(shared) > 1,
+                            "shared_count": len(shared),
+                            "created_at": _format_dt(alias.created_at),
+                            "updated_at": _format_dt(alias.updated_at),
+                        }
+                    )
+
+            for brand, assoc in self.__repo.list_brand_associations_for_identity(
+                identity.id, active_only=True
+            ):
+                if brand.brand_name_normalized == norm_term or (
+                    len(norm_term) > 3
+                    and comp_term
+                    and brand.brand_name_compact == comp_term
+                ):
+                    shared = self.__repo.list_active_identities_for_brand_norm(
+                        brand.brand_name_normalized
+                    )
+                    links.append(
+                        {
+                            "link_kind": "BRAND",
+                            "label": brand.brand_name,
+                            "detail_kind": assoc.evidence_type,
+                            "source": assoc.source,
+                            "source_reference": None,
+                            "evidence": assoc.evidence_detail,
+                            "verification_status": assoc.verification_status,
+                            "is_shared": len(shared) > 1,
+                            "shared_count": len(shared),
+                            "created_at": _format_dt(assoc.created_at),
+                            "updated_at": _format_dt(assoc.updated_at),
+                        }
+                    )
+
+            for bname in self.__repo.list_names_for_identity(
+                identity.id, active_only=True
+            ):
+                if bname.name_normalized == norm_term or (
+                    len(norm_term) > 3 and norm_term in (bname.name_normalized or "")
+                ):
+                    links.append(
+                        {
+                            "link_kind": "BUSINESS_NAME",
+                            "label": bname.name,
+                            "detail_kind": bname.name_type,
+                            "source": bname.source,
+                            "source_reference": bname.source_reference,
+                            "evidence": None,
+                            "verification_status": bname.verification_status,
+                            "is_shared": False,
+                            "shared_count": 1,
+                            "created_at": _format_dt(bname.created_at),
+                            "updated_at": None,
+                        }
+                    )
+
+        term_id_set = {ti.id for ti in term_identities if ti.id != identity.id}
+        rels_from = self.__repo.list_relationships_from(identity.id, active_only=True)
+        rels_to = self.__repo.list_relationships_to(identity.id, active_only=True)
+        seen_rel_ids: set[str] = set()
+        direct_relevant: list[dict] = []
+        for rel in [*rels_from, *rels_to]:
+            if rel.id in seen_rel_ids:
+                continue
+            seen_rel_ids.add(rel.id)
+            other_id = (
+                rel.target_identity_id
+                if rel.source_identity_id == identity.id
+                else rel.source_identity_id
+            )
+            if other_id and other_id in term_id_set:
+                direct_relevant.append(self.serialize_relationship(rel))
+
+        # Consolidate reciprocal pairs (A->B and B->A of same type/validity/scope)
+        grouped_rels: dict[tuple, dict] = {}
+        for rel_d in direct_relevant:
+            pair_key = tuple(
+                sorted(
+                    [
+                        rel_d["source_identity_id"],
+                        rel_d.get("target_identity_id") or "",
+                    ]
+                )
+            )
+            group_key = (
+                pair_key,
+                rel_d["relationship_type"],
+                rel_d.get("relationship_type_detail") or "",
+                rel_d["validity_status"],
+                rel_d["evidence_scope"],
+                rel_d["verification_status"],
+            )
+            ev_text = (rel_d.get("evidence") or "").strip()
+            if group_key not in grouped_rels:
+                grouped_rels[group_key] = {
+                    "relationship_type": rel_d["relationship_type"],
+                    "relationship_type_detail": rel_d.get("relationship_type_detail"),
+                    "verification_status": rel_d["verification_status"],
+                    "validity_status": rel_d["validity_status"],
+                    "evidence_scope": rel_d["evidence_scope"],
+                    "scope_detail": rel_d.get("scope_detail"),
+                    "temporal_reference": rel_d.get("temporal_reference"),
+                    "event_date": rel_d.get("event_date"),
+                    "valid_from": rel_d.get("valid_from"),
+                    "valid_until": rel_d.get("valid_until"),
+                    "source": rel_d["source"],
+                    "source_label": rel_d["source"],
+                    "source_identity_name": rel_d.get("source_identity_name") or "",
+                    "source_identity_cnpj": rel_d.get("source_identity_cnpj"),
+                    "target_identity_name": rel_d.get("target_identity_name")
+                    or rel_d.get("unresolved_target_name")
+                    or "",
+                    "target_identity_cnpj": rel_d.get("target_identity_cnpj"),
+                    "is_bidirectional": False,
+                    "direction_count": 1,
+                    "evidences": [ev_text] if ev_text else [],
+                    "created_at": rel_d.get("created_at"),
+                    "updated_at": rel_d.get("updated_at"),
+                    "_seen_dirs": {
+                        (
+                            rel_d["source_identity_id"],
+                            rel_d.get("target_identity_id") or "",
+                        )
+                    },
+                }
+            else:
+                entry = grouped_rels[group_key]
+                dir_key = (
+                    rel_d["source_identity_id"],
+                    rel_d.get("target_identity_id") or "",
+                )
+                if dir_key not in entry["_seen_dirs"]:
+                    entry["_seen_dirs"].add(dir_key)
+                    entry["direction_count"] += 1
+                    entry["is_bidirectional"] = True
+                if ev_text and ev_text not in entry["evidences"]:
+                    entry["evidences"].append(ev_text)
+
+        consolidated: list[dict] = []
+        for entry in grouped_rels.values():
+            entry.pop("_seen_dirs", None)
+            consolidated.append(entry)
+
+        has_confirmed = any(
+            l["verification_status"]
+            in (
+                VerificationStatus.OFFICIAL_MATCH.value,
+                VerificationStatus.MANUAL_VERIFIED.value,
+            )
+            for l in links
+        ) or any(
+            r["verification_status"]
+            in (
+                VerificationStatus.OFFICIAL_MATCH.value,
+                VerificationStatus.MANUAL_VERIFIED.value,
+            )
+            for r in consolidated
+        )
+        if term_is_ambiguous:
+            match_classification = "AMBIGUOUS_IDENTITY"
+        elif has_confirmed:
+            match_classification = "CONFIRMED_LINK"
+        elif links or consolidated:
+            match_classification = "UNVERIFIED_LINK"
+        else:
+            match_classification = "TEXT_HYPOTHESIS_ONLY"
+
+        return {
+            "tables_available": True,
+            "term": clean_term,
+            "holder_cnpj": identity.cnpj,
+            "holder_name": identity.reference_name,
+            "matched": bool(links or consolidated),
+            "match_classification": match_classification,
+            "term_is_ambiguous": term_is_ambiguous,
+            "term_identity_count": len(term_identities),
+            "term_resolved_identities": [
+                _serialize_identity_brief(ti) for ti in term_identities
+            ],
+            "identity": _serialize_identity_brief(identity),
+            "links": links,
+            "consolidated_relationships": consolidated,
+            "relationships": direct_relevant,
+        }

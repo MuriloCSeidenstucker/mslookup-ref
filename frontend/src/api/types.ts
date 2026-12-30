@@ -43,10 +43,18 @@ export interface ConferenceSummaryCounts {
   selected_for_search_count?: number;
   selected_awaiting_search?: number;
   selected_search_error?: number;
+  in_scope_items?: number;
+  out_of_scope_items?: number;
+  in_scope_decided?: number;
+  in_scope_pending?: number;
+  out_of_scope_decided?: number;
+  in_scope_pending_revision?: number;
+  in_scope_no_candidates?: number;
   by_search_status: Record<string, number>;
   by_review_status: Record<string, number>;
   by_decision_type: Record<string, number>;
   by_decision_type_quoted?: Record<string, number>;
+  by_decision_type_in_scope?: Record<string, number>;
 }
 
 export interface Conference {
@@ -1143,4 +1151,65 @@ export interface ConferenceItemOperationalReferencesResponse {
   absent_from_official_references: ConferenceItemOperationalReference[];
   pending_revaluation_references: ConferenceItemOperationalReference[];
   insufficient_or_incompatible_references: ConferenceItemOperationalReference[];
+}
+
+
+export interface CommercialLinkEvidenceItem {
+  link_kind: string;
+  label: string;
+  detail_kind: string | null;
+  source: string;
+  source_reference: string | null;
+  evidence: string | null;
+  verification_status: string;
+  is_shared: boolean;
+  shared_count: number;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface ConsolidatedCommercialRelationship {
+  relationship_type: string;
+  relationship_type_detail: string | null;
+  verification_status: string;
+  validity_status: string;
+  evidence_scope: string;
+  scope_detail: string | null;
+  temporal_reference: string | null;
+  event_date: string | null;
+  valid_from: string | null;
+  valid_until: string | null;
+  source: string;
+  source_label: string;
+  source_identity_name: string;
+  source_identity_cnpj: string | null;
+  target_identity_name: string;
+  target_identity_cnpj: string | null;
+  is_bidirectional: boolean;
+  direction_count: number;
+  evidences: string[];
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface CommercialLinkContextResponse {
+  tables_available: boolean;
+  term: string;
+  holder_cnpj: string | null;
+  holder_name: string | null;
+  matched: boolean;
+  match_classification?:
+    | "CONFIRMED_LINK"
+    | "UNVERIFIED_LINK"
+    | "AMBIGUOUS_IDENTITY"
+    | "TEXT_HYPOTHESIS_ONLY"
+    | "NO_LINK"
+    | string;
+  term_is_ambiguous?: boolean;
+  term_identity_count?: number;
+  term_resolved_identities?: CommercialIdentityBrief[];
+  identity: CommercialIdentityBrief | null;
+  links: CommercialLinkEvidenceItem[];
+  consolidated_relationships?: ConsolidatedCommercialRelationship[];
+  relationships: CommercialRelationship[];
 }

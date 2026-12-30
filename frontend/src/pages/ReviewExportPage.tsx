@@ -8,16 +8,24 @@ import {
   Download,
   Upload,
 } from "lucide-react";
-import { exportConferenceExcel, getConference } from "../api/conferences";
-import type { Conference } from "../api/types";
+import {
+  exportConferenceExcel,
+  getConference,
+  listAllConferenceItems,
+} from "../api/conferences";
+import type { Conference, ConferenceItem } from "../api/types";
 import { AppHeader } from "../components/AppHeader";
 import { ExternalImportModal } from "../components/ExternalImportModal";
 import { CONFERENCE_STATUS_LABELS, DECISION_TYPE_LABELS } from "../utils/sanitary";
+
+type ReviewFilterKey = "all" | "pending_revision" | "divergences" | "no_results";
 
 export function ReviewExportPage() {
   const { conferenceId } = useParams<{ conferenceId: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const [conference, setConference] = useState<Conference | null>(null);
+  const [allItems, setAllItems] = useState<ConferenceItem[]>([]);
+  const [reviewFilter, setReviewFilter] = useState<ReviewFilterKey>("all");
   const [onlyQuotedExport, setOnlyQuotedExport] = useState(false);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
@@ -30,8 +38,12 @@ export function ReviewExportPage() {
     setLoading(true);
     setError(null);
     try {
-      const conf = await getConference(conferenceId);
+      const [conf, items] = await Promise.all([
+        getConference(conferenceId),
+        listAllConferenceItems(conferenceId),
+      ]);
       setConference(conf);
+      setAllItems(items);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Erro ao carregar resumo da conferência.",
@@ -81,17 +93,52 @@ export function ReviewExportPage() {
   }
 
   const summary = conference?.summary;
-  const quotedDistribution =
-    summary?.by_decision_type_quoted ?? summary?.by_decision_type ?? {};
-  const unquotedCount =
-    summary?.unquoted_items ??
-    (summary ? Math.max(0, summary.total_items - summary.quoted_items) : 0);
+  const scopeTotal = summary?.in_scope_items ?? summary?.quoted_items ?? 0;
+  const scopeDecided = summary?.in_scope_decided ?? summary?.quoted_decided ?? 0;
+  const scopePending = summary?.in_scope_pending ?? summary?.quoted_pending ?? 0;
+  const outOfScopeCount =
+    summary?.out_of_scope_items ??
+    (summary ? Math.max(0, summary.total_items - scopeTotal) : 0);
+  const outOfScopeDecided = summary?.out_of_scope_decided ?? 0;
+  const scopeDistribution =
+    summary?.by_decision_type_in_scope ??
+    summary?.by_decision_type_quoted ??
+    summary?.by_decision_type ??
+    {};
+  const scopeMatchesQuoted =
+    summary !== undefined && summary !== null && scopeTotal === summary.quoted_items;
+
+  const inScopeItems = allItems.filter((i) => i.selected_for_search);
+  const reviewPendingItems = inScopeItems.filter(
+    (i) => i.review_status === "PENDING_REVISION",
+  );
+  const divergenceItems = inScopeItems.filter(
+    (i) => Boolean(i.base_change_alert) || i.brand_divergence_status === "UNRESOLVED",
+  );
+  const noResultItems = inScopeItems.filter(
+    (i) => i.search_status === "NOT_FOUND" || i.search_status === "SEARCH_ERROR",
+  );
+  const attentionMap = new Map<string, ConferenceItem>();
+  for (const row of [...reviewPendingItems, ...divergenceItems, ...noResultItems]) {
+    attentionMap.set(row.id, row);
+  }
+  const allAttentionItems = Array.from(attentionMap.values()).sort(
+    (a, b) => a.row_order - b.row_order,
+  );
+  const visibleAttentionItems =
+    reviewFilter === "pending_revision"
+      ? reviewPendingItems
+      : reviewFilter === "divergences"
+        ? divergenceItems
+        : reviewFilter === "no_results"
+          ? noResultItems
+          : allAttentionItems;
 
   return (
     <div className="min-h-screen bg-surface">
       <AppHeader />
 
-      <main className="mx-auto max-w-[780px] px-4 py-10 md:px-6">
+      <main className="mx-auto max-w-[1040px] px-4 py-8 md:px-6">
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <div>
             <Link
@@ -152,48 +199,188 @@ export function ReviewExportPage() {
             <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <div className="rounded-xl border border-outline-variant bg-surface-lowest p-4 shadow-xs">
                 <span className="block text-[11px] font-semibold text-outline uppercase">
-                  Itens cotados
+                  Prontos para exportação
                 </span>
-                <span className="font-mono-tabular mt-1 block text-xl font-semibold text-on-surface">
-                  {summary.quoted_items}
+                <span className="font-mono-tabular mt-1 block text-2xl font-bold text-success">
+                  {scopeDecided}
                 </span>
                 <span className="text-[11px] text-on-surface-variant">
-                  {unquotedCount} não cotados • {summary.total_items} total
+                  de {scopeTotal} em escopo ({outOfScopeCount} fora)
+                  {outOfScopeDecided > 0 ? ` · +${outOfScopeDecided} preservados` : ""}
                 </span>
               </div>
 
               <div className="rounded-xl border border-outline-variant bg-surface-lowest p-4 shadow-xs">
                 <span className="block text-[11px] font-semibold text-outline uppercase">
-                  Cotados concluídos
+                  Marcados para revisão
                 </span>
-                <span className="font-mono-tabular mt-1 block text-xl font-semibold text-tertiary">
-                  {summary.quoted_decided}
+                <span className="font-mono-tabular mt-1 block text-2xl font-bold text-warning">
+                  {reviewPendingItems.length}
                 </span>
-              </div>
-
-              <div className="rounded-xl border border-outline-variant bg-surface-lowest p-4 shadow-xs">
-                <span className="block text-[11px] font-semibold text-outline uppercase">
-                  Cotados pendentes
-                </span>
-                <span className="font-mono-tabular mt-1 block text-xl font-semibold text-amber-800">
-                  {summary.quoted_pending}
+                <span className="text-[11px] text-on-surface-variant">
+                  {scopePending} pendentes no escopo
                 </span>
               </div>
 
               <div className="rounded-xl border border-outline-variant bg-surface-lowest p-4 shadow-xs">
                 <span className="block text-[11px] font-semibold text-outline uppercase">
-                  Conferidos na Anvisa
+                  Divergências na base
                 </span>
-                <span className="font-mono-tabular mt-1 block text-xl font-semibold text-primary">
-                  {summary.official_verified}
+                <span className="font-mono-tabular mt-1 block text-2xl font-bold text-warning">
+                  {divergenceItems.length}
+                </span>
+                <span className="text-[11px] text-on-surface-variant">
+                  Alterações ou marca pendente
                 </span>
               </div>
+
+              <div className="rounded-xl border border-outline-variant bg-surface-lowest p-4 shadow-xs">
+                <span className="block text-[11px] font-semibold text-outline uppercase">
+                  Sem resultados / falha
+                </span>
+                <span className="font-mono-tabular mt-1 block text-2xl font-bold text-error">
+                  {noResultItems.length}
+                </span>
+                <span className="text-[11px] text-on-surface-variant">
+                  Conferidos na Anvisa: {summary.official_verified}
+                </span>
+              </div>
+            </section>
+
+            <section className="space-y-3 rounded-xl border border-outline-variant bg-surface-lowest p-5 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-[15px] font-semibold text-on-surface">
+                    Fila de revisão individual
+                  </h2>
+                  <p className="text-[12px] text-on-surface-variant">
+                    Aprovação coletiva irrestrita desabilitada por segurança regulatória: revise e decida cada item individualmente preservando incompatibilidades e rastreabilidade.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { key: "all", label: `Todos em revisão (${allAttentionItems.length})` },
+                      {
+                        key: "pending_revision",
+                        label: `Marcados para revisão (${reviewPendingItems.length})`,
+                      },
+                      {
+                        key: "divergences",
+                        label: `Divergências (${divergenceItems.length})`,
+                      },
+                      {
+                        key: "no_results",
+                        label: `Sem resultados (${noResultItems.length})`,
+                      },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => setReviewFilter(tab.key)}
+                      className={`rounded-md px-3 py-1 text-[12px] font-semibold transition-colors ${
+                        reviewFilter === tab.key
+                          ? "bg-primary text-on-primary"
+                          : "border border-outline-variant bg-surface-low text-on-surface-variant hover:text-on-surface"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {visibleAttentionItems.length === 0 ? (
+                <p className="rounded-lg border border-outline-variant/60 bg-complementary-surface px-4 py-6 text-center text-[13px] text-on-surface-variant">
+                  Nenhum item nesta categoria de revisão.
+                </p>
+              ) : (
+                <div className="overflow-x-auto rounded-lg border border-outline-variant/80">
+                  <table className="w-full border-collapse text-left text-[12.5px]">
+                    <thead className="border-b border-outline-variant bg-surface-low text-[11px] font-bold tracking-wide text-outline uppercase">
+                      <tr>
+                        <th className="px-3 py-2.5">Item</th>
+                        <th className="px-3 py-2.5">Descrição e marca</th>
+                        <th className="px-3 py-2.5">Motivo da revisão</th>
+                        <th className="px-3 py-2.5">Registro vinculado</th>
+                        <th className="px-3 py-2.5 text-right">Ações</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-outline-variant/60">
+                      {visibleAttentionItems.slice(0, 100).map((item) => {
+                        const isNoRes =
+                          item.search_status === "NOT_FOUND" ||
+                          item.search_status === "SEARCH_ERROR";
+                        const reason = item.base_change_alert
+                          ? "Alteração na base oficial"
+                          : item.brand_divergence_status === "UNRESOLVED"
+                            ? "Divergência de marca pendente"
+                            : item.search_status === "SEARCH_ERROR"
+                              ? "Falha na busca automática"
+                              : item.search_status === "NOT_FOUND"
+                                ? "Sem resultados automáticos"
+                                : "Marcado para revisão";
+                        const badgeCls =
+                          isNoRes
+                            ? "bg-error-container text-on-error-container"
+                            : "bg-warning-container text-on-warning-container";
+                        return (
+                          <tr key={item.id} className="bg-surface-lowest hover:bg-surface-low/40">
+                            <td className="px-3 py-2.5 font-mono-tabular font-semibold whitespace-nowrap text-on-surface">
+                              ITEM {item.item_number}
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <p className="font-semibold text-on-surface line-clamp-1">
+                                {item.description}
+                              </p>
+                              <p className="text-[11px] text-on-surface-variant">
+                                {item.offered_brand ? `Marca: ${item.offered_brand}` : "Sem marca"}
+                                {item.quantity ? ` · ${item.quantity} ${item.unit || ""}` : ""}
+                              </p>
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <span className={`inline-block rounded-sm px-2 py-0.5 text-[11px] font-semibold ${badgeCls}`}>
+                                {reason}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2.5 font-mono-tabular text-[12px] text-on-surface">
+                              {item.selected_presentation_registration_number ||
+                                item.selected_registration_number || (
+                                  <span className="font-sans text-on-surface-variant">
+                                    Aguardando decisão manual
+                                  </span>
+                                )}
+                            </td>
+                            <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                              <Link
+                                to={`/conferences/${conferenceId}?item=${item.id}`}
+                                className="inline-flex items-center rounded border border-outline-variant bg-surface-lowest px-2.5 py-1 text-[11.5px] font-semibold text-on-surface hover:border-primary hover:text-primary"
+                              >
+                                {isNoRes ? "Resolver" : "Abrir item"}
+                              </Link>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                  {visibleAttentionItems.length > 100 && (
+                    <p className="border-t border-outline-variant bg-surface-low px-3 py-2 text-[11.5px] text-on-surface-variant">
+                      Exibindo os primeiros 100 de {visibleAttentionItems.length} itens. Utilize os filtros ou a conferência para navegar aos demais.
+                    </p>
+                  )}
+                </div>
+              )}
             </section>
 
             <section className="rounded-xl border border-outline-variant bg-surface-lowest p-5 shadow-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-[14px] font-semibold text-on-surface">
-                  Distribuição por enquadramento (itens cotados)
+                  {scopeMatchesQuoted
+                    ? "Distribuição por enquadramento (itens cotados)"
+                    : "Distribuição por enquadramento (itens em escopo)"}
                 </h2>
                 {conference.incomplete_items > 0 && (
                   <Link
@@ -212,7 +399,7 @@ export function ReviewExportPage() {
               </div>
 
               <div className="mt-3 flex flex-wrap gap-2">
-                {Object.entries(quotedDistribution).map(([key, count]) => (
+                {Object.entries(scopeDistribution).map(([key, count]) => (
                   <span
                     key={key}
                     className="rounded-lg border border-outline-variant/60 bg-surface-low px-3 py-1.5 text-[12px] font-medium text-on-surface"
@@ -224,10 +411,11 @@ export function ReviewExportPage() {
               </div>
             </section>
 
-            {summary.quoted_pending > 0 && (
+            {scopePending > 0 && (
               <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-5">
                 <p className="text-[13px] font-medium text-amber-950">
-                  Existem {summary.quoted_pending} itens cotados pendentes. O relatório será gerado com as informações preenchidas até o momento.
+                  Existem {scopePending}{" "}
+                  {scopeMatchesQuoted ? "itens cotados pendentes" : "itens no escopo pendentes"}. O relatório será gerado com as informações preenchidas até o momento.
                 </p>
                 <Link
                   to={`/conferences/${conferenceId}?list=pending`}

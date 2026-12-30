@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   AlertCircle,
   AlertTriangle,
@@ -77,10 +78,12 @@ const REVIEW_FILTERS: { key: ReviewQueueFilter; label: string }[] = [
 ];
 
 export function CommercialKnowledgePage() {
+  const [searchParams] = useSearchParams();
+  const initialQuery = searchParams.get("q") || "";
   const [status, setStatus] = useState<CommercialStatusResponse | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>("identities");
 
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery);
   const [searchType, setSearchType] = useState("all");
   const [sourceFilter, setSourceFilter] = useState("");
   const [verificationFilter, setVerificationFilter] = useState("");

@@ -354,4 +354,268 @@ describe("ConferenceWorkspacePage states and selection safety", () => {
     });
     expect(screen.queryByTestId("saved-decision-banner")).not.toBeInTheDocument();
   });
+
+  it("skips out-of-scope item 12 in sequential and keyboard navigation, syncs sidebar scroll, and enforces explicit inclusion", async () => {
+    const item11 = buildItem({
+      id: "item-11",
+      row_order: 11,
+      item_number: "11",
+      description: "ACIDO TRANEXAMICO 50 MG/ML",
+      offered_brand: "HIPOLABOR",
+      is_quoted: true,
+      selected_for_search: true,
+      search_status: "CANDIDATES_AVAILABLE",
+      search_error: null,
+      candidate_count: 1,
+    });
+    const item12 = buildItem({
+      id: "item-12",
+      row_order: 12,
+      item_number: "12",
+      description: "ACIDO TRICLOROACETICO 85% NAO COTADO",
+      offered_brand: null,
+      unit_price: null,
+      is_quoted: false,
+      selected_for_search: false,
+      search_status: "CANDIDATES_AVAILABLE",
+      search_error: null,
+      candidate_count: 1,
+    });
+    const item13 = buildItem({
+      id: "item-13",
+      row_order: 13,
+      item_number: "13",
+      description: "ACIDO VALPROICO 250 MG",
+      offered_brand: "BIOLAB",
+      is_quoted: true,
+      selected_for_search: true,
+      search_status: "CANDIDATES_AVAILABLE",
+      search_error: null,
+      candidate_count: 1,
+    });
+    const allItems = [item11, item12, item13];
+    const itemsMap: Record<string, ConferenceItem> = {
+      "item-11": item11,
+      "item-12": item12,
+      "item-13": item13,
+    };
+
+    const scopeSummary = (included12: boolean) => ({
+      total_items: 3,
+      quoted_items: 2,
+      quoted_decided: 0,
+      quoted_pending: 2,
+      unquoted_items: 1,
+      official_verified: 0,
+      base_change_alerts: 0,
+      selected_for_search_count: included12 ? 3 : 2,
+      selected_awaiting_search: 0,
+      selected_search_error: 0,
+      in_scope_items: included12 ? 3 : 2,
+      out_of_scope_items: included12 ? 0 : 1,
+      in_scope_decided: 0,
+      in_scope_pending: included12 ? 3 : 2,
+      out_of_scope_decided: 0,
+      in_scope_pending_revision: 0,
+      in_scope_no_candidates: 0,
+      by_search_status: { CANDIDATES_AVAILABLE: 3 },
+      by_review_status: { AWAITING_REVIEW: 3 },
+      by_decision_type: { PENDING: 3 },
+      by_decision_type_quoted: { PENDING: 2 },
+      by_decision_type_in_scope: { PENDING: included12 ? 3 : 2 },
+    });
+
+    vi.spyOn(conferencesApi, "getConference").mockResolvedValue({
+      ...buildConference(),
+      total_items: 3,
+      quoted_items: 2,
+      summary: scopeSummary(false),
+    });
+    const progressSpy = vi
+      .spyOn(conferencesApi, "getConferenceProgress")
+      .mockResolvedValue({
+        conference_id: "conf-1",
+        status: "IN_REVIEW",
+        search_running: false,
+        search_total: 2,
+        search_processed: 2,
+        search_pending: 0,
+        summary: scopeSummary(false),
+      });
+    vi.spyOn(conferencesApi, "listAllConferenceItems").mockResolvedValue(allItems);
+    vi.spyOn(conferencesApi, "getConferenceItem").mockImplementation(
+      async (_confId, itemId) => itemsMap[itemId],
+    );
+    vi.spyOn(conferencesApi, "listItemCandidates").mockImplementation(
+      async (_confId, itemId) => ({
+        item_id: itemId,
+        total_found: 1,
+        evaluated_count: 1,
+        retrieved_count: 1,
+        stored_candidates: 1,
+        page: 1,
+        page_size: 100,
+        count: 1,
+        candidates: [buildDrugCandidate(itemId)],
+      }),
+    );
+    const saveSpy = vi.spyOn(conferencesApi, "saveItemDecision");
+    const updateSelSpy = vi
+      .spyOn(conferencesApi, "updateItemsSearchSelection")
+      .mockImplementation(async (_confId, _ids, selected) => {
+        itemsMap["item-12"] = { ...item12, selected_for_search: selected };
+        progressSpy.mockResolvedValue({
+          conference_id: "conf-1",
+          status: "IN_REVIEW",
+          search_running: false,
+          search_total: 3,
+          search_processed: 3,
+          search_pending: 0,
+          summary: scopeSummary(selected),
+        });
+        return { updated: 1, selected_for_search: selected };
+      });
+
+    const scrollSpy = vi.fn();
+    Element.prototype.scrollIntoView = scrollSpy;
+
+    renderWorkspace("/conferences/conf-1?item=item-11");
+
+    await waitFor(() => {
+      expect(screen.getByTestId("hero-item-number")).toHaveTextContent("Item 11");
+    });
+
+    // Progress reflects effective scope (2 items, not 3)
+    expect(screen.getByTestId("completion-progress")).toHaveTextContent("0 de 2");
+
+    // Sidebar defaults to in-scope only (item 12 hidden)
+    const sidebar = screen.getByLabelText("Fila de itens para conferência");
+    expect(sidebar).toHaveTextContent("ITEM 11");
+    expect(sidebar).not.toHaveTextContent("ITEM 12");
+    expect(sidebar).toHaveTextContent("ITEM 13");
+
+    // Sequential forward skips 12 -> 13
+    fireEvent.click(screen.getByRole("button", { name: /Próximo item/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId("hero-item-number")).toHaveTextContent("Item 13");
+    });
+    expect(scrollSpy).toHaveBeenCalled();
+
+    // Sequential inverse skips 12 -> 11
+    fireEvent.click(screen.getByRole("button", { name: /Item anterior/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId("hero-item-number")).toHaveTextContent("Item 11");
+    });
+
+    // Keyboard shortcut skips 12 -> 13 and back -> 11
+    fireEvent.keyDown(window, { key: "ArrowDown", altKey: true });
+    await waitFor(() => {
+      expect(screen.getByTestId("hero-item-number")).toHaveTextContent("Item 13");
+    });
+    fireEvent.keyDown(window, { key: "ArrowUp", altKey: true });
+    await waitFor(() => {
+      expect(screen.getByTestId("hero-item-number")).toHaveTextContent("Item 11");
+    });
+
+    // Reopening sidebar triggers scroll sync
+    scrollSpy.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: /Recolher lista de itens/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Alternar barra lateral de itens/i }));
+    await waitFor(() => {
+      expect(scrollSpy).toHaveBeenCalled();
+    });
+
+    // Jumping directly to out-of-scope item 12 preserves active filter ("Em escopo")
+    // and displays unambiguous out-of-scope banner blocking selection
+    fireEvent.change(screen.getByLabelText("Ir ao item"), {
+      target: { value: "12" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Ir$/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId("hero-item-number")).toHaveTextContent("Item 12");
+    });
+    expect(screen.getByTestId("out-of-scope-banner")).toBeInTheDocument();
+    expect(screen.getByTestId("candidate-select-circle-142590006")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("candidate-select-circle-142590006"));
+    expect(saveSpy).not.toHaveBeenCalled();
+    // Active filter stays "Em escopo" (item 12 still absent from sidebar)
+    expect(
+      screen.getByLabelText("Fila de itens para conferência"),
+    ).not.toHaveTextContent("ITEM 12");
+
+    // Out-of-scope tab shows item 12 explicitly
+    fireEvent.click(screen.getByRole("button", { name: /Fora do escopo \(1\)/i }));
+    expect(screen.getByLabelText("Fila de itens para conferência")).toHaveTextContent(
+      "ITEM 12",
+    );
+
+    // Explicit inclusion unlocks item 12 and updates progress denominator to 3
+    fireEvent.click(screen.getByTestId("include-in-scope-btn"));
+    await waitFor(() => {
+      expect(updateSelSpy).toHaveBeenCalledWith("conf-1", ["item-12"], true);
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("out-of-scope-banner")).not.toBeInTheDocument();
+    });
+    expect(screen.getByTestId("completion-progress")).toHaveTextContent("0 de 3");
+  });
+
+  it("does not scroll sidebar when current item is already visible inside container", async () => {
+    const item = buildItem({
+      id: "item-1",
+      item_number: "1",
+      search_status: "CANDIDATES_AVAILABLE",
+      search_error: null,
+    });
+    vi.spyOn(conferencesApi, "listAllConferenceItems").mockResolvedValue([item]);
+    vi.spyOn(conferencesApi, "getConferenceItem").mockResolvedValue(item);
+    vi.spyOn(conferencesApi, "listItemCandidates").mockResolvedValue({
+      item_id: "item-1",
+      total_found: 0,
+      evaluated_count: 0,
+      retrieved_count: 0,
+      stored_candidates: 0,
+      page: 1,
+      page_size: 100,
+      count: 0,
+      candidates: [],
+    });
+
+    const scrollSpy = vi.fn();
+    Element.prototype.scrollIntoView = scrollSpy;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: Element) {
+        if (this.getAttribute("aria-label") === "Fila de itens para conferência") {
+          return {
+            top: 100,
+            bottom: 600,
+            height: 500,
+            left: 0,
+            right: 280,
+            width: 280,
+            x: 0,
+            y: 100,
+            toJSON: () => ({}),
+          } as DOMRect;
+        }
+        return {
+          top: 150,
+          bottom: 220,
+          height: 70,
+          left: 0,
+          right: 280,
+          width: 280,
+          x: 0,
+          y: 150,
+          toJSON: () => ({}),
+        } as DOMRect;
+      },
+    );
+
+    renderWorkspace("/conferences/conf-1?item=item-1");
+    await waitFor(() => {
+      expect(screen.getByTestId("hero-item-number")).toHaveTextContent("Item 1");
+    });
+    expect(scrollSpy).not.toHaveBeenCalled();
+  });
 });

@@ -13,6 +13,7 @@ from src.api.commercial_knowledge_schemas import (
     BusinessAliasItemSchema,
     BusinessNameItemSchema,
     BusinessRelationshipItemSchema,
+    CommercialLinkContextResponseSchema,
     CommercialStatusResponseSchema,
     ContextualCreateRequestSchema,
     ContextualCreateResponseSchema,
@@ -550,6 +551,22 @@ def deactivate_relationship(
 ):
     rel = service.deactivate_relationship(relationship_id, reason=payload.reason)
     return service.serialize_relationship(rel)
+
+
+@commercial_knowledge_router.get(
+    "/link-context", response_model=CommercialLinkContextResponseSchema
+)
+def get_commercial_link_context(
+    service: CurationServiceDep,
+    term: str = Query(..., min_length=1),
+    holder_cnpj: Optional[str] = Query(None),
+    holder_name: Optional[str] = Query(None),
+):
+    return service.get_link_context(
+        term=term,
+        holder_cnpj=holder_cnpj,
+        holder_name=holder_name,
+    )
 
 
 @commercial_knowledge_router.get(

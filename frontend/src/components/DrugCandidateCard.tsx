@@ -1,15 +1,19 @@
 import { useEffect, useState } from "react";
 import {
   AlertTriangle,
+  ArrowRight,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Eye,
   ExternalLink,
   HelpCircle,
   Info,
   Pill,
+  XCircle,
 } from "lucide-react";
+import { CommercialLinkInline } from "./CommercialLinkInline";
 import { CopyRegistrationButton } from "./CopyRegistrationButton";
 import type {
   DrugCandidateExtraDetails,
@@ -18,9 +22,12 @@ import type {
 import {
   formatCnpj,
   formatCommercialMatchStatus,
+  formatConcentrationDisplay,
   formatDrugClassificationBadge,
+  formatFormLabel,
   formatPresentationStatusMessage,
   formatSourceOriginLabel,
+  humanizeAmbiguityReason,
   humanizeEvidenceText,
 } from "../utils/sanitary";
 
@@ -44,11 +51,17 @@ export interface DrugCardDisplayModel {
 interface DrugCandidateCardProps {
   mode: "conference" | "lookup";
   item: DrugCardDisplayModel;
+  offeredBrand?: string | null;
   isSelected?: boolean;
+  isInspecting?: boolean;
+  isOtherCandidateAfterSelection?: boolean;
   selectedPresentationReg?: string | null;
   saving?: boolean;
   defaultDecisionType?: DrugFramingType;
+  onInspect?: () => void;
   onToggleSelect?: (presentation?: PresentationMatchDetail) => void;
+  onSelectAndAdvance?: (presentation?: PresentationMatchDetail) => void;
+  onAdvanceNext?: () => void;
   onSaveWithFraming?: (
     decisionType: DrugFramingType,
     presentation?: PresentationMatchDetail,
@@ -66,11 +79,17 @@ const PRESENTATION_COMPAT_STYLES: Record<string, string> = {
 export function DrugCandidateCard({
   mode,
   item,
+  offeredBrand = null,
   isSelected = false,
+  isInspecting = false,
+  isOtherCandidateAfterSelection = false,
   selectedPresentationReg = null,
   saving = false,
   defaultDecisionType = "REGISTERED",
+  onInspect,
   onToggleSelect,
+  onSelectAndAdvance,
+  onAdvanceNext,
   onSaveWithFraming,
 }: DrugCandidateCardProps) {
   const [expanded, setExpanded] = useState(false);
@@ -109,6 +128,74 @@ export function DrugCandidateCard({
     topPres?.presentation_registration_number ||
     null;
 
+  const findAttrState = (keyword: string): {
+    status: "match" | "warn" | "error" | "neutral";
+    queryVal?: string | null;
+    candVal?: string | null;
+    reason?: string | null;
+  } => {
+    if (!topPres) return { status: "neutral" };
+    const kw = keyword.toLowerCase();
+    const inc = topPres.incompatible_attributes?.find((a) =>
+      a.attribute.toLowerCase().includes(kw),
+    );
+    if (inc) {
+      return {
+        status: "error",
+        queryVal: inc.query_value,
+        candVal: inc.candidate_value,
+        reason: inc.reason,
+      };
+    }
+    const amb = topPres.ambiguous_attributes?.find((a) =>
+      a.attribute.toLowerCase().includes(kw),
+    );
+    if (amb) {
+      return {
+        status: "warn",
+        queryVal: amb.query_value,
+        candVal: amb.candidate_value,
+        reason: amb.reason,
+      };
+    }
+    const comp = topPres.compatible_attributes?.find((a) =>
+      a.attribute.toLowerCase().includes(kw),
+    );
+    if (comp) {
+      return {
+        status: "match",
+        queryVal: comp.query_value,
+        candVal: comp.candidate_value,
+        reason: comp.reason,
+      };
+    }
+    const reqUnv = topPres.requested_unverified_attributes?.find((a) =>
+      a.attribute.toLowerCase().includes(kw),
+    );
+    if (reqUnv) {
+      return {
+        status: "warn",
+        queryVal: reqUnv.query_value,
+        candVal: reqUnv.candidate_value,
+        reason: reqUnv.reason,
+      };
+    }
+    return { status: "neutral" };
+  };
+
+  const ingAttr = findAttrState("princípio");
+  const concAttr = findAttrState("concentra");
+  const formAttr = findAttrState("forma");
+  const volAttr = findAttrState("volume");
+
+  const concDisplay = formatConcentrationDisplay(
+    concAttr.candVal || concSummary,
+    concAttr.status === "match" ? concAttr.queryVal : null,
+  );
+  const holderClean = item.registration_holder
+    ? item.registration_holder.replace(/^\d{14}\s*-\s*/, "").trim()
+    : "Não informado";
+
   const statusDisplay = details.has_status_divergence
     ? `Divergente na base (${details.registration_statuses_all.join(" / ")})`
     : details.registration_status_label ||
@@ -145,19 +232,292 @@ export function DrugCandidateCard({
     new Set(rawEvidences.map((ev) => humanizeEvidenceText(ev)).filter(Boolean)),
   );
 
-  const criticalAlert =
-    details.classification === "INCOMPATIBLE_CANDIDATE"
-      ? "Divergência técnica crítica identificada frente à descrição do item."
+  const criticalAlert = details.has_status_divergence
+    ? "Registro com situações múltiplas na base local. Confirmar situação vigente diretamente no portal da Anvisa."
+    : details.classification === "INCOMPATIBLE_CANDIDATE"
+      ? formAttr.status === "error" && concAttr.status === "match"
+        ? `Forma farmacêutica divergente (${formatFormLabel(formAttr.candVal)} vs ${formatFormLabel(formAttr.queryVal)}). Concentração equivalente.`
+        : "Divergência técnica crítica identificada frente à descrição do item."
       : details.commercial_is_ambiguous
-        ? `Ambiguidade comercial: ${details.commercial_ambiguity_reason || "marca associada a múltiplas empresas"}.`
-        : details.has_status_divergence
-          ? "Conferir situação vigente diretamente no portal da Anvisa."
-          : null;
+        ? `Ambiguidade comercial: ${humanizeAmbiguityReason(details.commercial_ambiguity_reason, offeredBrand)}`
+        : null;
 
   const anvisaUrl = item.official_detail_url || item.official_portal_url;
   const concAndForm = [concSummary, formSummary].filter(Boolean).join(" · ");
 
   const canSelectInCard = mode === "conference" && Boolean(onToggleSelect);
+  const useDrawerMode = mode === "conference" && Boolean(onInspect);
+
+  const attrIcon = (st: "match" | "warn" | "error" | "neutral") => {
+    if (st === "match") {
+      return <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success" />;
+    }
+    if (st === "error") {
+      return <XCircle className="h-3.5 w-3.5 shrink-0 text-error" />;
+    }
+    if (st === "warn") {
+      return <HelpCircle className="h-3.5 w-3.5 shrink-0 text-warning" />;
+    }
+    return null;
+  };
+
+  const attrBoxCls = (st: "match" | "warn" | "error" | "neutral") => {
+    if (st === "error") {
+      return "rounded border border-error/40 bg-error-container/40 px-2.5 py-1.5";
+    }
+    if (st === "warn") {
+      return "rounded border border-warning/40 bg-warning-container/45 px-2.5 py-1.5";
+    }
+    return "px-0.5 py-1";
+  };
+
+  if (useDrawerMode) {
+    return (
+      <article
+        data-testid={`drug-candidate-card-${item.registration_number}`}
+        className={`overflow-hidden rounded-lg border transition-colors ${
+          isSelected
+            ? "border-success bg-selected-surface/50 ring-1 ring-success/30"
+            : isInspecting
+              ? "border-primary bg-selected-surface/35 ring-1 ring-primary/30"
+              : details.has_status_divergence || criticalAlert
+                ? "border-warning/60 bg-surface-lowest"
+                : "border-outline-variant bg-surface-lowest hover:border-outline"
+        }`}
+      >
+        <div className="space-y-2.5 p-3.5 sm:px-4 sm:py-3.5">
+          <header className="flex flex-wrap items-start justify-between gap-2.5">
+            <div className="flex min-w-0 flex-1 items-start gap-2.5">
+              {canSelectInCard && onToggleSelect && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  aria-pressed={isSelected}
+                  data-testid={`candidate-select-circle-${item.registration_number}`}
+                  aria-label={
+                    isSelected
+                      ? `Remover seleção do registro ${item.registration_number}`
+                      : `Selecionar registro ${item.registration_number}`
+                  }
+                  onClick={() => onToggleSelect()}
+                  className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 transition-colors disabled:opacity-50 ${
+                    isSelected
+                      ? "border-success bg-success text-on-success"
+                      : "border-outline bg-surface-lowest text-transparent hover:border-primary"
+                  }`}
+                >
+                  <Check className="h-3 w-3" />
+                </button>
+              )}
+
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-[14.5px] leading-snug font-bold text-on-surface break-words">
+                    {item.product_name}
+                  </h3>
+                  {isSelected && (
+                    <span className="rounded-sm bg-success px-1.5 py-0.5 text-[10.5px] font-semibold text-on-success">
+                      Selecionado
+                      {selectedPresentationReg ? ` · ${selectedPresentationReg}` : ""}
+                    </span>
+                  )}
+                  {isInspecting && (
+                    <span className="inline-flex items-center gap-1 rounded-sm bg-primary-soft px-1.5 py-0.5 text-[10.5px] font-semibold text-primary">
+                      <Eye className="h-3 w-3" />
+                      Em inspeção
+                    </span>
+                  )}
+                </div>
+                <p className="truncate text-[12px] text-on-surface-variant">
+                  {holderClean}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5 text-[11px]">
+              {item.regulatory_category && (
+                <span className="rounded-sm bg-surface-container px-2 py-0.5 font-semibold text-on-surface-variant">
+                  {item.regulatory_category}
+                </span>
+              )}
+              <span
+                className={`rounded-sm px-2 py-0.5 font-semibold ${
+                  details.has_status_divergence
+                    ? "bg-warning-container text-on-warning-container"
+                    : isPureActive
+                      ? "bg-success-container text-on-success-container"
+                      : isInactive
+                        ? "bg-error-container text-on-error-container"
+                        : "bg-surface-low text-on-surface-variant"
+                }`}
+              >
+                {details.has_status_divergence ? "Divergente na base" : statusDisplay}
+              </span>
+            </div>
+          </header>
+
+          <div className="grid grid-cols-1 gap-2 border-t border-outline-variant/60 pt-2.5 text-[12px] sm:grid-cols-2 xl:grid-cols-4">
+            <div className={attrBoxCls(ingAttr.status)}>
+              <span className="flex items-center gap-1 text-[10.5px] font-semibold text-on-surface-variant">
+                {attrIcon(ingAttr.status)}
+                <span>1. Princípio ativo</span>
+              </span>
+              <p className="mt-0.5 font-medium text-on-surface break-words">
+                {item.active_ingredient || "Não informado na base"}
+              </p>
+            </div>
+
+            <div className={attrBoxCls(concAttr.status)}>
+              <span className="flex items-center gap-1 text-[10.5px] font-semibold text-on-surface-variant">
+                {attrIcon(concAttr.status)}
+                <span>2. Concentração</span>
+              </span>
+              <p className="mt-0.5 font-medium text-on-surface break-words">
+                {concDisplay !== "Não informado" ? concDisplay : "Não especificada"}
+              </p>
+            </div>
+
+            <div className={attrBoxCls(formAttr.status)}>
+              <span className="flex items-center gap-1 text-[10.5px] font-semibold text-on-surface-variant">
+                {attrIcon(formAttr.status)}
+                <span>3. Forma farmacêutica</span>
+              </span>
+              <p className="mt-0.5 font-medium text-on-surface break-words">
+                {formSummary ? formatFormLabel(formSummary) : "Não especificada"}
+                {formAttr.status === "error" && formAttr.queryVal && (
+                  <span className="block text-[10.5px] text-error">
+                    Solicitado: {formatFormLabel(formAttr.queryVal)}
+                  </span>
+                )}
+              </p>
+            </div>
+
+            <div className={attrBoxCls(volAttr.status)}>
+              <span className="flex items-center gap-1 text-[10.5px] font-semibold text-on-surface-variant">
+                {attrIcon(volAttr.status)}
+                <span>4. Volume / Apres.</span>
+              </span>
+              <p className="mt-0.5 font-medium text-on-surface break-words">
+                {presDescSummary || presStatusMessage}
+              </p>
+            </div>
+          </div>
+
+          {criticalAlert && (
+            <div className="flex items-start gap-1.5 rounded border border-warning/40 bg-warning-container/65 px-2.5 py-1.5 text-[11.5px] text-on-warning-container">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{criticalAlert}</span>
+            </div>
+          )}
+
+          <CommercialLinkInline
+            offeredBrand={offeredBrand}
+            holderName={item.registration_holder}
+            holderCnpj={item.holder_cnpj}
+            commercialMatchStatus={details.commercial_match_status}
+            commercialIsAmbiguous={details.commercial_is_ambiguous}
+            commercialEvidences={details.commercial_evidence || []}
+          />
+
+          <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-outline-variant/60 pt-2.5">
+            <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-on-surface-variant">
+              <span className="inline-flex items-center gap-1">
+                <span>Reg. Base:</span>
+                <strong className="font-mono-tabular font-semibold text-on-surface">
+                  {item.registration_number}
+                </strong>
+                <CopyRegistrationButton
+                  value={item.registration_number}
+                  label=""
+                  compact
+                  ariaLabel={`Copiar número ${item.registration_number}`}
+                />
+              </span>
+
+              {presRegSummary && (
+                <span className="inline-flex items-center gap-1">
+                  <span>Reg. Apres.:</span>
+                  <strong className="font-mono-tabular font-semibold text-on-surface">
+                    {presRegSummary}
+                  </strong>
+                  <CopyRegistrationButton
+                    value={presRegSummary}
+                    label=""
+                    compact
+                    ariaLabel={`Copiar apresentação ${presRegSummary}`}
+                  />
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <a
+                href={anvisaUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded border border-outline-variant bg-surface-lowest px-2.5 py-1 text-[11.5px] font-semibold text-on-surface hover:bg-surface-low hover:text-primary"
+              >
+                <ExternalLink className="h-3 w-3" />
+                <span>Consultar na Anvisa</span>
+              </a>
+
+              <button
+                type="button"
+                aria-expanded={isInspecting}
+                onClick={onInspect}
+                className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 text-[11.5px] font-semibold transition-colors ${
+                  isInspecting
+                    ? "border-primary bg-primary-soft text-primary"
+                    : "border-outline-variant bg-surface-lowest text-on-surface hover:bg-surface-low"
+                }`}
+              >
+                <span>{isInspecting ? "Painel aberto" : "Ver detalhes"}</span>
+              </button>
+
+              {canSelectInCard && onToggleSelect && !isSelected && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => onToggleSelect()}
+                  className="inline-flex items-center gap-1 rounded border border-primary bg-surface-lowest px-2.5 py-1 text-[11.5px] font-semibold text-primary hover:bg-primary-soft disabled:opacity-40"
+                >
+                  <span>
+                    {isOtherCandidateAfterSelection
+                      ? "Trocar para este"
+                      : "Selecionar registro"}
+                  </span>
+                </button>
+              )}
+
+              {canSelectInCard && isSelected && onAdvanceNext && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={onAdvanceNext}
+                  className="inline-flex items-center gap-1 rounded bg-primary px-3 py-1 text-[11.5px] font-semibold text-on-primary hover:bg-primary-container disabled:opacity-40"
+                >
+                  <span>Próximo item</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              )}
+
+              {canSelectInCard && !isSelected && onSelectAndAdvance && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => onSelectAndAdvance()}
+                  className="inline-flex items-center gap-1 rounded bg-primary px-3 py-1 text-[11.5px] font-semibold text-on-primary hover:bg-primary-container disabled:opacity-40"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  <span>Selecionar e avançar</span>
+                </button>
+              )}
+            </div>
+          </footer>
+        </div>
+      </article>
+    );
+  }
 
   return (
     <article

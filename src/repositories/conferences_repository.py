@@ -374,9 +374,15 @@ class ConferencesRepository:
         by_review: dict[str, int] = {}
         by_decision: dict[str, int] = {}
         by_decision_quoted: dict[str, int] = {}
+        by_decision_in_scope: dict[str, int] = {}
         quoted_pending = 0
         quoted_decided = 0
         unquoted_items = 0
+        in_scope_pending = 0
+        in_scope_decided = 0
+        out_of_scope_decided = 0
+        in_scope_pending_revision = 0
+        in_scope_no_candidates = 0
         official_verified = 0
         base_alerts = 0
         selected_awaiting_search = 0
@@ -387,10 +393,26 @@ class ConferencesRepository:
             by_search[item.search_status] = by_search.get(item.search_status, 0) + 1
             if item.selected_for_search:
                 selected_for_search_count += 1
+                by_decision_in_scope[item.decision_type] = (
+                    by_decision_in_scope.get(item.decision_type, 0) + 1
+                )
+                if item.decision_type == SanitaryDecisionType.PENDING.value:
+                    in_scope_pending += 1
+                else:
+                    in_scope_decided += 1
+                if item.review_status == ItemReviewStatus.PENDING_REVISION.value:
+                    in_scope_pending_revision += 1
+                if item.search_status in (
+                    ItemSearchStatus.NOT_FOUND.value,
+                    ItemSearchStatus.SEARCH_ERROR.value,
+                ):
+                    in_scope_no_candidates += 1
                 if item.search_status == ItemSearchStatus.AWAITING_SEARCH.value:
                     selected_awaiting_search += 1
                 elif item.search_status == ItemSearchStatus.SEARCH_ERROR.value:
                     selected_search_error += 1
+            elif item.decision_type != SanitaryDecisionType.PENDING.value:
+                out_of_scope_decided += 1
             by_review[item.review_status] = by_review.get(item.review_status, 0) + 1
             by_decision[item.decision_type] = by_decision.get(item.decision_type, 0) + 1
             if item.is_quoted:
@@ -419,10 +441,18 @@ class ConferencesRepository:
             "selected_for_search_count": selected_for_search_count,
             "selected_awaiting_search": selected_awaiting_search,
             "selected_search_error": selected_search_error,
+            "in_scope_items": selected_for_search_count,
+            "out_of_scope_items": len(items) - selected_for_search_count,
+            "in_scope_decided": in_scope_decided,
+            "in_scope_pending": in_scope_pending,
+            "out_of_scope_decided": out_of_scope_decided,
+            "in_scope_pending_revision": in_scope_pending_revision,
+            "in_scope_no_candidates": in_scope_no_candidates,
             "by_search_status": by_search,
             "by_review_status": by_review,
             "by_decision_type": by_decision,
             "by_decision_type_quoted": by_decision_quoted,
+            "by_decision_type_in_scope": by_decision_in_scope,
         }
 
     def find_next_pending_item_id(
@@ -432,7 +462,7 @@ class ConferencesRepository:
             select(ConferenceItemEntity.id)
             .where(
                 ConferenceItemEntity.conference_id == conference_id,
-                ConferenceItemEntity.is_quoted.is_(True),
+                ConferenceItemEntity.selected_for_search.is_(True),
                 ConferenceItemEntity.decision_type
                 == SanitaryDecisionType.PENDING.value,
                 ConferenceItemEntity.row_order > after_row_order,
@@ -446,7 +476,7 @@ class ConferencesRepository:
             select(ConferenceItemEntity.id)
             .where(
                 ConferenceItemEntity.conference_id == conference_id,
-                ConferenceItemEntity.is_quoted.is_(True),
+                ConferenceItemEntity.selected_for_search.is_(True),
                 ConferenceItemEntity.decision_type
                 == SanitaryDecisionType.PENDING.value,
             )

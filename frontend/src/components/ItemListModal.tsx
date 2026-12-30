@@ -5,6 +5,8 @@ import type { ConferenceItem } from "../api/types";
 import { DECISION_TYPE_LABELS, SEARCH_STATUS_LABELS } from "../utils/sanitary";
 
 export type ItemListFilterKey =
+  | "in_scope"
+  | "out_of_scope"
   | "all"
   | "pending"
   | "decided"
@@ -23,20 +25,22 @@ interface ItemListModalProps {
 }
 
 const FILTER_OPTIONS: { key: ItemListFilterKey; label: string }[] = [
-  { key: "all", label: "Todos" },
+  { key: "in_scope", label: "Em escopo" },
   { key: "pending", label: "Pendentes" },
   { key: "decided", label: "Concluídos" },
   { key: "no_candidates", label: "Sem candidatos" },
   { key: "quoted", label: "Apenas cotados" },
   { key: "pending_revision", label: "Pendente de revisão" },
   { key: "incomplete", label: "Dados incompletos" },
+  { key: "out_of_scope", label: "Fora do escopo" },
+  { key: "all", label: "Todos" },
 ];
 
 export function ItemListModal({
   open,
   conferenceId,
   currentItemId,
-  initialFilter = "all",
+  initialFilter = "in_scope",
   onClose,
   onSelectItem,
 }: ItemListModalProps) {
@@ -65,6 +69,16 @@ export function ItemListModal({
       setError(null);
       try {
         const res = await listConferenceItems(conferenceId, {
+          only_selected_for_search:
+            filter === "in_scope" ||
+            filter === "pending" ||
+            filter === "decided" ||
+            filter === "no_candidates" ||
+            filter === "pending_revision"
+              ? true
+              : filter === "out_of_scope"
+                ? false
+                : undefined,
           pending_only: filter === "pending" ? true : undefined,
           selected_only: filter === "decided" ? true : undefined,
           no_candidates_only: filter === "no_candidates" ? true : undefined,
@@ -193,6 +207,11 @@ export function ItemListModal({
                         <span className="font-mono-tabular rounded bg-surface-high px-2 py-0.5 text-[11px] font-semibold text-primary">
                           Item {item.item_number}
                         </span>
+                        {!item.selected_for_search && (
+                          <span className="rounded border border-warning/40 bg-warning-container/70 px-2 py-0.5 text-[11px] font-semibold text-on-warning-container">
+                            Fora do escopo
+                          </span>
+                        )}
                         {item.is_quoted ? (
                           <span className="rounded bg-surface-container px-2 py-0.5 text-[11px] font-medium text-on-surface">
                             Cotado

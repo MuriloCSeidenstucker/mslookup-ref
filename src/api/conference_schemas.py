@@ -16,10 +16,18 @@ class ConferenceSummaryCountsSchema(BaseModel):
     selected_for_search_count: int = 0
     selected_awaiting_search: int = 0
     selected_search_error: int = 0
+    in_scope_items: int = 0
+    out_of_scope_items: int = 0
+    in_scope_decided: int = 0
+    in_scope_pending: int = 0
+    out_of_scope_decided: int = 0
+    in_scope_pending_revision: int = 0
+    in_scope_no_candidates: int = 0
     by_search_status: dict[str, int]
     by_review_status: dict[str, int]
     by_decision_type: dict[str, int]
     by_decision_type_quoted: dict[str, int] = Field(default_factory=dict)
+    by_decision_type_in_scope: dict[str, int] = Field(default_factory=dict)
 
 
 class ConferenceSchema(BaseModel):

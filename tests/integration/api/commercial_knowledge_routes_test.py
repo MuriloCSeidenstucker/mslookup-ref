@@ -922,3 +922,191 @@ def test_review_filters_indicators_and_selective_transfer_dry_run_apply(
         assert tgt_rel.verification_status == "MANUAL_VERIFIED"
         assert tgt_rel.relationship_type == "LEGACY_UNTYPED"
         assert tgt_rel.evidence_scope == "GLOBAL_GROUP"
+
+
+def test_link_context_consolidates_reciprocal_filters_secondary_and_classifies(
+    client, db: Session
+):
+    repo = CommercialKnowledgeRepository(db)
+    now = datetime.now(timezone.utc)
+    c_neo = _make_cnpj("297858700001")
+    c_brain = _make_cnpj("051610690001")
+    c_hypera = _make_cnpj("029320740001")
+    c_cazi = _make_cnpj("440104370001")
+    c_cellera = _make_cnpj("331730970002")
+    c_ems1 = _make_cnpj("575073780003")
+    c_ems2 = _make_cnpj("009231400001")
+
+    id_neo = repo.create_identity(
+        cnpj=c_neo,
+        reference_name="LABORATORIO NEO QUIMICA LTDA",
+        country="BRASIL",
+        source=KnowledgeSource.LEGACY_DICTIONARY.value,
+        status=IdentityStatus.ACTIVE.value,
+        verification_status=VerificationStatus.UNVERIFIED.value,
+        now=now,
+    )
+    id_brain = repo.create_identity(
+        cnpj=c_brain,
+        reference_name="BRAINFARMA INDUSTRIA QUIMICA E FARMACEUTICA S.A",
+        country="BRASIL",
+        source=KnowledgeSource.ANVISA_DRUGS.value,
+        status=IdentityStatus.ACTIVE.value,
+        verification_status=VerificationStatus.OFFICIAL_MATCH.value,
+        now=now,
+    )
+    id_hypera = repo.create_identity(
+        cnpj=c_hypera,
+        reference_name="HYPERA S.A.",
+        country="BRASIL",
+        source=KnowledgeSource.ANVISA_DRUGS.value,
+        status=IdentityStatus.ACTIVE.value,
+        verification_status=VerificationStatus.OFFICIAL_MATCH.value,
+        now=now,
+    )
+    repo.create_identity(
+        cnpj=c_cazi,
+        reference_name="CAZI QUIMICA FARMACEUTICA",
+        country="BRASIL",
+        source=KnowledgeSource.ANVISA_DRUGS.value,
+        status=IdentityStatus.ACTIVE.value,
+        verification_status=VerificationStatus.OFFICIAL_MATCH.value,
+        now=now,
+    )
+    id_cellera = repo.create_identity(
+        cnpj=c_cellera,
+        reference_name="CELLERA FARMACEUTICA S.A.",
+        country="BRASIL",
+        source=KnowledgeSource.ANVISA_DRUGS.value,
+        status=IdentityStatus.ACTIVE.value,
+        verification_status=VerificationStatus.OFFICIAL_MATCH.value,
+        now=now,
+    )
+    id_ems1 = repo.create_identity(
+        cnpj=c_ems1,
+        reference_name="EMS S/A",
+        country="BRASIL",
+        source=KnowledgeSource.ANVISA_DRUGS.value,
+        status=IdentityStatus.ACTIVE.value,
+        verification_status=VerificationStatus.OFFICIAL_MATCH.value,
+        now=now,
+    )
+    id_ems2 = repo.create_identity(
+        cnpj=c_ems2,
+        reference_name="EMS SIGMA PHARMA LTDA",
+        country="BRASIL",
+        source=KnowledgeSource.ANVISA_DRUGS.value,
+        status=IdentityStatus.ACTIVE.value,
+        verification_status=VerificationStatus.OFFICIAL_MATCH.value,
+        now=now,
+    )
+
+    repo.ensure_alias(
+        identity_id=id_neo.id,
+        alias="NEO QUIMICA",
+        alias_kind="LEGACY_ABBREVIATION",
+        source=KnowledgeSource.LEGACY_DICTIONARY.value,
+        verification_status=VerificationStatus.UNVERIFIED.value,
+    )
+    repo.ensure_alias(
+        identity_id=id_cellera.id,
+        alias="DELTA",
+        alias_kind="LEGACY_ABBREVIATION",
+        source=KnowledgeSource.LEGACY_DICTIONARY.value,
+        verification_status=VerificationStatus.UNVERIFIED.value,
+    )
+    repo.ensure_alias(
+        identity_id=id_ems1.id,
+        alias="EMS",
+        alias_kind="LEGACY_ABBREVIATION",
+        source=KnowledgeSource.LEGACY_DICTIONARY.value,
+        verification_status=VerificationStatus.UNVERIFIED.value,
+    )
+    repo.ensure_alias(
+        identity_id=id_ems2.id,
+        alias="EMS",
+        alias_kind="LEGACY_ABBREVIATION",
+        source=KnowledgeSource.LEGACY_DICTIONARY.value,
+        verification_status=VerificationStatus.UNVERIFIED.value,
+    )
+
+    repo.ensure_relationship(
+        source_identity_id=id_neo.id,
+        target_identity_id=id_brain.id,
+        unresolved_target_name=None,
+        relationship_type=RelationshipType.LEGACY_UNTYPED.value,
+        source=KnowledgeSource.LEGACY_DICTIONARY.value,
+        evidence="legacy_linked:a | Evidencia 1",
+        verification_status=VerificationStatus.MANUAL_VERIFIED.value,
+    )
+    repo.ensure_relationship(
+        source_identity_id=id_brain.id,
+        target_identity_id=id_neo.id,
+        unresolved_target_name=None,
+        relationship_type=RelationshipType.LEGACY_UNTYPED.value,
+        source=KnowledgeSource.LEGACY_DICTIONARY.value,
+        evidence="legacy_linked:b | Evidencia 2",
+        verification_status=VerificationStatus.MANUAL_VERIFIED.value,
+    )
+    repo.ensure_relationship(
+        source_identity_id=id_brain.id,
+        target_identity_id=id_hypera.id,
+        unresolved_target_name=None,
+        relationship_type=RelationshipType.LEGACY_UNTYPED.value,
+        source=KnowledgeSource.LEGACY_DICTIONARY.value,
+        evidence="legacy_linked:h | Secundario Hypera",
+        verification_status=VerificationStatus.UNVERIFIED.value,
+    )
+    db.commit()
+
+    r_brain = client.get(
+        "/commercial-knowledge/link-context",
+        params={"term": "NEO QUIMICA", "holder_cnpj": c_brain},
+    )
+    assert r_brain.status_code == 200
+    d_brain = r_brain.json()
+    assert d_brain["matched"] is True
+    assert d_brain["match_classification"] == "CONFIRMED_LINK"
+    assert d_brain["term_is_ambiguous"] is False
+    assert len(d_brain["consolidated_relationships"]) == 1
+    cr = d_brain["consolidated_relationships"][0]
+    assert cr["is_bidirectional"] is True
+    assert cr["direction_count"] == 2
+    assert len(cr["evidences"]) == 2
+    assert all(
+        "HYPERA" not in r.get("target_identity_name", "")
+        and "HYPERA" not in r.get("source_identity_name", "")
+        for r in d_brain["relationships"]
+    )
+
+    r_delta = client.get(
+        "/commercial-knowledge/link-context",
+        params={"term": "DELTA", "holder_cnpj": c_cellera},
+    )
+    assert r_delta.status_code == 200
+    d_delta = r_delta.json()
+    assert d_delta["matched"] is True
+    assert d_delta["match_classification"] == "UNVERIFIED_LINK"
+    assert len(d_delta["links"]) == 1
+    assert d_delta["consolidated_relationships"] == []
+
+    r_cazi = client.get(
+        "/commercial-knowledge/link-context",
+        params={"term": "NEO QUIMICA", "holder_cnpj": c_cazi},
+    )
+    assert r_cazi.status_code == 200
+    d_cazi = r_cazi.json()
+    assert d_cazi["matched"] is False
+    assert d_cazi["match_classification"] == "TEXT_HYPOTHESIS_ONLY"
+    assert d_cazi["links"] == []
+    assert d_cazi["consolidated_relationships"] == []
+
+    r_ems = client.get(
+        "/commercial-knowledge/link-context",
+        params={"term": "EMS", "holder_cnpj": c_ems1},
+    )
+    assert r_ems.status_code == 200
+    d_ems = r_ems.json()
+    assert d_ems["match_classification"] == "AMBIGUOUS_IDENTITY"
+    assert d_ems["term_is_ambiguous"] is True
+    assert d_ems["term_identity_count"] == 2

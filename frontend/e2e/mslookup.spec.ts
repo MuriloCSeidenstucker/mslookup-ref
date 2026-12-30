@@ -86,7 +86,10 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
     await expect(page.getByTestId("saved-decision-banner")).toContainText("80000000001");
 
     // Navigate with "Próximo item" -> Item 2 (does NOT change Item 1 or mark PENDING_REVISION)
-    await page.getByRole("button", { name: /^próximo item$/i }).click();
+    await page
+      .getByRole("navigation", { name: "Navegação entre itens" })
+      .getByRole("button", { name: /^próximo item$/i })
+      .click();
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 2");
     await expect(
       page.getByRole("heading", { name: /nenhum candidato encontrado/i }).first(),
@@ -110,8 +113,11 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
     await expect(dialog).not.toBeVisible();
     await expect(page.getByTestId("saved-decision-banner")).toContainText("ISENTO — RDC 751/2022");
 
-    // Advance to Item 3 (25 candidates pagination) and expand to save as NOTIFIED
-    await page.getByRole("button", { name: /^próximo item$/i }).click();
+    // Advance to Item 3 (25 candidates pagination) and inspect in drawer to save as NOTIFIED
+    await page
+      .getByRole("navigation", { name: "Navegação entre itens" })
+      .getByRole("button", { name: /^próximo item$/i })
+      .click();
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 3");
     await expect(
       page.getByRole("heading", { name: /25 candidatos disponibilizados/i }),
@@ -120,15 +126,24 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
     await expect(page.getByText("CATETER PERIFERICO MEDPLUS MODELO 25")).toBeVisible();
 
     const candCard3 = page.getByTestId("candidate-card-90000000001");
-    await candCard3.getByRole("button", { name: /expandir detalhes/i }).click();
-    await candCard3.getByRole("button", { name: "Notificação" }).click();
-    await candCard3.getByRole("button", { name: /salvar seleção/i }).click();
+    await candCard3.getByRole("button", { name: /ver detalhes/i }).click();
+    const drawer3 = page.getByTestId("candidate-detail-drawer");
+    await expect(drawer3).toBeVisible();
+    await drawer3.getByRole("button", { name: /^selecionar registro$/i }).click();
+    await expect(page.getByTestId("saved-decision-banner")).toContainText("90000000001");
+    await page.getByRole("button", { name: /corrigir decisão/i }).click();
+    const notifDialog = page.getByRole("dialog");
+    await notifDialog.getByRole("button", { name: "Notificação Anvisa" }).click();
+    await notifDialog.getByRole("button", { name: "Salvar decisão" }).click();
     await expect(page.getByTestId("saved-decision-banner")).toContainText(
       "Notificação ANVISA nº 90000000001",
     );
 
     // Navigate to Item 4 and enter manual registration NOT in local base
-    await page.getByRole("button", { name: /^próximo item$/i }).click();
+    await page
+      .getByRole("navigation", { name: "Navegação entre itens" })
+      .getByRole("button", { name: /^próximo item$/i })
+      .click();
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 4");
     await page.getByRole("button", { name: /definir manualmente/i }).click();
     const dialog4 = page.getByRole("dialog");
@@ -139,7 +154,10 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
     );
 
     // Navigate to Item 5 and back to Item 4 -> Item 5 remains PENDING without PENDING_REVISION
-    await page.getByRole("button", { name: /^próximo item$/i }).click();
+    await page
+      .getByRole("navigation", { name: "Navegação entre itens" })
+      .getByRole("button", { name: /^próximo item$/i })
+      .click();
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 5");
     await page.getByRole("button", { name: /^item anterior$/i }).click();
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 4");
@@ -296,6 +314,8 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
     await page.getByRole("button", { name: /ver lista de itens/i }).click();
     const listDialog = page.getByRole("dialog");
     await listDialog.getByPlaceholder(/buscar por número/i).fill("215");
+    await expect(listDialog.getByText("Item 215")).toHaveCount(0);
+    await listDialog.getByRole("button", { name: "Todos" }).click();
     await expect(listDialog.getByText("Item 215")).toBeVisible();
     await listDialog.getByText("Item 215").click();
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 215");
@@ -384,7 +404,10 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
     );
 
     // Item 2 has brand_divergence_status = UNRESOLVED -> contextual modal must block
-    await page.getByRole("button", { name: /^próximo item$/i }).click();
+    await page
+      .getByRole("navigation", { name: "Navegação entre itens" })
+      .getByRole("button", { name: /^próximo item$/i })
+      .click();
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 2");
     await page.getByTestId("open-contextual-commercial-btn").click();
     await expect(page.getByTestId("contextual-divergence-blocked")).toBeVisible();
@@ -417,7 +440,10 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
     );
 
     // Navegar mantendo estado e verificar página do catálogo operacional
-    await page.getByRole("button", { name: /^próximo item$/i }).click();
+    await page
+      .getByRole("navigation", { name: "Navegação entre itens" })
+      .getByRole("button", { name: /^próximo item$/i })
+      .click();
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 2");
     await page.getByRole("button", { name: /^item anterior$/i }).click();
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 1");
@@ -505,8 +531,10 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     expect(confOverflow).toBeLessThanOrEqual(1);
-    await medCard.getByRole("button", { name: /expandir detalhes/i }).click();
-    await medCard.getByRole("button", { name: "Usar esta apresentação" }).click();
+    await medCard.getByRole("button", { name: /ver detalhes/i }).click();
+    const medDrawer = page.getByTestId("candidate-detail-drawer");
+    await expect(medDrawer).toBeVisible();
+    await medDrawer.getByRole("button", { name: "Selecionar apres." }).first().click();
     await expect(page.getByTestId("saved-decision-banner")).toContainText(
       "126750312",
     );
@@ -515,7 +543,10 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
     );
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 1");
 
-    await page.getByRole("button", { name: /^próximo item$/i }).click();
+    await page
+      .getByRole("navigation", { name: "Navegação entre itens" })
+      .getByRole("button", { name: /^próximo item$/i })
+      .click();
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 2");
     await expect(
       page.getByText("PINCA ANATOMICA KOLPLAST", { exact: true }),
@@ -525,7 +556,10 @@ test.describe.serial("MSLookup E2E — Fluxo completo isolado", () => {
     const dmArticle = page.locator("article").filter({ hasText: "10237610014" }).first();
     await expect(dmArticle.getByRole("link", { name: /Consultar na Anvisa/i }).first()).toBeVisible();
 
-    await page.getByRole("button", { name: /^próximo item$/i }).click();
+    await page
+      .getByRole("navigation", { name: "Navegação entre itens" })
+      .getByRole("button", { name: /^próximo item$/i })
+      .click();
     await expect(page.getByTestId("hero-item-number")).toHaveText("Item 3");
     await expect(page.getByText(/Domínio indeterminado: selecione manualmente/i)).toBeVisible();
     await page.getByRole("button", { name: "Definir como Medicamento" }).click();

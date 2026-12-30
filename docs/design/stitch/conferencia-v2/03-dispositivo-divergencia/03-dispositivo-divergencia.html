@@ -1,0 +1,571 @@
+<!DOCTYPE html><html lang="pt-BR"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MSLookup — Dispositivo Médico com Divergência Técnica</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'action-primary': '#1D4ED8',
+        'on-action-primary': '#FFFFFF',
+        'action-container': '#DBEAFE',
+        'on-action-container': '#1E3A8A',
+        'success': '#15803D',
+        'on-success': '#FFFFFF',
+        'success-container': '#DCFCE7',
+        'on-success-container': '#14532D',
+        'warning': '#B45309',
+        'on-warning': '#FFFFFF',
+        'warning-container': '#FEF3C7',
+        'on-warning-container': '#78350F',
+        'light-primary': '#00163C',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#0F2B5B',
+        'light-on-primary-container': '#D9E2FF',
+        'light-secondary': '#565E74',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#DAE2FC',
+        'light-on-secondary-container': '#131B2E',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#F4F6FB',
+        'light-on-background': '#0D1C2E',
+        'light-surface': '#F4F6FB',
+        'light-surface-dim': '#E2E8F0',
+        'light-surface-bright': '#FFFFFF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#EFF4FF',
+        'light-surface-container': '#E6EEFF',
+        'light-surface-container-high': '#DCE9FF',
+        'light-surface-container-highest': '#D5E3FC',
+        'light-on-surface': '#0D1C2E',
+        'light-surface-variant': '#E1E2ED',
+        'light-on-surface-variant': '#44474F',
+        'light-outline': '#64748B',
+        'light-outline-variant': '#CBD5E1',
+        'dark-primary': '#AFC6FF',
+        'dark-on-primary': '#142F5F',
+        'dark-primary-container': '#0F2B5B',
+        'dark-on-primary-container': '#D9E2FF',
+        'dark-secondary': '#BEC6DF',
+        'dark-on-secondary': '#283044',
+        'dark-secondary-container': '#41495E',
+        'dark-on-secondary-container': '#DAE2FC',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#051425',
+        'dark-on-background': '#D5E3FC',
+        'dark-surface': '#051425',
+        'dark-surface-dim': '#051425',
+        'dark-surface-bright': '#2C3A4D',
+        'dark-surface-container-lowest': '#010F20',
+        'dark-surface-container-low': '#0D1C2E',
+        'dark-surface-container': '#122032',
+        'dark-surface-container-high': '#1D2B3D',
+        'dark-surface-container-highest': '#283648',
+        'dark-on-surface': '#D5E3FC',
+        'dark-surface-variant': '#44474F',
+        'dark-on-surface-variant': '#C4C6D0',
+        'dark-outline': '#8E909A',
+        'dark-outline-variant': '#44474F',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '6px',
+        'md': '8px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '20px',
+        'page-margin': '20px',
+      },
+      fontFamily: {
+        'headline': ['"Red Hat Display"', 'sans-serif'],
+        'title': ['"Red Hat Display"', 'sans-serif'],
+        'body': ['"Commissioner"', 'sans-serif'],
+        'label': ['"Commissioner"', 'sans-serif'],
+        'mono': ['"Reddit Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.1px', fontWeight: '700' }],
+        'title-md': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.3px', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '600' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '200ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Reddit+Mono:wght@500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+
+  <div class="min-h-[1024px] flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Top Corporate Navy Header -->
+    <header class="bg-light-primary-container text-light-on-primary px-gutter-lg py-gutter-sm border-b border-light-primary flex flex-wrap items-center justify-between gap-gutter-md shrink-0">
+      <div class="flex items-center gap-gutter-md">
+        <div class="flex items-center gap-gutter-sm">
+          <span class="font-headline text-headline-md text-light-on-primary tracking-tight" data-design-text-token="headline-md">MSLookup</span>
+          <span class="px-gutter-sm py-0.5 rounded-sm border border-light-secondary text-light-on-primary-container font-label text-label-sm" data-design-text-token="label-sm">Conferência</span>
+        </div>
+        <span class="text-light-on-primary-container font-body text-body-sm" data-design-text-token="body-sm">Pregão Presencial 76 2026 Nova Ponte</span>
+
+        <div class="hidden xl:flex items-center gap-gutter-sm px-gutter-md py-1 rounded-full bg-light-primary-container border border-light-secondary">
+          <div class="w-20 h-1.5 rounded-full bg-light-secondary overflow-hidden">
+            <div class="w-6 h-full bg-action-primary rounded-full"></div>
+          </div>
+          <span class="font-mono text-mono-sm text-light-on-primary-container tabular-nums" data-design-text-token="mono-sm">11 de 477 (2% · 466 pendentes)</span>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-gutter-sm">
+        <button type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-1.5 rounded bg-light-surface-container-lowest text-light-primary font-label text-label-lg">
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">side_navigation</span>
+          <span data-design-text-token="label-lg">Lista lateral</span>
+        </button>
+        <button type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-1.5 rounded border border-light-secondary text-light-on-primary font-label text-label-lg">
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">rate_review</span>
+          <span data-design-text-token="label-lg">Revisão</span>
+        </button>
+        <button type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-1.5 rounded bg-action-primary text-on-action-primary font-label text-label-lg">
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">download</span>
+          <span data-design-text-token="label-lg">Exportar planilha Excel</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="flex-1 flex items-stretch min-h-0">
+
+      <!-- ÁREA 1: Lista Lateral -->
+      <aside class="w-72 shrink-0 bg-light-surface-dim/60 border-r border-light-outline-variant p-gutter-md flex flex-col gap-gutter-sm overflow-y-auto">
+        <div>
+          <h2 class="font-headline text-title-md text-light-on-surface tabular-nums" data-design-text-token="title-md">Itens (477)</h2>
+          <p class="font-label text-label-sm text-light-on-surface-variant tabular-nums" data-design-text-token="label-sm">516 importados · 477 em escopo</p>
+        </div>
+
+        <nav aria-label="Lista de itens" class="flex flex-col gap-1 mt-1">
+          <div class="rounded px-2.5 py-2 bg-light-surface-container-lowest/80">
+            <div class="flex items-center justify-between gap-1 mb-0.5">
+              <span class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums" data-design-text-token="mono-sm">ITEM 11</span>
+              <span class="inline-flex items-center gap-1 font-label text-label-sm text-success" data-design-text-token="label-sm">
+                <span class="material-symbols-outlined text-[14px]" aria-hidden="true">check_circle</span>
+                Selecionado
+              </span>
+            </div>
+            <p class="font-body text-body-sm text-light-on-surface line-clamp-1" data-design-text-token="body-sm">SERINGA DESCARTÁVEL 10 ML</p>
+          </div>
+
+          <div aria-current="page" class="rounded-md px-2.5 py-2.5 bg-light-surface-container-lowest ring-2 ring-action-primary shadow-sm">
+            <div class="flex items-center justify-between gap-1 mb-0.5">
+              <div class="flex items-center gap-1.5">
+                <span class="w-2 h-2 rounded-full bg-action-primary" aria-hidden="true"></span>
+                <span class="font-mono text-mono-sm text-light-primary font-semibold tabular-nums" data-design-text-token="mono-sm">ITEM 12 · ATUAL</span>
+              </div>
+              <span class="font-label text-label-sm text-action-primary" data-design-text-token="label-sm">Pendente</span>
+            </div>
+            <p class="font-headline text-title-md text-light-primary line-clamp-1" data-design-text-token="title-md">CATETER INTRAVENOSO 20G...</p>
+            <span class="font-label text-label-sm text-light-on-surface-variant" data-design-text-token="label-sm">DESCARPACK · 2 candidatos</span>
+          </div>
+        </nav>
+      </aside>
+
+      <!-- Right Column -->
+      <div class="flex-1 min-w-0 flex flex-col">
+
+        <!-- ÁREA 2: Item Solicitado (Superfície azul-claro distinta, fixa no topo) -->
+        <section aria-label="Item solicitado" class="sticky top-0 z-20 bg-light-surface-container-high border-b-2 border-action-primary px-gutter-lg py-gutter-md shrink-0">
+          <div class="flex flex-wrap items-center justify-between gap-gutter-sm pb-gutter-sm mb-gutter-sm border-b border-light-outline-variant/80">
+            <div class="flex items-center gap-gutter-sm">
+              <button type="button" class="inline-flex items-center gap-1 px-gutter-sm py-1 rounded bg-light-surface-container-lowest border border-light-outline-variant font-label text-label-sm text-light-on-surface">
+                <span class="material-symbols-outlined text-[15px]" aria-hidden="true">arrow_back</span>
+                <span data-design-text-token="label-sm">Anterior</span>
+              </button>
+              <span class="px-gutter-sm py-1 rounded bg-light-surface-container-lowest border border-light-outline-variant font-mono text-mono-sm text-light-primary tabular-nums" data-design-text-token="mono-sm">Item 12 · 12 de 477</span>
+              <button type="button" class="inline-flex items-center gap-1 px-gutter-sm py-1 rounded bg-action-primary text-on-action-primary font-label text-label-sm">
+                <span data-design-text-token="label-sm">Próximo</span>
+                <span class="material-symbols-outlined text-[15px]" aria-hidden="true">arrow_forward</span>
+              </button>
+              <div class="hidden md:flex items-center gap-1 ml-gutter-sm">
+                <label for="jump-input" class="font-label text-label-sm text-light-on-surface-variant" data-design-text-token="label-sm">Nº original:</label>
+                <input id="jump-input" type="text" placeholder="Ex: 104" class="w-20 px-2 py-0.5 rounded bg-light-surface-container-lowest border border-light-outline-variant font-mono text-mono-sm text-light-on-surface">
+                <button type="button" class="px-2 py-0.5 rounded bg-light-surface-container-lowest border border-light-outline-variant font-label text-label-sm text-light-on-surface">Ir</button>
+              </div>
+            </div>
+            <div class="flex items-center gap-gutter-sm">
+              <select aria-label="Domínio do item" class="py-1 pl-2 pr-7 rounded bg-light-surface-container-lowest border border-light-outline-variant font-label text-label-sm text-light-on-surface">
+                <option>Medicamento</option>
+                <option selected>Dispositivo Médico</option>
+              </select>
+              <button type="button" class="inline-flex items-center gap-1 px-gutter-sm py-1 rounded bg-light-surface-container-lowest border border-light-outline-variant font-label text-label-sm text-light-on-surface">
+                <span class="material-symbols-outlined text-[15px]" aria-hidden="true">flag</span>
+                <span data-design-text-token="label-sm">Marcar revisão</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between gap-gutter-sm mb-1.5">
+            <div class="flex items-center gap-gutter-md">
+              <h1 class="font-label text-label-sm text-light-primary uppercase tracking-wider" data-design-text-token="label-sm">Item solicitado</h1>
+              <span class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums" data-design-text-token="mono-sm">CATMAT BR0437215 · Pendente</span>
+              <span class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums" data-design-text-token="mono-sm">5.000 UN · R$ 1,84</span>
+            </div>
+            <div class="relative flex items-center gap-gutter-sm" data-external-search data-original-desc="CATETER INTRAVENOSO PERIFÉRICO Nº 20G, AGULHA EM AÇO INOXIDÁVEL SILICONIZADA, DISPOSITIVO DE SEGURANÇA RETRÁTIL, RADIOPACO, ESTÉRIL, DESCARTÁVEL . BR0437215" data-brand="DESCARPACK">
+              <span class="external-search-feedback hidden px-1.5 py-0.5 rounded-sm bg-success-container text-on-success-container font-label text-label-sm" data-design-text-token="label-sm" role="status">Copiado</span>
+              <button type="button" onclick="toggleExternalSearch(this)" aria-expanded="false" aria-haspopup="menu" class="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-light-surface-container-lowest border border-light-outline-variant font-label text-label-sm text-action-primary hover:bg-action-container/40">
+                <span class="material-symbols-outlined text-[14px]" aria-hidden="true">travel_explore</span>
+                <span data-design-text-token="label-sm">Pesquisa externa</span>
+                <span class="material-symbols-outlined text-[14px]" aria-hidden="true">expand_more</span>
+              </button>
+              <div role="menu" class="external-search-menu hidden absolute right-0 top-full mt-1 w-56 rounded-md bg-light-surface-container-lowest border border-light-outline-variant shadow-sm py-1 z-30">
+                <button type="button" role="menuitem" onclick="copyExternalQuery(this)" class="w-full px-3 py-1.5 text-left flex items-center gap-2 font-body text-body-sm text-light-on-surface hover:bg-light-surface-container-low">
+                  <span class="material-symbols-outlined text-[15px] text-light-on-surface-variant" aria-hidden="true">content_copy</span>
+                  <span data-design-text-token="body-sm">Copiar pesquisa</span>
+                </button>
+                <a role="menuitem" href="https://www.google.com/search?q=registro%20anvisa%20CATETER%20INTRAVENOSO%20PERIF%C3%89RICO%20N%C2%BA%2020G%2C%20AGULHA%20EM%20A%C3%87O%20INOXID%C3%81VEL%20SILICONIZADA%2C%20DISPOSITIVO%20DE%20SEGURAN%C3%87A%20RETR%C3%81TIL%2C%20RADIOPACO%2C%20EST%C3%89RIL%2C%20DESCART%C3%81VEL%20.%20BR0437215%20DESCARPACK" target="_blank" rel="noopener noreferrer" onclick="closeExternalSearch(this)" class="w-full px-3 py-1.5 text-left flex items-center gap-2 font-body text-body-sm text-light-on-surface hover:bg-light-surface-container-low">
+                  <span class="material-symbols-outlined text-[15px] text-action-primary" aria-hidden="true">open_in_new</span>
+                  <span data-design-text-token="body-sm">Pesquisar no Google</span>
+                </a>
+                <button type="button" role="menuitem" onclick="copyOriginalDesc(this)" class="w-full px-3 py-1.5 text-left flex items-center gap-2 font-body text-body-sm text-light-on-surface hover:bg-light-surface-container-low">
+                  <span class="material-symbols-outlined text-[15px] text-light-on-surface-variant" aria-hidden="true">description</span>
+                  <span data-design-text-token="body-sm">Copiar descrição original</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="flex flex-col lg:flex-row lg:items-baseline lg:justify-between gap-gutter-sm mb-gutter-sm">
+            <p class="font-headline text-headline-md text-light-primary leading-snug" data-design-text-token="headline-md">
+              CATETER INTRAVENOSO PERIFÉRICO Nº 20G, AGULHA EM AÇO INOXIDÁVEL SILICONIZADA, DISPOSITIVO DE SEGURANÇA RETRÁTIL, RADIOPACO, ESTÉRIL, DESCARTÁVEL . BR0437215
+            </p>
+            <div class="shrink-0 flex items-baseline gap-1.5">
+              <span class="font-label text-label-sm text-light-on-surface-variant uppercase tracking-wide" data-design-text-token="label-sm">Marca ofertada:</span>
+              <span class="font-headline text-title-md text-action-primary" data-design-text-token="title-md">DESCARPACK</span>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 md:grid-cols-4 gap-gutter-md pt-gutter-sm border-t border-light-outline-variant/70">
+            <div>
+              <span class="block font-label text-label-sm text-light-on-surface-variant" data-design-text-token="label-sm">1. Produto / Tipo</span>
+              <span class="font-body text-body-md text-light-on-surface font-medium" data-design-text-token="body-md">Cateter periférico</span>
+            </div>
+            <div>
+              <span class="block font-label text-label-sm text-light-on-surface-variant" data-design-text-token="label-sm">2. Calibre</span>
+              <span class="font-body text-body-md text-light-on-surface font-medium" data-design-text-token="body-md">Nº 20G</span>
+            </div>
+            <div>
+              <span class="block font-label text-label-sm text-light-on-surface-variant" data-design-text-token="label-sm">3. Segurança</span>
+              <span class="font-body text-body-md text-light-on-surface font-medium" data-design-text-token="body-md">Dispositivo retrátil</span>
+            </div>
+            <div>
+              <span class="block font-label text-label-sm text-light-on-surface-variant" data-design-text-token="label-sm">4. Material / Estéril</span>
+              <span class="font-body text-body-md text-light-on-surface font-medium" data-design-text-token="body-md">Aço inox · Estéril</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- ÁREA 3: Registros Encontrados (4 regiões espaciais fixas, sem caixas decorativas) -->
+        <main class="flex-1 bg-light-surface p-gutter-lg overflow-y-auto flex flex-col gap-gutter-md">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-gutter-sm">
+              <h2 class="font-headline text-title-md text-light-on-surface" data-design-text-token="title-md">Registros encontrados</h2>
+              <span class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums" data-design-text-token="mono-sm">· 2 candidatos</span>
+            </div>
+            <button type="button" class="inline-flex items-center gap-1 px-gutter-sm py-1 rounded bg-light-surface-container-lowest border border-light-outline-variant font-label text-label-sm text-action-primary">
+              <span class="material-symbols-outlined text-[15px]" aria-hidden="true">open_in_new</span>
+              <span data-design-text-token="label-sm">Portal oficial Anvisa</span>
+            </button>
+          </div>
+
+          <!-- Candidato 1: Divergência técnica (vermelho/amarelo apenas nos campos divergentes/incertos) -->
+          <article class="rounded-md bg-light-surface-container-lowest border border-light-error/60 p-gutter-md flex flex-col gap-gutter-sm">
+            <!-- REGIÃO 1 -->
+            <div class="grid grid-cols-[20px_minmax(0,1fr)_auto] items-center gap-gutter-md">
+              <button type="button" role="radio" aria-checked="false" aria-label="Selecionar CATETER DESCARPACK 22G" class="w-5 h-5 rounded-full border-2 border-light-outline"></button>
+              <div class="min-w-0">
+                <h3 class="font-headline text-headline-md text-light-on-surface break-words" data-design-text-token="headline-md">CATETER INTRAVENOSO DESCARPACK</h3>
+                <p class="font-body text-body-sm text-light-on-surface-variant break-words" data-design-text-token="body-sm">Descarpack Descartáveis do Brasil Ltda</p>
+              </div>
+              <div class="flex items-center gap-gutter-md shrink-0">
+                <span class="font-label text-label-sm text-light-on-surface-variant" data-design-text-token="label-sm">Classe de Risco II</span>
+                <span class="inline-flex items-center gap-1 font-label text-label-sm text-success" data-design-text-token="label-sm">
+                  <span class="material-symbols-outlined text-[15px]" aria-hidden="true">check_circle</span>
+                  Ativo
+                </span>
+              </div>
+            </div>
+
+            <!-- REGIÃO 2: 4 colunas previsíveis sem caixas individuais nos itens conformes -->
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-gutter-md py-gutter-sm border-y border-light-outline-variant/60">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1 mb-0.5">
+                  <span class="material-symbols-outlined text-[15px] text-success shrink-0" aria-hidden="true">check_circle</span>
+                  <span class="font-label text-label-sm text-light-on-surface-variant" data-design-text-token="label-sm">1. Produto / Tipo</span>
+                </div>
+                <p class="font-body text-body-sm text-light-on-surface break-words pl-5" data-design-text-token="body-sm">Cateter periférico</p>
+              </div>
+              <div class="min-w-0 rounded bg-light-error-container/55 border border-light-error/40 px-2 py-1">
+                <div class="flex items-center gap-1 mb-0.5">
+                  <span class="material-symbols-outlined text-[15px] text-light-error shrink-0" aria-hidden="true">cancel</span>
+                  <span class="font-label text-label-sm text-light-on-error-container" data-design-text-token="label-sm">2. Calibre</span>
+                </div>
+                <p class="font-body text-body-sm text-light-on-error-container break-words pl-5" data-design-text-token="body-sm">22G (Solicitado: 20G)</p>
+              </div>
+              <div class="min-w-0 rounded bg-warning-container/45 border border-warning/40 px-2 py-1">
+                <div class="flex items-center gap-1 mb-0.5">
+                  <span class="material-symbols-outlined text-[15px] text-warning shrink-0" aria-hidden="true">help</span>
+                  <span class="font-label text-label-sm text-on-warning-container" data-design-text-token="label-sm">3. Segurança</span>
+                </div>
+                <p class="font-body text-body-sm text-on-warning-container break-words pl-5" data-design-text-token="body-sm">Não confirmado</p>
+              </div>
+              <div class="min-w-0">
+                <div class="flex items-center gap-1 mb-0.5">
+                  <span class="material-symbols-outlined text-[15px] text-success shrink-0" aria-hidden="true">check_circle</span>
+                  <span class="font-label text-label-sm text-light-on-surface-variant" data-design-text-token="label-sm">4. Material / Estéril</span>
+                </div>
+                <p class="font-body text-body-sm text-light-on-surface break-words pl-5" data-design-text-token="body-sm">Radiopaco · Estéril</p>
+              </div>
+            </div>
+
+            <!-- REGIÃO 3: Alerta -->
+            <div class="rounded bg-light-error-container/70 border border-light-error/40 px-gutter-md py-1.5 flex items-start gap-gutter-sm">
+              <span class="material-symbols-outlined text-[17px] text-light-error mt-0.5 shrink-0" aria-hidden="true">error</span>
+              <p class="font-body text-body-sm text-light-on-error-container" data-design-text-token="body-sm">
+                Calibre encontrado (22G) diverge do solicitado (20G) e o mecanismo retrátil não está confirmado no modelo exibido. Consulte os modelos vinculados em Ver detalhes.
+              </p>
+            </div>
+
+            <!-- REGIÃO 4: Identificadores fixos + Ações padronizadas -->
+            <div class="grid grid-cols-1 xl:grid-cols-[auto_1fr] items-center gap-gutter-md pt-1">
+              <div class="grid grid-cols-[175px_205px] gap-gutter-md">
+                <div class="inline-flex items-center justify-between gap-1">
+                  <div class="flex items-center gap-1">
+                    <span class="font-label text-label-sm text-light-on-surface-variant" data-design-text-token="label-sm">Reg. Base:</span>
+                    <span class="font-mono text-mono-sm text-light-primary tabular-nums" data-design-text-token="mono-sm">10330660241</span>
+                  </div>
+                  <button type="button" aria-label="Copiar registro base 10330660241" class="px-1 py-0.5 rounded text-action-primary hover:bg-action-container/60"><span class="material-symbols-outlined text-[14px]" aria-hidden="true">content_copy</span></button>
+                </div>
+                <div class="inline-flex items-center justify-between gap-1">
+                  <div class="flex items-center gap-1">
+                    <span class="font-label text-label-sm text-light-on-surface-variant" data-design-text-token="label-sm">Modelo:</span>
+                    <span class="font-mono text-mono-sm text-light-on-surface tabular-nums" data-design-text-token="mono-sm">22G-SEG</span>
+                  </div>
+                  <button type="button" aria-label="Copiar modelo 22G-SEG" class="px-1 py-0.5 rounded text-action-primary hover:bg-action-container/60"><span class="material-symbols-outlined text-[14px]" aria-hidden="true">content_copy</span></button>
+                </div>
+              </div>
+              <div class="flex flex-wrap items-center justify-end gap-gutter-sm">
+                <button type="button" class="inline-flex items-center gap-1 px-gutter-sm py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest font-label text-label-sm text-light-on-surface">
+                  <span class="material-symbols-outlined text-[15px]" aria-hidden="true">open_in_new</span>
+                  <span data-design-text-token="label-sm">Consultar na Anvisa</span>
+                </button>
+                <button type="button" class="inline-flex items-center gap-1 px-gutter-sm py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest font-label text-label-sm text-light-on-surface">
+                  <span class="material-symbols-outlined text-[15px]" aria-hidden="true">dock_to_left</span>
+                  <span data-design-text-token="label-sm">Ver detalhes</span>
+                </button>
+                <button type="button" class="px-gutter-sm py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest font-label text-label-sm text-light-on-surface">
+                  <span data-design-text-token="label-sm">Selecionar registro</span>
+                </button>
+                <button type="button" class="inline-flex items-center gap-1 px-gutter-md py-1.5 rounded bg-action-primary text-on-action-primary font-label text-label-lg">
+                  <span class="material-symbols-outlined text-[16px]" aria-hidden="true">check</span>
+                  <span data-design-text-token="label-lg">Selecionar e avançar</span>
+                </button>
+              </div>
+            </div>
+          </article>
+
+          <!-- Candidato 2: Compatível (mesmas 4 regiões fixas) -->
+          <article class="rounded-md bg-light-surface-container-lowest border border-light-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
+            <div class="grid grid-cols-[20px_minmax(0,1fr)_auto] items-center gap-gutter-md">
+              <button type="button" role="radio" aria-checked="false" aria-label="Selecionar CATETER SAFETY 20G" class="w-5 h-5 rounded-full border-2 border-light-outline"></button>
+              <div class="min-w-0">
+                <h3 class="font-headline text-headline-md text-light-on-surface break-words" data-design-text-token="headline-md">CATETER INTRAVENOSO COM DISPOSITIVO DE SEGURANÇA</h3>
+                <p class="font-body text-body-sm text-light-on-surface-variant break-words" data-design-text-token="body-sm">Descarpack Descartáveis do Brasil Ltda</p>
+              </div>
+              <div class="flex items-center gap-gutter-md shrink-0">
+                <span class="font-label text-label-sm text-light-on-surface-variant" data-design-text-token="label-sm">Classe de Risco II</span>
+                <span class="inline-flex items-center gap-1 font-label text-label-sm text-success" data-design-text-token="label-sm">
+                  <span class="material-symbols-outlined text-[15px]" aria-hidden="true">check_circle</span>
+                  Ativo
+                </span>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-gutter-md py-gutter-sm border-y border-light-outline-variant/60">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1 mb-0.5">
+                  <span class="material-symbols-outlined text-[15px] text-success shrink-0" aria-hidden="true">check_circle</span>
+                  <span class="font-label text-label-sm text-light-on-surface-variant" data-design-text-token="label-sm">1. Produto / Tipo</span>
+                </div>
+                <p class="font-body text-body-sm text-light-on-surface break-words pl-5" data-design-text-token="body-sm">Cateter periférico</p>
+              </div>
+              <div class="min-w-0">
+                <div class="flex items-center gap-1 mb-0.5">
+                  <span class="material-symbols-outlined text-[15px] text-success shrink-0" aria-hidden="true">check_circle</span>
+                  <span class="font-label text-label-sm text-light-on-surface-variant" data-design-text-token="label-sm">2. Calibre</span>
+                </div>
+                <p class="font-body text-body-sm text-light-on-surface break-words pl-5" data-design-text-token="body-sm">Nº 20G</p>
+              </div>
+              <div class="min-w-0">
+                <div class="flex items-center gap-1 mb-0.5">
+                  <span class="material-symbols-outlined text-[15px] text-success shrink-0" aria-hidden="true">check_circle</span>
+                  <span class="font-label text-label-sm text-light-on-surface-variant" data-design-text-token="label-sm">3. Segurança</span>
+                </div>
+                <p class="font-body text-body-sm text-light-on-surface break-words pl-5" data-design-text-token="body-sm">Retrátil confirmado</p>
+              </div>
+              <div class="min-w-0">
+                <div class="flex items-center gap-1 mb-0.5">
+                  <span class="material-symbols-outlined text-[15px] text-success shrink-0" aria-hidden="true">check_circle</span>
+                  <span class="font-label text-label-sm text-light-on-surface-variant" data-design-text-token="label-sm">4. Material / Estéril</span>
+                </div>
+                <p class="font-body text-body-sm text-light-on-surface break-words pl-5" data-design-text-token="body-sm">Aço inox · Estéril</p>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 xl:grid-cols-[auto_1fr] items-center gap-gutter-md pt-1">
+              <div class="grid grid-cols-[175px_205px] gap-gutter-md">
+                <div class="inline-flex items-center justify-between gap-1">
+                  <div class="flex items-center gap-1">
+                    <span class="font-label text-label-sm text-light-on-surface-variant" data-design-text-token="label-sm">Reg. Base:</span>
+                    <span class="font-mono text-mono-sm text-light-primary tabular-nums" data-design-text-token="mono-sm">10330660241</span>
+                  </div>
+                  <button type="button" aria-label="Copiar registro base 10330660241" class="px-1 py-0.5 rounded text-action-primary hover:bg-action-container/60"><span class="material-symbols-outlined text-[14px]" aria-hidden="true">content_copy</span></button>
+                </div>
+                <div class="inline-flex items-center justify-between gap-1">
+                  <div class="flex items-center gap-1">
+                    <span class="font-label text-label-sm text-light-on-surface-variant" data-design-text-token="label-sm">Modelo:</span>
+                    <span class="font-mono text-mono-sm text-light-on-surface tabular-nums" data-design-text-token="mono-sm">20G-RET</span>
+                  </div>
+                  <button type="button" aria-label="Copiar modelo 20G-RET" class="px-1 py-0.5 rounded text-action-primary hover:bg-action-container/60"><span class="material-symbols-outlined text-[14px]" aria-hidden="true">content_copy</span></button>
+                </div>
+              </div>
+              <div class="flex flex-wrap items-center justify-end gap-gutter-sm">
+                <button type="button" class="inline-flex items-center gap-1 px-gutter-sm py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest font-label text-label-sm text-light-on-surface">
+                  <span class="material-symbols-outlined text-[15px]" aria-hidden="true">open_in_new</span>
+                  <span data-design-text-token="label-sm">Consultar na Anvisa</span>
+                </button>
+                <button type="button" class="inline-flex items-center gap-1 px-gutter-sm py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest font-label text-label-sm text-light-on-surface">
+                  <span class="material-symbols-outlined text-[15px]" aria-hidden="true">dock_to_left</span>
+                  <span data-design-text-token="label-sm">Ver detalhes</span>
+                </button>
+                <button type="button" class="px-gutter-sm py-1.5 rounded border border-action-primary bg-light-surface-container-lowest font-label text-label-sm text-action-primary">
+                  <span data-design-text-token="label-sm">Selecionar registro</span>
+                </button>
+                <button type="button" class="inline-flex items-center gap-1 px-gutter-md py-1.5 rounded bg-action-primary text-on-action-primary font-label text-label-lg">
+                  <span class="material-symbols-outlined text-[16px]" aria-hidden="true">check</span>
+                  <span data-design-text-token="label-lg">Selecionar e avançar</span>
+                </button>
+              </div>
+            </div>
+          </article>
+
+        </main>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function buildExternalQuery(root) {
+      var desc = (root.getAttribute('data-original-desc') || '').trim();
+      var brand = (root.getAttribute('data-brand') || '').trim();
+      return brand ? ('registro anvisa ' + desc + ' ' + brand) : ('registro anvisa ' + desc);
+    }
+    function showExternalFeedback(root, text) {
+      var fb = root.querySelector('.external-search-feedback');
+      if (!fb) return;
+      fb.textContent = text;
+      fb.classList.remove('hidden');
+      setTimeout(function () { fb.classList.add('hidden'); }, 1600);
+    }
+    function closeExternalSearch(el) {
+      var root = el.closest('[data-external-search]');
+      if (!root) return;
+      var menu = root.querySelector('.external-search-menu');
+      var trigger = root.querySelector('button[aria-haspopup="menu"]');
+      if (menu) menu.classList.add('hidden');
+      if (trigger) trigger.setAttribute('aria-expanded', 'false');
+    }
+    function toggleExternalSearch(btn) {
+      var root = btn.closest('[data-external-search]');
+      if (!root) return;
+      var menu = root.querySelector('.external-search-menu');
+      var link = root.querySelector('a[role="menuitem"]');
+      if (link) {
+        link.href = 'https://www.google.com/search?q=' + encodeURIComponent(buildExternalQuery(root));
+      }
+      if (menu) {
+        var willOpen = menu.classList.contains('hidden');
+        menu.classList.toggle('hidden');
+        btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      }
+    }
+    function copyExternalQuery(btn) {
+      var root = btn.closest('[data-external-search]');
+      if (!root) return;
+      var q = buildExternalQuery(root);
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(q).catch(function () {});
+      }
+      closeExternalSearch(btn);
+      showExternalFeedback(root, 'Pesquisa copiada');
+    }
+    function copyOriginalDesc(btn) {
+      var root = btn.closest('[data-external-search]');
+      if (!root) return;
+      var desc = (root.getAttribute('data-original-desc') || '').trim();
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(desc).catch(function () {});
+      }
+      closeExternalSearch(btn);
+      showExternalFeedback(root, 'Descrição copiada');
+    }
+    document.addEventListener('click', function (e) {
+      document.querySelectorAll('[data-external-search]').forEach(function (root) {
+        if (!root.contains(e.target)) closeExternalSearch(root);
+      });
+    });
+  </script>
+
+
+</body></html>

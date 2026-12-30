@@ -372,12 +372,29 @@ class PharmaceuticalComparatorService:
             )
 
         if left_sigs == right_sigs:
+
+            def _norm_repr(value: str | None) -> str:
+                return (
+                    (value or "")
+                    .lower()
+                    .replace(",", ".")
+                    .replace(" ", "")
+                    .replace(";", "")
+                )
+
+            if _norm_repr(left_str) == _norm_repr(right_str):
+                reason = "Concentração/dose idêntica."
+            else:
+                reason = (
+                    f"{right_str} — equivalente a {left_str} "
+                    "(mesma concentração/dose após normalização decimal)."
+                )
             return AttributeComparisonResult(
                 attribute="concentration_and_dose",
                 status=ComparisonAttributeStatus.COMPATIBLE,
                 left_value=left_str,
                 right_value=right_str,
-                reason="Concentrações/doses equivalentes após normalização dimensional.",
+                reason=reason,
                 evidence=[f"canonico={left_sigs}"],
             )
 

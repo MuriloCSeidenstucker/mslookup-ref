@@ -527,6 +527,7 @@ class ExternalImportService:
         skipped_conflict_or_divergence = 0
         skipped_unmatched = 0
         skipped_duplicate = 0
+        skipped_out_of_scope = 0
         applied_captures: list[
             tuple[ConferenceItemEntity, ConferenceDecisionEventEntity]
         ] = []
@@ -538,6 +539,9 @@ class ExternalImportService:
                     continue
                 if ev.item is None:
                     skipped_unmatched += 1
+                    continue
+                if not ev.item.selected_for_search:
+                    skipped_out_of_scope += 1
                     continue
                 if ev.external_kind == "EMPTY":
                     skipped_empty += 1
@@ -606,6 +610,7 @@ class ExternalImportService:
                 + skipped_conflict_or_divergence
                 + skipped_unmatched
                 + skipped_duplicate
+                + skipped_out_of_scope
             )
             summary_payload = {
                 "applied_count": applied_count,
@@ -615,6 +620,7 @@ class ExternalImportService:
                 "skipped_conflict_or_divergence": skipped_conflict_or_divergence,
                 "skipped_unmatched": skipped_unmatched,
                 "skipped_duplicate": skipped_duplicate,
+                "skipped_out_of_scope": skipped_out_of_scope,
                 "resolutions": {
                     "brand_divergence_policy": resolutions.brand_divergence_policy,
                     "description_divergence_policy": resolutions.description_divergence_policy,

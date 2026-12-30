@@ -79,7 +79,11 @@ class ConferenceSearchService:
         all_items = self.__conf_repo.get_all_items(conference_id)
         if item_ids is not None:
             id_set = set(item_ids)
-            targets = [i for i in all_items if i.id in id_set]
+            targets = [
+                i
+                for i in all_items
+                if i.id in id_set and (not only_selected or i.selected_for_search)
+            ]
         elif only_selected:
             targets = [i for i in all_items if i.selected_for_search]
         else:
@@ -161,6 +165,11 @@ class ConferenceSearchService:
         if not item:
             raise ConferenceItemNotFoundError(
                 f"Item {item_id} não encontrado na conferência {conference_id}."
+            )
+        if not item.selected_for_search:
+            raise InvalidFilterError(
+                f"O item {item.item_number} está fora do escopo de análise desta conferência. "
+                "Inclua-o explicitamente no escopo antes de pesquisar."
             )
 
         target_domain = (
