@@ -74,6 +74,10 @@ class DecisionPayload:
     presentation_registration_number: Optional[str] = None
     presentation_id: Optional[str] = None
     presentation_description: Optional[str] = None
+    capture_operational_memory: bool = True
+    decision_source_override: Optional[str] = None
+    decision_origin_override: Optional[str] = None
+    event_metadata: Optional[dict] = None
 
 
 class ConferenceService:
@@ -743,6 +747,17 @@ class ConferenceService:
             item.decision_source = None
             item.manual_unverified = False
 
+        if (
+            dtype
+            in (
+                SanitaryDecisionType.REGISTERED,
+                SanitaryDecisionType.NOTIFIED,
+                SanitaryDecisionType.NUMBER_PROVIDED,
+            )
+            and payload.decision_source_override
+        ):
+            item.decision_source = payload.decision_source_override
+
         item.decision_type = dtype.value
         self._apply_decision_metadata(item, dtype, payload, now)
         item.base_change_alert = None
@@ -770,18 +785,27 @@ class ConferenceService:
             chosen_candidate=chosen_candidate,
             conference_base_updated_at=conference.last_base_updated_at,
             now=now,
+            external_metadata=payload.event_metadata,
+            decision_origin_override=payload.decision_origin_override,
         )
 
         self.__session.commit()
-        capture_result = self._safe_capture_operational_memory(
-            conference=conference,
-            item=item,
-            decision_event=recorded_event,
-            confirm_in_catalog=payload.confirm_in_operational_memory,
-            confirmation_evidence=self._clean_optional_text(
-                payload.operational_memory_evidence
-            ),
-        )
+        if payload.capture_operational_memory:
+            capture_result = self._safe_capture_operational_memory(
+                conference=conference,
+                item=item,
+                decision_event=recorded_event,
+                confirm_in_catalog=payload.confirm_in_operational_memory,
+                confirmation_evidence=self._clean_optional_text(
+                    payload.operational_memory_evidence
+                ),
+            )
+        else:
+            capture_result = {
+                "captured": False,
+                "tables_available": True,
+                "skipped_reason": "OPT_OUT",
+            }
 
         result = self.serialize_item(item)
         result["next_pending_item_id"] = self.__repo.find_next_pending_item_id(
@@ -1283,6 +1307,7 @@ class ConferenceService:
         conference_base_updated_at: Optional[str],
         now: datetime,
         external_metadata: Optional[dict] = None,
+        decision_origin_override: Optional[str] = None,
     ) -> ConferenceDecisionEventEntity:
         prev = self.__repo.get_latest_decision_event(item.id)
         search_event = self.__repo.get_search_event(item.last_search_event_id)
@@ -1294,7 +1319,11 @@ class ConferenceService:
             SanitaryDecisionType.OTHER.value,
         )
         candidate_chosen = (
-            item.decision_source == DecisionSource.CANDIDATE_SELECTION.value
+            item.decision_source
+            in (
+                DecisionSource.CANDIDATE_SELECTION.value,
+                DecisionSource.AUTOMATED_HIGH_CONFIDENCE.value,
+            )
             and chosen_candidate is not None
         )
         manual_reg = (
@@ -1307,7 +1336,9 @@ class ConferenceService:
             )
         )
 
-        if action_type == DecisionEventAction.CLEAR_DECISION.value:
+        if decision_origin_override:
+            decision_origin = decision_origin_override
+        elif action_type == DecisionEventAction.CLEAR_DECISION.value:
             decision_origin = DecisionOrigin.CLEAR_TO_PENDING.value
         elif action_type == DecisionEventAction.MARK_PENDING_REVISION.value:
             decision_origin = DecisionOrigin.MARK_REVISION.value

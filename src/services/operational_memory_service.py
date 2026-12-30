@@ -1606,6 +1606,12 @@ class OperationalMemoryService:
     ) -> dict:
         if not has_operational_memory_tables(self.session):
             return {"captured": False, "tables_available": False}
+        if item.decision_source == DecisionSource.AUTOMATED_HIGH_CONFIDENCE.value:
+            return {
+                "captured": False,
+                "tables_available": True,
+                "skipped_reason": "AUTOMATED_HIGH_CONFIDENCE",
+            }
 
         prev_auto_commit = self.auto_commit
         self.auto_commit = False

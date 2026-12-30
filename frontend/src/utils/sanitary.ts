@@ -37,6 +37,7 @@ export const DECISION_SOURCE_LABELS: Record<string, string> = {
   CANDIDATE_SELECTION: "Seleção de candidato",
   MANUAL_ENTRY: "Definição manual",
   EXTERNAL_SPREADSHEET: "Planilha externa",
+  AUTOMATED_HIGH_CONFIDENCE: "Seleção automatizada (alta confiança)",
 };
 
 export interface PreviewInput {

@@ -596,7 +596,8 @@ export function ConferenceWorkspacePage() {
       return currentItem.selected_candidate_id === cand.id;
     }
     return (
-      currentItem.decision_source === "CANDIDATE_SELECTION" &&
+      (currentItem.decision_source === "CANDIDATE_SELECTION" ||
+        currentItem.decision_source === "AUTOMATED_HIGH_CONFIDENCE") &&
       currentItem.selected_registration_number === cand.registration_number
     );
   }

@@ -30,7 +30,8 @@ export type SanitaryDecisionType =
 export type DecisionSource =
   | "CANDIDATE_SELECTION"
   | "MANUAL_ENTRY"
-  | "EXTERNAL_SPREADSHEET";
+  | "EXTERNAL_SPREADSHEET"
+  | "AUTOMATED_HIGH_CONFIDENCE";
 
 export interface ConferenceSummaryCounts {
   total_items: number;

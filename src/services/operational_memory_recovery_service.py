@@ -468,6 +468,9 @@ class OperationalMemoryRecoveryService:
                 if item.decision_type not in NUMBERED_DECISION_TYPES:
                     continue
 
+                if item.decision_source == DecisionSource.AUTOMATED_HIGH_CONFIDENCE:
+                    continue
+
                 reg_raw = (item.selected_registration_number or "").strip()
                 lookup_res = lookup_svc.lookup(reg_raw)
                 official_base: Optional[str] = None
